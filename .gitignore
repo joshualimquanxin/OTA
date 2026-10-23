@@ -28,3 +28,6 @@ results/runs/**/checkpoint-*/
 .idea/
 .DS_Store
 Thumbs.db
+
+#materials
+.information
