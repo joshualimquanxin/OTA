@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import REPO, SMOKE_DATA
+from ota import runs
 from ota.training import train_sft
 
 # --- config checks -------------------------------------------------------------------------------------
@@ -64,6 +65,18 @@ def test_base_model_and_data_are_required(tmp_path):
 @pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke"), ("train_lora_r16.yaml", "train-lora-r16")])
 def test_repo_configs_load(name, experiment):
     assert train_sft.load_config(REPO / "configs" / name).values["experiment"] == experiment
+
+
+def test_env_txt_names_the_base_model_commit(tmp_path, monkeypatch, cache_model):
+    """Transformers 5 doesn't keep the commit on a loaded model, so it comes from the cache."""
+    commit = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+    cache_model("Qwen/Qwen3-1.7B", commit)
+    monkeypatch.chdir(REPO)  # the smoke config names its data files from the repo folder
+    config = train_sft.load_config("configs/sft_smoke.yaml")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    train_sft._record_start(run_dir, config, runs.RunChoice(run_dir), "bf16")
+    assert f"base_model_revision: {commit}\n" in (run_dir / "env.txt").read_text(encoding="utf-8")
 
 
 class FakeCuda:

@@ -165,3 +165,18 @@ def test_environment_info_names_the_library_versions():
     info = runs.environment_info()
     for key in ("python", "torch", "transformers", "peft", "trl", "accelerate", "datasets", "node", "git_commit"):
         assert info[key], key
+
+
+# --- which version of the base model a run used ----------------------------------------------------
+QWEN3_COMMIT = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
+
+
+def test_model_revision_is_the_commit_the_cache_holds(cache_model):
+    cache_model("Qwen/Qwen3-1.7B", QWEN3_COMMIT)
+    assert runs.model_revision("Qwen/Qwen3-1.7B") == QWEN3_COMMIT
+    assert runs.model_revision("Qwen/Qwen3-1.7B", revision=QWEN3_COMMIT) == QWEN3_COMMIT
+
+
+def test_model_revision_is_unknown_for_a_local_folder_or_a_model_not_in_the_cache(cache_model, tmp_path):
+    assert runs.model_revision(str(tmp_path)) == "unknown"
+    assert runs.model_revision("Qwen/Qwen3-1.7B") == "unknown"

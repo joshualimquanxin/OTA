@@ -213,6 +213,19 @@ def _gpu_info() -> dict[str, str]:
     return info
 
 
+def model_revision(model: str, revision: str | None = None) -> str:
+    """The commit of a Hugging Face model in this machine's cache (the version a job
+    loads offline), so a run says exactly which model it used. "unknown" for a local
+    folder or a model that isn't in the cache."""
+    from huggingface_hub import try_to_load_from_cache
+
+    try:
+        found = try_to_load_from_cache(model, "config.json", revision=revision)
+    except ValueError:  # not a Hugging Face name, e.g. a folder path
+        return "unknown"
+    return Path(found).parent.name if isinstance(found, str) else "unknown"
+
+
 def environment_info() -> dict[str, str]:
     """Where and with what a run ran, for env.txt: machine, GPU, library versions, git commit."""
     info = {

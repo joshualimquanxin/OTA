@@ -260,7 +260,7 @@ def _earlier_answers(path: Path) -> dict[str, str]:
     return {row["prompt"]: row.get("before", "") for row in rows}
 
 
-def _record_start(run_dir: Path, config: Config, choice: runs.RunChoice, model, precision: str) -> dict[str, str]:
+def _record_start(run_dir: Path, config: Config, choice: runs.RunChoice, precision: str) -> dict[str, str]:
     """On a fresh start, copy the config and write env.txt; on a resume, add a line to
     env.txt. Returns where the job is running (node, GPU, library versions)."""
     env = runs.environment_info()
@@ -275,7 +275,7 @@ def _record_start(run_dir: Path, config: Config, choice: runs.RunChoice, model, 
     runs.write_env(run_dir, {
         "run_id": run_dir.name, "started": now, "config_file": config.path.as_posix(), **env,
         "precision": precision, "base_model": values["base_model"],
-        "base_model_revision": getattr(model.config, "_commit_hash", None) or values["revision"] or "unknown",
+        "base_model_revision": runs.model_revision(values["base_model"], values["revision"]),
         "train_data": train_file.as_posix(), "train_data_sha256": runs.file_sha256(train_file),
         "val_data": val_file.as_posix(), "val_data_sha256": runs.file_sha256(val_file),
     })
@@ -434,7 +434,7 @@ def train(config: Config, *, resume: bool = True) -> int:
     print(f"Model: {values['base_model']} in {precision.upper()}, LoRA r={lora['r']} on {lora['target_modules']}")
 
     run_dir.mkdir(parents=True, exist_ok=True)
-    env = _record_start(run_dir, config, choice, model, precision)
+    env = _record_start(run_dir, config, choice, precision)
     prompts, fixed_path = values["fixed_prompts"], run_dir / "fixed_prompts.jsonl"
     if prompts and not choice.resume_from:
         print(f"Answering the {len(prompts)} fixed prompts before training...")

@@ -65,3 +65,24 @@ def tiny_model_dir(tmp_path_factory, tiny_tokenizer):
     model.save_pretrained(path)
     tiny_tokenizer.save_pretrained(path)
     return path
+
+
+@pytest.fixture
+def cache_model(tmp_path, monkeypatch):
+    """Swap this machine's Hugging Face cache for an empty one. Calling the fixture adds a
+    model to it the way a download does: refs/<revision> names a commit, and that commit's
+    snapshot has the model's config.json."""
+    import huggingface_hub.constants
+
+    cache = tmp_path / "hf_cache"
+    cache.mkdir()
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(cache))
+
+    def add(repo: str, commit: str, revision: str = "main") -> None:
+        folder = cache / f"models--{repo.replace('/', '--')}"
+        (folder / "refs").mkdir(parents=True, exist_ok=True)
+        (folder / "refs" / revision).write_text(commit, encoding="utf-8")
+        (folder / "snapshots" / commit).mkdir(parents=True, exist_ok=True)
+        (folder / "snapshots" / commit / "config.json").write_text("{}", encoding="utf-8")
+
+    return add
