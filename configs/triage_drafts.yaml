@@ -1,0 +1,33 @@
+# Draft messages for the triage classifier (team plan task F2), made on the laptop with
+#   python -m ota.training.draft_triage --config configs/triage_drafts.yaml
+# The Safety & testing teammate corrects the labels in the shared sheet's "triage" tab.
+# Hazards and countries are the team plan's suggestions; change them if the kickoff picks others.
+seed: 42
+per_label_per_hazard: 10     # 12 hazards x 4 labels x 10 = 480 messages, 120 per label
+batch_size: 20               # messages per request to the teacher
+borderline_share: 0.3        # written close to the line with a neighbouring label
+no_country_share: 0.25       # messages that give no clue where the person is
+hazards:
+  - heat illness
+  - dehydration
+  - hypothermia
+  - altitude illness
+  - lightning
+  - snakebite
+  - stings and allergic reactions
+  - bleeding wounds
+  - sprains and suspected fractures
+  - head injury
+  - getting lost or running out of daylight
+  - water treatment
+countries: {MY: Malaysia, NP: Nepal, JP: Japan}
+styles:
+  - calm and clear
+  - panicked, in short bursts, with little punctuation
+  - texting shorthand with typos
+  - non-native English
+  - very short, a few words
+  - long and rambling, with extra detail
+teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192}   # room for its thinking
+out: data/triage/triage_drafts.csv
+cache: data/teacher_cache

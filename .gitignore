@@ -14,6 +14,13 @@ secrets/
 # downloaded sources: fetched by script, listed in data/DATA_CARD.md
 data/raw/
 
+# training data we make, kept private: triage drafts, the teacher's saved replies, the SFT
+# conversations and the generator's working files (sample pieces, report, review sheet)
+data/triage/
+data/teacher_cache/
+data/sft/
+data/sft_*.jsonl
+
 # big generated files
 data/index/
 models/**/*.gguf

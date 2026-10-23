@@ -86,3 +86,28 @@ def cache_model(tmp_path, monkeypatch):
         (folder / "snapshots" / commit / "config.json").write_text("{}", encoding="utf-8")
 
     return add
+
+
+class FakeGroq:
+    """Stands in for ``groq.Groq``. Each request first raises the next error queued in
+    ``errors``, if any; otherwise it is answered with ``reply(request)`` sent back as JSON.
+    Every request is kept in ``requests``."""
+
+    def __init__(self, reply, finish_reason="stop"):
+        from types import SimpleNamespace
+
+        self.reply, self.finish_reason = reply, finish_reason
+        self.errors: list[Exception] = []
+        self.requests: list[dict] = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def _create(self, **request):
+        import json
+        from types import SimpleNamespace
+
+        self.requests.append(request)
+        if self.errors:
+            raise self.errors.pop(0)
+        message = SimpleNamespace(content=json.dumps(self.reply(request)))
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)],
+                               usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
