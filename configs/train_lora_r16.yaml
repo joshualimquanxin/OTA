@@ -1,0 +1,11 @@
+seed: 42
+base_model: Qwen/Qwen3-1.7B        # example; pin the exact revision
+method: lora                        # lora | qlora
+lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
+sft: {max_seq_length: 2048, completion_only_loss: true, packing: false}   # completion-only = mask prompt tokens
+train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 2,
+        per_device_batch: 4, grad_accum: 4, max_grad_norm: 1.0, weight_decay: 0.01,
+        precision: auto}   # auto = bf16 where the GPU supports it (3090, A40, L40S, RTX PRO 6000), else fp16
+data: {train: data/sft/train.jsonl, val: data/sft/val.jsonl}
+log_every_steps: 10
+eval_every_steps: 50

@@ -1,0 +1,35 @@
+# OTA Python packages, for laptops and for the cluster's "Set up the environment".
+# Lower bounds for now; once everything runs on the cluster, pin exact versions
+# from `pip freeze` of the working environment.
+
+# model: fine-tuning and export
+torch>=2.7            # the PyPI build includes CUDA 12.8, which all the cluster's GPUs support
+transformers>=4.51
+peft>=0.15
+trl>=0.18
+accelerate>=1.6
+datasets>=3.5
+bitsandbytes>=0.45    # QLoRA (E2)
+
+# search
+sentence-transformers>=4.1
+rank-bm25>=0.2.2
+faiss-cpu>=1.11
+
+# assistant, tools and app
+langgraph>=0.4
+mcp>=1.9
+astral>=3.2
+streamlit>=1.45
+ollama>=0.4
+
+# scoring and the AI judge
+groq>=0.25
+numpy>=1.26
+scipy>=1.13
+pandas>=2.2
+pyyaml>=6.0
+python-dotenv>=1.0
+
+# tests
+pytest>=8.3

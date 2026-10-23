@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# secrets: API keys live in .env, which is never committed
+.env
+secrets/
+
+# downloaded sources: fetched by script, listed in data/DATA_CARD.md
+data/raw/
+
+# big generated files
+data/index/
+models/**/*.gguf
+models/**/*.safetensors
+models/**/*.bin
+results/runs/**/checkpoint-*/
+*.gguf
+*.safetensors
+
+# editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
