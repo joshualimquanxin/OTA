@@ -1,0 +1,26 @@
+# Smoke test for the training plumbing: Qwen3-1.7B with thinking off, LoRA r=16, on 20 made-up
+# conversations (data/smoke/). A few minutes per job on a 24 GB GPU. It checks checkpoints,
+# resuming, the run folder and the console's training curves; the numbers mean nothing.
+experiment: smoke
+variant: smoke test (made-up data)
+seed: 42
+base_model: Qwen/Qwen3-1.7B
+method: lora
+lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
+sft: {max_seq_length: 2048, completion_only_loss: true, packing: false}
+train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 3,
+        per_device_batch: 2, grad_accum: 2, max_grad_norm: 1.0, weight_decay: 0.01,
+        precision: auto, gradient_checkpointing: true}
+data: {train: data/smoke/sft_train.jsonl, val: data/smoke/sft_val.jsonl}
+log_every_steps: 1
+eval_every_steps: 5          # a checkpoint is saved at every evaluation
+# Test only: on a fresh start, stop right after saving checkpoint-15, as if the cluster had paused
+# the job. "Run again" then continues from checkpoint-15. Step 15 is in the second epoch (11 steps
+# an epoch), so the resume also has to find its place in a reshuffled epoch. Delete this line to run
+# in one go.
+pretend_pause_at_step: 15
+# Answered before and after training; the console shows both on the training page.
+fixed_prompts:
+  - "I rolled my ankle about 5 km from the trailhead in Hokkaido and it's swelling fast. What should I do?"
+  - "My friend is shivering and slurring their words after we got soaked crossing a river. Is this serious?"
+  - "What number do I call for an ambulance in Nepal?"

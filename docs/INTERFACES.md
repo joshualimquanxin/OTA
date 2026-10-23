@@ -71,3 +71,5 @@ Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today
 ## Run folder (`results/runs/<YYYYMMDD>_<experiment>_<hash>/`)
 
 `config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too.
+
+A training run has no `outputs.jsonl` or `traces.jsonl`. It has `train_log.jsonl` (the curves), `checkpoints/` (not in git), `fixed_prompts.jsonl` (a few questions answered before and after training) and a `metrics.json` with `"kind": "training"`; its adapter goes to `models/adapters/<run folder name>/`.

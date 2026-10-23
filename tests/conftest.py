@@ -1,0 +1,67 @@
+"""Shared test helpers: a small tokenizer and model shaped like Qwen3, built offline."""
+import os
+from pathlib import Path
+
+import pytest
+
+# Tests never touch the network: no downloads, and no usage pings from TRL.
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+
+REPO = Path(__file__).resolve().parents[1]
+FIXTURES = Path(__file__).parent / "fixtures"
+SMOKE_DATA = REPO / "data" / "smoke"
+QWEN3 = "Qwen/Qwen3-1.7B"
+# The special tokens Qwen3's chat template writes.
+QWEN3_SPECIAL = ["<|endoftext|>", "<|im_start|>", "<|im_end|>", "<think>", "</think>",
+                 "<tool_call>", "</tool_call>", "<tool_response>", "</tool_response>"]
+
+
+@pytest.fixture(scope="session")
+def tiny_tokenizer():
+    """A byte-level BPE tokenizer learned from the smoke data, with Qwen3's special tokens
+    and Qwen3's real chat template (tests/fixtures), so chat formatting matches the real model."""
+    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+    from transformers import PreTrainedTokenizerFast
+
+    raw = Tokenizer(models.BPE())
+    raw.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    raw.decoder = decoders.ByteLevel()
+    trainer = trainers.BpeTrainer(vocab_size=1000, special_tokens=QWEN3_SPECIAL, show_progress=False,
+                                  initial_alphabet=pre_tokenizers.ByteLevel.alphabet())
+    raw.train_from_iterator([p.read_text(encoding="utf-8") for p in sorted(SMOKE_DATA.glob("*.jsonl"))], trainer)
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=raw, eos_token="<|im_end|>", pad_token="<|endoftext|>")
+    tokenizer.chat_template = (FIXTURES / "qwen3_chat_template.jinja").read_text(encoding="utf-8")
+    return tokenizer
+
+
+@pytest.fixture(scope="session")
+def qwen3_tokenizer():
+    """The real Qwen3-1.7B tokenizer, if it is in this machine's Hugging Face cache."""
+    from transformers import AutoTokenizer
+
+    try:
+        return AutoTokenizer.from_pretrained(QWEN3, local_files_only=True)
+    except OSError:
+        pytest.skip(f"{QWEN3}'s tokenizer isn't in the Hugging Face cache "
+                    f"(hf download {QWEN3} tokenizer.json tokenizer_config.json vocab.json merges.txt config.json)")
+
+
+@pytest.fixture(scope="session")
+def tiny_model_dir(tmp_path_factory, tiny_tokenizer):
+    """A randomly initialised two-layer Qwen3 model, saved with the tiny tokenizer."""
+    import torch
+    from transformers import Qwen3Config, Qwen3ForCausalLM
+
+    torch.manual_seed(0)
+    config = Qwen3Config(
+        vocab_size=len(tiny_tokenizer), hidden_size=32, intermediate_size=64, num_hidden_layers=2,
+        num_attention_heads=2, num_key_value_heads=1, head_dim=16, max_position_embeddings=4096,
+        tie_word_embeddings=True, eos_token_id=tiny_tokenizer.eos_token_id,
+        pad_token_id=tiny_tokenizer.pad_token_id, bos_token_id=None,
+    )
+    model = Qwen3ForCausalLM(config)
+    path = tmp_path_factory.mktemp("tiny-qwen3")
+    model.save_pretrained(path)
+    tiny_tokenizer.save_pretrained(path)
+    return path

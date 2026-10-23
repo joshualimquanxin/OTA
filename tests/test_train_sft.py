@@ -1,0 +1,312 @@
+"""The SFT training job: its config checks, and a whole run on CPU with a tiny model,
+including a pretend pause and the resume that follows."""
+import contextlib
+import io
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from conftest import REPO, SMOKE_DATA
+from ota.training import train_sft
+
+# --- config checks -------------------------------------------------------------------------------------
+
+MINIMAL = """\
+base_model: Qwen/Qwen3-1.7B
+data: {train: data/sft/train.jsonl, val: data/sft/val.jsonl}
+"""
+
+
+def write_config(tmp_path, text, name="cfg.yaml"):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_minimal_config_gets_the_r16_defaults(tmp_path):
+    values = train_sft.load_config(write_config(tmp_path, MINIMAL, "train_lora_r8.yaml")).values
+    assert values["experiment"] == "train-lora-r8"
+    assert values["variant"] == "LoRA r=16"
+    assert values["lora"] == {"r": 16, "alpha": 16, "dropout": 0.0, "target_modules": "all-linear"}
+    assert values["train"]["warmup_ratio"] == 0.03
+    assert values["eval_every_steps"] == 50
+    assert values["pretend_pause_at_step"] is None
+
+
+@pytest.mark.parametrize("extra, problem", [
+    ("trian: {lr: 1.0e-4}\n", "unknown setting 'trian'"),
+    ("train: {lrr: 1.0e-4}\n", "unknown setting 'train.lrr'"),
+    ("method: qlora\n", "QLoRA"),
+    ("sft: {packing: true}\n", "packing"),
+    ("train: {lr: 2e-4}\n", "train.lr must be a number"),
+    ("train: {epochs: 0}\n", "train.epochs must be more than 0"),
+    ("train: {lr: 0}\n", "train.lr must be more than 0"),
+    ("train: {precision: fp8}\n", "train.precision"),
+    ("experiment: Smoke_Test\n", "experiment"),
+    ("eval_every_steps: 5\npretend_pause_at_step: 7\n", "pretend_pause_at_step"),
+    ("fixed_prompts: How do I treat a blister?\n", "fixed_prompts"),
+])
+def test_bad_setting_is_explained(tmp_path, extra, problem):
+    with pytest.raises(train_sft.ConfigError, match=re.escape(problem)):
+        train_sft.load_config(write_config(tmp_path, MINIMAL + extra))
+
+
+def test_base_model_and_data_are_required(tmp_path):
+    with pytest.raises(train_sft.ConfigError, match="base_model"):
+        train_sft.load_config(write_config(tmp_path, "data: {train: a.jsonl, val: b.jsonl}\n"))
+    with pytest.raises(train_sft.ConfigError, match="data.val"):
+        train_sft.load_config(write_config(tmp_path, "base_model: m\ndata: {train: a.jsonl}\n"))
+
+
+@pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke"), ("train_lora_r16.yaml", "train-lora-r16")])
+def test_repo_configs_load(name, experiment):
+    assert train_sft.load_config(REPO / "configs" / name).values["experiment"] == experiment
+
+
+class FakeCuda:
+    """torch.cuda's answers for a card of a given generation: Ampere (8) and newer have
+    BF16; older cards only emulate it, which torch reports unless asked not to."""
+
+    def __init__(self, major):
+        self.major = major
+
+    def is_available(self):
+        return True
+
+    def is_bf16_supported(self, including_emulation=True):
+        return self.major >= 8 or including_emulation
+
+
+@pytest.mark.parametrize("major, expected", [(8, "bf16"), (12, "bf16"), (7, "fp16")])
+def test_auto_precision_uses_bf16_only_on_gpus_that_have_it(major, expected):
+    import torch
+
+    fake = SimpleNamespace(cuda=FakeCuda(major), bfloat16=torch.bfloat16, float16=torch.float16, float32=torch.float32)
+    assert train_sft._precision("auto", fake)[0] == expected
+
+
+def write_train_log(run_dir, gpus):
+    """A two-start train_log.jsonl: 10 s on the first GPU, then a resume that the end record says took 5 s."""
+    records = [
+        {"type": "meta", "time": "2026-10-25T10:00:00+00:00", "gpu_name": gpus[0]},
+        {"type": "train", "time": "2026-10-25T10:00:10+00:00", "step": 1, "loss": 2.0, "sec_per_step": 1.0},
+        {"type": "meta", "time": "2026-10-25T11:00:00+00:00", "gpu_name": gpus[1], "resumed_from_step": 1},
+        {"type": "train", "time": "2026-10-25T11:00:04+00:00", "step": 2, "loss": 1.5, "sec_per_step": 0.5},
+        {"type": "end", "time": "2026-10-25T11:00:05+00:00", "step": 2, "train_runtime": 5.0},
+    ]
+    (run_dir / "train_log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+
+
+def finished_trainer():
+    state = SimpleNamespace(global_step=2, best_metric=1.25, best_model_checkpoint="x/checkpoints/checkpoint-2",
+                            log_history=[{"step": 1, "loss": 2.0}, {"step": 2, "loss": 1.5}, {"step": 2, "eval_loss": 1.25}])
+    return SimpleNamespace(state=state, model=SimpleNamespace(get_nb_trainable_parameters=lambda: (5, 1000)))
+
+
+def test_metrics_of_a_run_that_stayed_on_one_gpu(tmp_path):
+    write_train_log(tmp_path, ["NVIDIA GeForce RTX 3090", "NVIDIA GeForce RTX 3090"])
+    values = train_sft.load_config(write_config(tmp_path, MINIMAL)).values
+    metrics = train_sft._metrics(finished_trainer(), tmp_path, values, {"gpu_name": "NVIDIA GeForce RTX 3090"},
+                                 Path("models/adapters/x"), (10, 2))
+    assert metrics["gpu_name"] == "NVIDIA GeForce RTX 3090"
+    assert metrics["resumed_at_steps"] == [1]
+    numbers = {key: item["value"] for key, item in metrics["metrics"].items()}
+    assert numbers["val_loss"] == 1.25 and numbers["train_loss"] == 1.5 and numbers["trainable_pct"] == 0.5
+    assert numbers["step_time_s"] == 0.75  # the median of 1.0 and 0.5
+    assert numbers["train_runtime_s"] == 15.0  # 10 s before the pause, then the 5 s the end record gives
+
+
+def test_speed_and_memory_are_left_out_when_a_run_moved_between_gpus(tmp_path):
+    """Step time and memory are only comparable on one GPU type (doc 04 §9)."""
+    write_train_log(tmp_path, ["NVIDIA GeForce RTX 3090", "NVIDIA A40"])
+    values = train_sft.load_config(write_config(tmp_path, MINIMAL)).values
+    metrics = train_sft._metrics(finished_trainer(), tmp_path, values, {"gpu_name": "NVIDIA A40"},
+                                 Path("models/adapters/x"), (10, 2))
+    assert metrics["gpu_name"] == "NVIDIA GeForce RTX 3090 + NVIDIA A40"
+    assert "step_time_s" not in metrics["metrics"] and "peak_gpu_mem_gb" not in metrics["metrics"]
+    assert metrics["metrics"]["val_loss"]["value"] == 1.25
+
+
+def test_missing_data_file_stops_before_loading_the_model(tmp_path, capsys):
+    path = write_config(tmp_path, MINIMAL.replace("data/sft/train.jsonl", (tmp_path / "nope.jsonl").as_posix()))
+    assert train_sft.main(["--config", str(path)]) == 2
+    assert "nope.jsonl" in capsys.readouterr().err
+
+
+# --- answering the fixed prompts ----------------------------------------------------------------------
+
+
+class ScriptedModel:
+    """Stands in for a model: generate() adds set replies after each prompt and pads the
+    batch, the way Hugging Face's generate() returns finished replies."""
+
+    device = "cpu"
+
+    def __init__(self, tokenizer, replies):
+        self.tokenizer, self.replies, self.training, self.prompts = tokenizer, replies, True, []
+
+    def eval(self):
+        self.training = False
+
+    def train(self, mode=True):
+        self.training = mode
+
+    def generate(self, input_ids, attention_mask, generation_config):
+        import torch
+
+        pad = self.tokenizer.pad_token_id
+        self.prompts = [self.tokenizer.decode([t for t in row.tolist() if t != pad]) for row in input_ids]
+        ends = [self.tokenizer(r, add_special_tokens=False)["input_ids"] + [self.tokenizer.eos_token_id]
+                for r in self.replies]
+        rows = [row.tolist() + end for row, end in zip(input_ids, ends)]
+        width = max(len(row) for row in rows)
+        return torch.tensor([row + [pad] * (width - len(row)) for row in rows])
+
+
+def test_fixed_prompts_are_answered_with_thinking_off_up_to_the_end_of_turn(tiny_tokenizer):
+    record = json.loads((SMOKE_DATA / "sft_train.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    model = ScriptedModel(tiny_tokenizer, ["Rest it.", '{"triage": "ROUTINE", "steps": ["Rest."]}'])
+    answers = train_sft.generate_answers(model, tiny_tokenizer, ["Sore knee?", "My ankle hurts after a long fall."], record)
+    assert answers == ["Rest it.", '{"triage": "ROUTINE", "steps": ["Rest."]}']
+    for prompt, question in zip(model.prompts, ["Sore knee?", "My ankle hurts after a long fall."]):
+        assert prompt.startswith("<|im_start|>system\n" + record["messages"][0]["content"])
+        assert prompt.endswith(f"<|im_start|>user\n{question}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
+    assert model.training is True and tiny_tokenizer.padding_side == "right"
+
+
+# --- a whole run on CPU -------------------------------------------------------------------------------
+
+TINY = """\
+# A tiny run for the tests.
+experiment: tiny
+seed: 42
+base_model: {model}
+lora: {{r: 4, alpha: 8, dropout: 0.0, target_modules: all-linear}}
+sft: {{max_seq_length: 4096, completion_only_loss: true, packing: false}}
+train: {{lr: 5.0e-3, scheduler: cosine, warmup_ratio: 0.1, epochs: 2,
+        per_device_batch: 2, grad_accum: 1, max_grad_norm: 1.0, weight_decay: 0.0,
+        precision: auto, gradient_checkpointing: false}}
+data: {{train: train.jsonl, val: val.jsonl}}
+log_every_steps: 1
+eval_every_steps: 2
+fixed_prompts: ["How do I treat a blister?"]
+"""
+TRAIN_IDS = {"smoke-001", "smoke-004", "smoke-014", "smoke-017"}  # 9 examples: 5 steps an epoch at batch 2, so the pause at step 6 is inside the second epoch
+VAL_IDS = {"smoke-021", "smoke-024"}
+
+
+def subset(source, ids, target):
+    lines = [line for line in source.read_text(encoding="utf-8").splitlines() if json.loads(line)["id"] in ids]
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def run_main(config_path):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = train_sft.main(["--config", str(config_path), "--resume", "auto"])
+    return code, out.getvalue()
+
+
+def read_log(run_dir):
+    return [json.loads(line) for line in (run_dir / "train_log.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def by_step(records, kind, key):
+    """The last value of `key` per step, as the console reads the log (a resumed job repeats steps)."""
+    return {r["step"]: r[key] for r in records if r["type"] == kind and key in r}
+
+
+@pytest.fixture(scope="module")
+def tiny_runs(tmp_path_factory, tiny_model_dir):
+    work = tmp_path_factory.mktemp("work")
+    subset(SMOKE_DATA / "sft_train.jsonl", TRAIN_IDS, work / "train.jsonl")
+    subset(SMOKE_DATA / "sft_val.jsonl", VAL_IDS, work / "val.jsonl")
+    tiny = TINY.format(model=Path(tiny_model_dir).as_posix())
+    paused = write_config(work, tiny + "pretend_pause_at_step: 6\n", "paused.yaml")
+    straight = write_config(work, tiny.replace("experiment: tiny", "experiment: tiny-straight"), "straight.yaml")
+
+    result = SimpleNamespace(work=work, paused_config=paused)
+    with contextlib.chdir(work):
+        result.first = run_main(paused)
+        [result.run_dir] = (work / "results" / "runs").iterdir()
+        result.after_first = {
+            "log": read_log(result.run_dir),
+            "fixed": (result.run_dir / "fixed_prompts.jsonl").read_text(encoding="utf-8"),
+            "checkpoints": sorted(p.name for p in (result.run_dir / "checkpoints").glob("checkpoint-*")),
+            "metrics": (result.run_dir / "metrics.json").exists(),
+        }
+        result.second = run_main(paused)
+        result.straight = run_main(straight)
+    result.runs = sorted(p.name for p in (work / "results" / "runs").iterdir())
+    result.straight_dir = next(work / "results" / "runs" / n for n in result.runs if "_tiny-straight_" in n)
+    return result
+
+
+def test_pretend_pause_stops_after_its_checkpoint_and_leaves_the_run_unfinished(tiny_runs):
+    code, out = tiny_runs.first
+    assert code == 0
+    assert re.fullmatch(r"\d{8}_tiny_[0-9a-f]{6}", tiny_runs.run_dir.name)
+    assert f"Run folder: results/runs/{tiny_runs.run_dir.name} (new run)" in out
+    assert "Pretend pause" in out and "checkpoint-6" in out
+    assert f"OTA_TRAIN_LOG={(tiny_runs.run_dir / 'train_log.jsonl').resolve()}" in out
+    first = tiny_runs.after_first
+    assert "checkpoint-6" in first["checkpoints"]
+    assert first["metrics"] is False
+    assert sorted(by_step(first["log"], "train", "loss")) == [1, 2, 3, 4, 5, 6]
+    assert not [r for r in first["log"] if r["type"] == "end"]
+    [fixed] = [json.loads(line) for line in first["fixed"].splitlines()]
+    assert fixed["prompt"] == "How do I treat a blister?"
+    assert isinstance(fixed["before"], str) and fixed["after"] == ""  # a random model's words can't be predicted
+
+
+def test_run_again_continues_from_the_checkpoint_and_finishes(tiny_runs):
+    code, out = tiny_runs.second
+    assert code == 0
+    assert "Resuming from checkpoint-6" in out
+    assert f"Run folder: results/runs/{tiny_runs.run_dir.name} (continuing)" in out
+    log = read_log(tiny_runs.run_dir)
+    metas = [r for r in log if r["type"] == "meta"]
+    assert [m.get("resumed_from_step") for m in metas] == [None, 6]
+    assert sorted(by_step(log, "train", "loss")) == list(range(1, 11))
+    assert [r["step"] for r in log if r["type"] == "end"] == [10]
+
+
+def test_finished_run_has_every_file_the_console_reads(tiny_runs):
+    run_dir = tiny_runs.run_dir
+    assert (run_dir / "config.yaml").read_text(encoding="utf-8") == tiny_runs.paused_config.read_text(encoding="utf-8")
+    env = (run_dir / "env.txt").read_text(encoding="utf-8")
+    for key in ("python:", "torch:", "transformers:", "peft:", "trl:", "gpu_name:", "git_commit:",
+                "base_model:", "train_data_sha256:", "val_data_sha256:"):
+        assert key in env, key
+    assert re.search(r"^resume_1: from checkpoint-6 ", env, re.MULTILINE)
+
+    metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert (metrics["kind"], metrics["run_id"], metrics["resumed_at_steps"]) == ("training", run_dir.name, [6])
+    for key in ("val_loss", "train_loss", "step_time_s", "train_runtime_s", "trainable_pct"):
+        assert isinstance(metrics["metrics"][key]["value"], float), key
+    assert metrics["n_train_examples"] == 9 and metrics["n_val_examples"] == 4
+
+    adapter = tiny_runs.work / "models" / "adapters" / run_dir.name
+    assert metrics["adapter_dir"] == f"models/adapters/{run_dir.name}"
+    assert json.loads((adapter / "adapter_config.json").read_text(encoding="utf-8"))["r"] == 4
+    assert (adapter / "adapter_model.safetensors").stat().st_size > 0
+
+    first_fixed = json.loads(tiny_runs.after_first["fixed"])
+    [fixed] = [json.loads(line) for line in (run_dir / "fixed_prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert fixed["before"] == first_fixed["before"]  # answered once, when the run started
+    assert isinstance(fixed["after"], str)
+
+
+def test_resumed_run_matches_a_run_that_never_stopped(tiny_runs):
+    code, out = tiny_runs.straight
+    assert code == 0 and "Pretend pause" not in out
+    assert len(tiny_runs.runs) == 2
+    resumed, straight = read_log(tiny_runs.run_dir), read_log(tiny_runs.straight_dir)
+    for kind, key in (("train", "loss"), ("eval", "eval_loss")):
+        a, b = by_step(resumed, kind, key), by_step(straight, kind, key)
+        assert sorted(a) == sorted(b)
+        for step in a:
+            assert a[step] == pytest.approx(b[step], rel=1e-5, abs=1e-6), (kind, step)

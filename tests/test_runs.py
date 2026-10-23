@@ -1,0 +1,167 @@
+"""Run folders: naming, which run --resume auto continues, and the files that mark a run."""
+import json
+
+import pytest
+
+from ota import runs
+
+TODAY = "20261025"
+
+
+def make_run(runs_dir, name, checkpoints=(), half_saved=(), finished=False):
+    run_dir = runs_dir / name
+    run_dir.mkdir(parents=True)
+    for step in checkpoints:
+        ckpt = run_dir / "checkpoints" / f"checkpoint-{step}"
+        ckpt.mkdir(parents=True)
+        (ckpt / "adapter_model.safetensors").write_bytes(b"weights")
+        (ckpt / "trainer_state.json").write_text(json.dumps({"global_step": step}))
+    for step in half_saved:  # the job stopped while saving: weights written, trainer_state.json not yet
+        ckpt = run_dir / "checkpoints" / f"checkpoint-{step}"
+        ckpt.mkdir(parents=True)
+        (ckpt / "adapter_model.safetensors").write_bytes(b"weights")
+    if finished:
+        (run_dir / "metrics.json").write_text("{}")
+    return run_dir
+
+
+# --- the hash in a run's name ----------------------------------------------------------------------
+
+
+def test_hash_ignores_key_order(tmp_path):
+    data = tmp_path / "train.jsonl"
+    data.write_text('{"id": 1}\n')
+    a = runs.run_hash({"seed": 42, "train": {"lr": 2e-4, "epochs": 3}}, [data])
+    b = runs.run_hash({"train": {"epochs": 3, "lr": 2e-4}, "seed": 42}, [data])
+    assert a == b
+
+
+def test_hash_changes_when_a_setting_changes(tmp_path):
+    data = tmp_path / "train.jsonl"
+    data.write_text('{"id": 1}\n')
+    assert runs.run_hash({"seed": 42}, [data]) != runs.run_hash({"seed": 43}, [data])
+
+
+def test_hash_changes_when_the_data_changes(tmp_path):
+    data = tmp_path / "train.jsonl"
+    data.write_text('{"id": 1}\n')
+    before = runs.run_hash({"seed": 42}, [data])
+    data.write_text('{"id": 2}\n')
+    assert runs.run_hash({"seed": 42}, [data]) != before
+
+
+# --- which run a job uses ---------------------------------------------------------------------------
+
+
+def test_new_run_is_named_by_day_experiment_and_hash(tmp_path):
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123"
+    assert choice.resume_from is None
+
+
+def test_continues_from_the_newest_complete_checkpoint(tmp_path):
+    run_dir = make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[5, 10])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == run_dir
+    assert choice.resume_from == run_dir / "checkpoints" / "checkpoint-10"
+
+
+def test_half_saved_checkpoint_is_skipped_but_not_deleted(tmp_path):
+    """Hugging Face rewrites that folder when training gets back to its step. Deleting it
+    could pull files from under another job that is still writing it."""
+    run_dir = make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[5], half_saved=[10])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.resume_from == run_dir / "checkpoints" / "checkpoint-5"
+    assert choice.skipped == [run_dir / "checkpoints" / "checkpoint-10"]
+    assert (run_dir / "checkpoints" / "checkpoint-10" / "adapter_model.safetensors").exists()
+
+
+def test_checkpoint_with_unreadable_trainer_state_does_not_count(tmp_path):
+    run_dir = make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[5, 10])
+    (run_dir / "checkpoints" / "checkpoint-10" / "trainer_state.json").write_text('{"global_st')
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.resume_from == run_dir / "checkpoints" / "checkpoint-5"
+
+
+def test_finished_run_is_never_continued(tmp_path):
+    make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[5, 10], finished=True)
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123-2"
+    assert choice.resume_from is None
+
+
+def test_run_without_a_checkpoint_is_left_alone(tmp_path):
+    make_run(tmp_path, "20261025_smoke_abc123", half_saved=[5])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123-2"
+    assert choice.resume_from is None
+    assert (tmp_path / "20261025_smoke_abc123" / "checkpoints" / "checkpoint-5").exists()
+
+
+def test_continues_a_run_started_on_an_earlier_day(tmp_path):
+    run_dir = make_run(tmp_path, "20261024_smoke_abc123", checkpoints=[30])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == run_dir
+    assert choice.resume_from == run_dir / "checkpoints" / "checkpoint-30"
+
+
+def test_newest_unfinished_run_wins(tmp_path):
+    make_run(tmp_path, "20261024_smoke_abc123", checkpoints=[30])
+    make_run(tmp_path, "20261025_smoke_abc123-2", checkpoints=[5])
+    make_run(tmp_path, "20261025_smoke_abc123-10", checkpoints=[15])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123-10"
+
+
+def test_runs_of_other_settings_or_experiments_are_not_continued(tmp_path):
+    make_run(tmp_path, "20261025_smoke_ffffff", checkpoints=[10])
+    make_run(tmp_path, "20261025_smokey_abc123", checkpoints=[10])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123"
+    assert choice.resume_from is None
+
+
+def test_resume_off_always_starts_a_new_run(tmp_path):
+    make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[10])
+    choice = runs.choose_run(tmp_path, "smoke", "abc123", today=TODAY, resume=False)
+    assert choice.run_dir == tmp_path / "20261025_smoke_abc123-2"
+    assert choice.resume_from is None
+
+
+# --- the files that describe a run ------------------------------------------------------------------
+
+
+def test_metrics_json_marks_the_run_finished_with_rounded_numbers(tmp_path):
+    run_dir = make_run(tmp_path, "20261025_smoke_abc123", checkpoints=[10])
+    assert not runs.is_finished(run_dir)
+    runs.write_metrics(run_dir, {"kind": "training", "metrics": {"val_loss": {"value": 1.23456789}}})
+    assert runs.is_finished(run_dir)
+    saved = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert saved == {"kind": "training", "metrics": {"val_loss": {"value": 1.2346}}}
+    assert sorted(p.name for p in run_dir.iterdir()) == ["checkpoints", "metrics.json"]
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")])
+def test_metrics_json_writes_non_finite_numbers_as_text(tmp_path, bad):
+    runs.write_metrics(tmp_path, {"metrics": {"val_loss": {"value": bad}}})
+    saved = json.loads((tmp_path / "metrics.json").read_text(encoding="utf-8"))
+    assert saved["metrics"]["val_loss"]["value"] == str(bad)
+
+
+def test_env_txt_keeps_the_first_start_and_adds_a_line_per_resume(tmp_path):
+    runs.write_env(tmp_path, {"gpu_name": "NVIDIA GeForce RTX 3090", "torch": "2.14.1"})
+    runs.add_resume_note(tmp_path, "step 10 on node voodoo, NVIDIA A40, job 336400")
+    runs.add_resume_note(tmp_path, "step 20 on node voodoo, NVIDIA A40, job 336401")
+    lines = (tmp_path / "env.txt").read_text(encoding="utf-8").splitlines()
+    assert lines == [
+        "gpu_name: NVIDIA GeForce RTX 3090",
+        "torch: 2.14.1",
+        "resume_1: step 10 on node voodoo, NVIDIA A40, job 336400",
+        "resume_2: step 20 on node voodoo, NVIDIA A40, job 336401",
+    ]
+
+
+def test_environment_info_names_the_library_versions():
+    info = runs.environment_info()
+    for key in ("python", "torch", "transformers", "peft", "trl", "accelerate", "datasets", "node", "git_commit"):
+        assert info[key], key

@@ -19,6 +19,8 @@ data/index/
 models/**/*.gguf
 models/**/*.safetensors
 models/**/*.bin
+models/adapters/
+results/runs/**/checkpoints/
 results/runs/**/checkpoint-*/
 *.gguf
 *.safetensors
