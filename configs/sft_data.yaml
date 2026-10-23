@@ -1,0 +1,33 @@
+# SFT training conversations, made on the laptop with
+#   python -m ota.training.make_sft_data --config configs/sft_data.yaml [--limit 5]
+# Writes data/sft_v1_train.jsonl and data/sft_v1_val.jsonl, plus a report and a review sheet in data/sft/.
+# Upload the two .jsonl files with the console (Files & backup > Upload, to data/) to train on them.
+seed: 42
+name: v1
+# Sample pieces cut from the manuals until the Search teammate's chunks arrive (Tue 27 Oct);
+# then use data/processed/chunks_400.jsonl.
+chunks: [data/sft/sample_chunks.jsonl]
+scenarios_per_chunk: 4
+search_again_share: 0.1      # the first search misses and the model searches again
+not_covered_share: 0.05      # nothing relevant is found; the answer says so
+no_country_share: 0.2        # users who don't say where they are
+other_country_share: 0.1     # users in a country emergency_contacts has no numbers for
+other_countries: {ID: Indonesia, NZ: New Zealand, PE: Peru, TW: Taiwan}
+results_per_search: 3        # the piece plus two decoys
+val_share: 0.1               # of the search pieces, held out for validation
+max_tokens: 6144             # train with sft.max_seq_length at least this (searching twice shows 6 extracts)
+tokenizer: Qwen/Qwen3-1.7B
+review_share: 0.1            # of the non-red-flag conversations; every red flag is reviewed
+styles:
+  - calm and clear
+  - panicked, in short bursts, with little punctuation
+  - texting shorthand with typos
+  - non-native English
+  - very short, a few words
+  - long and rambling, with extra detail
+# unsafe_patterns: steps matching any of these are left out. The starter list is in
+# make_sft_data.DEFAULTS; set it here to replace it (e.g. with the Safety teammate's list).
+teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192}
+out_dir: data
+work_dir: data/sft
+cache: data/teacher_cache

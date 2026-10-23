@@ -44,7 +44,7 @@ def _tool_call_problem(call: Any) -> str | None:
     return None
 
 
-def _problem(record: Any) -> str | None:
+def problem(record: Any) -> str | None:
     """What's wrong with one conversation, or None."""
     if not isinstance(record, dict):
         return "each line must be a JSON object"
@@ -103,10 +103,10 @@ def read_conversations(path: str | os.PathLike[str]) -> list[dict]:
                 record = json.loads(line)
             except ValueError as err:
                 raise DataError(f"{path}:{number}: not valid JSON ({err})") from None
-            problem = _problem(record)
-            if problem:
+            issue = problem(record)
+            if issue:
                 where = f" (id {record['id']})" if isinstance(record, dict) and record.get("id") else ""
-                raise DataError(f"{path}:{number}: {problem}{where}")
+                raise DataError(f"{path}:{number}: {issue}{where}")
             records.append(record)
     if not records:
         raise DataError(f"{path}: no conversations")

@@ -7,18 +7,40 @@
 ```json
 {"chunk_id": "ifrc2020_s05_c03", "source_id": "ifrc2020",
  "title": "International First Aid Guidelines 2020", "section": "…",
- "char_start": 18240, "char_end": 19910, "text": "…"}
+ "char_start": 18240, "char_end": 19910, "country": null, "text": "…"}
 ```
 
 `char_start` and `char_end` are positions in the cleaned source text, so scoring can match the answer key.
 
-## Search result (what `search(question, k)` returns, one per piece)
+`country` is `null` for a source that applies anywhere. A source written for one country gets its two-letter code: Nepal's snakebite guideline is `"NP"`, because its advice fits Nepal's snakes and may be wrong elsewhere.
+
+## Search result (what `search(question, k, country=None)` returns, one per piece)
 
 ```json
 {"chunk_id": "…", "source_id": "…", "title": "…", "section": "…",
- "char_start": 18240, "char_end": 19910, "text": "…",
+ "char_start": 18240, "char_end": 19910, "country": null, "text": "…",
  "scores": {"bm25": 12.3, "dense": 0.71, "rrf_rank": 2, "rerank": 0.93}}
 ```
+
+With `country` given, search looks through the pieces that apply anywhere plus that country's own. Without it, only the pieces that apply anywhere.
+
+## Tools the assistant can call
+
+The model calls these by name, with JSON arguments, and reads the JSON each one returns. The Tools & app teammate builds them in `src/ota/tools/` (team plan T2) and confirms these names and fields by Mon 26 Oct (T1). The training data uses exactly these names, arguments and results. Changing them afterwards means rebuilding the training data, so speak up early.
+
+When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong and what would work, so the model can try again.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets) |
+| `emergency_contacts` | `country_code` (`MY`, `NP` or `JP`) | `{"country_code": "NP", "country": "Nepal", "numbers": [{"service": "police", "number": "100"}, {"service": "tourist police", "number": "1144"}, {"service": "ambulance", "number": "102"}], "source": "<official link>", "checked": "2026-10-23"}`. For any other code: `{"error": "No emergency numbers for PE. Known countries: MY, NP, JP."}` |
+| `daylight` | `lat`, `lon` (degrees), `date` (`2026-10-24`), `now` (local time, `16:05`) | `{"sunset": "17:52", "daylight_left_h": 1.8}` |
+| `heat_index` | `temp_c`, `rh` (relative humidity, %) | `{"heat_index_c": 45.1, "risk": "danger", "source": "US NWS"}`; `risk` is `caution`, `extreme caution`, `danger` or `extreme danger` |
+| `wind_chill` | `temp_c`, `wind_kmh` | `{"wind_chill_c": -12.3, "source": "US NWS"}`; outside the formula's range (above 10 °C, or wind under 4.8 km/h), an error |
+| `water_plan` | `hours`, `temp_c`, `exertion` (`low`, `moderate` or `high`), `people` | `{"litres_per_person": 3.0, "litres_total": 12.0, "source": "…"}` |
+| `casualty_report` | `time_of_incident`, `mechanism`, `injuries_or_illness`, `conscious`, `breathing`, `treatment_given` (list), `location_description`, `group_size`, `needs` (optional), `lat`, `lon` (optional) | `{"report": <a casualty report, format below>, "text": "<a short version that fits in an SMS>"}` |
+
+The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. The assistant and the training data both use that file, so they can't drift apart.
 
 ## Tool-call log (one line per step in `traces.jsonl`)
 
@@ -36,6 +58,8 @@
 {"triage": "EMERGENCY", "steps": ["…"], "warnings": ["Do NOT …"], "citations": ["chunk_id"],
  "evacuate": {"recommended": true, "reason": "…"}, "casualty_report": null}
 ```
+
+`steps` are in the order to do them. `citations` are `chunk_id`s from this conversation's search results, and only those. An emergency number in the answer must come from `emergency_contacts` in the same conversation.
 
 ## Casualty report (rescue handover: Mechanism, Injuries, Signs, Treatment)
 

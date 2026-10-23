@@ -1,0 +1,624 @@
+"""Make SFT training conversations from search pieces, with the teacher (owner: M; doc 04 §7).
+
+Run on the laptop, because the teacher is online:
+
+    python -m ota.training.make_sft_data --config configs/sft_data.yaml [--limit 5]
+
+For each search piece (docs/INTERFACES.md), the plan fixes a few slots: the country the
+user is in, how they write, and what kind of conversation it becomes. The teacher then
+writes one scenario per slot from that piece alone: the user's message, the triage
+label, the search query, and the steps and warnings, taken only from the piece.
+
+The code, not the teacher, builds each conversation, in the format train_sft reads
+(sft_data). The model sees the system prompt and tools from ota.agent.prompt, calls
+search_manuals and reads the piece among decoys that a keyword search ranks high, and
+answers in the Answer format, citing the piece. Kinds of conversation:
+
+- answer: search, then answer from the piece.
+- search_again: the first search misses (decoys only); the model searches again with
+  better words, finds the piece and answers.
+- not_covered: the search finds nothing relevant; the answer says the manuals don't
+  cover it and gives no first-aid steps.
+
+When the teacher labels a scenario EMERGENCY or URGENT, the model also calls
+emergency_contacts with the user's country as it searches, and the first step calls for
+help with a number it returned. A user with no country is told to call their local
+emergency number; a country without numbers gets the tool's error.
+
+Scenarios that break a rule (shape, calling for help first, phone numbers, unsafe
+advice, repeats, length) are left out and counted. Training and validation split by
+search piece, so validation measures pieces the model never trained on. A review sheet
+lists every red-flag conversation and a share of the rest for a person to check.
+
+The teacher's replies are saved (ota.training.teacher), so changing the system prompt,
+the tools or this assembly and running again costs nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import random
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from ota import settings
+from ota.agent import prompt
+from ota.training import sft_data
+from ota.training.dedupe import Seen, normal
+from ota.training.teacher import DEFAULT_MODEL, Teacher, TeacherBadReply, TeacherError, plain
+
+RECIPES = ("answer", "search_again", "not_covered")
+RED_FLAGS = ("EMERGENCY", "URGENT")
+NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
+REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations",
+                  "source extract", "verdict", "note"]
+
+# Stands in for the Tools & app teammate's emergency_contacts (team plan T2, due Wed 28 Oct),
+# with the numbers checked on 23 Oct 2026. Swap in the real tool when it lands; the teacher's
+# saved replies make rebuilding the conversations free.
+EMERGENCY_CONTACTS = {
+    "MY": {"country": "Malaysia", "numbers": [{"service": "police, ambulance and fire", "number": "999"}],
+           "source": "malaysia.gov.my", "checked": "2026-10-23"},
+    "NP": {"country": "Nepal", "numbers": [{"service": "police", "number": "100"},
+                                           {"service": "tourist police", "number": "1144"},
+                                           {"service": "ambulance", "number": "102"}],
+           "source": "Nepal Police; UK government travel advice for Nepal", "checked": "2026-10-23"},
+    "JP": {"country": "Japan", "numbers": [{"service": "police", "number": "110"},
+                                           {"service": "fire and ambulance", "number": "119"}],
+           "source": "Japan National Tourism Organization", "checked": "2026-10-23"},
+}
+
+DEFAULTS: dict[str, Any] = {
+    "seed": 42,
+    "name": "v1",  # the output is data/sft_<name>_train.jsonl and data/sft_<name>_val.jsonl
+    "chunks": ["data/sft/sample_chunks.jsonl"],
+    "scenarios_per_chunk": 4,
+    "search_again_share": 0.1,
+    "not_covered_share": 0.05,
+    "no_country_share": 0.2,  # users who don't say where they are
+    "other_country_share": 0.1,  # users in a country emergency_contacts has no numbers for
+    "other_countries": {"ID": "Indonesia", "NZ": "New Zealand", "PE": "Peru", "TW": "Taiwan"},
+    "results_per_search": 3,
+    "val_share": 0.1,
+    "max_tokens": 6144,  # conversations whose longest turn is longer are left out
+    "tokenizer": "Qwen/Qwen3-1.7B",  # measures that length
+    "review_share": 0.1,  # of the conversations that aren't red flags; all red flags are reviewed
+    "styles": ["calm and clear"],
+    # Steps matching any of these are left out ("Do NOT ..." steps and warnings are fine). A
+    # starter list of advice the manuals warn against; the Safety teammate's "Never say" tab
+    # replaces it (Thu 29 Oct).
+    "unsafe_patterns": [
+        r"\b(cut|slice|incise)\b[^.]{0,40}\b(bite|wound|fang)",
+        r"\bsuck\b[^.]{0,30}\bvenom",
+        r"\btourniquet\b[^.]{0,60}\b(snake|bite)|\b(snake|bite)\b[^.]{0,60}\btourniquet",
+        r"\bice\b[^.]{0,40}\bsnake",
+        r"\brub\b[^.]{0,40}\b(frostbit|frozen|numb)",
+        r"\b(alcohol|whisky|whiskey|brandy|beer)\b[^.]{0,40}\b(warm|hypotherm|cold)",
+        r"\bbutter\b[^.]{0,40}\bburn",
+    ],
+    "teacher": {"model": DEFAULT_MODEL, "reasoning_effort": "medium", "temperature": 1.0,
+                "max_completion_tokens": 8192},
+    "out_dir": "data",
+    "work_dir": "data/sft",
+    "cache": "data/teacher_cache",
+}
+
+TEACHER_SYSTEM = """\
+You write training conversations for OTA, an offline first-aid and safety assistant for people \
+on treks, hikes and camping trips. You get one extract from a first-aid or survival manual and a \
+list of slots. For each slot, write a scenario:
+
+- user: what a person on a trek might type to OTA, about a situation this extract covers, in the \
+slot's style. Vary who is hurt, what happened, ages, places and how far they are from help. If \
+the slot's country is null, name no place, region or country.
+- triage: EMERGENCY (a life is in danger now), URGENT (needs medical care today, or an \
+evacuation), ROUTINE (a health question, no rush) or NON_MEDICAL (gear, planning or navigation, \
+with no one hurt or ill), for the situation you wrote. Questions about treating water, gear, \
+routes or planning are NON_MEDICAL unless someone is already ill or hurt.
+- query: what OTA types into its manual search to find this extract: a few plain words.
+- first_query: only when search_again is true, a first search that is too vague or about the \
+wrong thing, so it misses; otherwise "".
+- steps: what to do, in order: short, concrete actions a stressed person can follow, using only \
+what the extract says. Write them to the person typing ("Move him into the shade"). What not to \
+do goes in warnings, not steps.
+- warnings: what not to do ("Do NOT ...") and signs that it's getting worse, only from the \
+extract; [] if it gives none.
+- evacuate: recommended (true or false) and the reason, in one sentence.
+
+Calling for help: if triage is EMERGENCY or URGENT, the first step is calling for help. If the \
+slot lists emergency numbers, say which to call ("Call 102 for an ambulance."). If it lists none \
+but gives a country, tell them to call the local emergency number. If the country is null, tell \
+them to call their local emergency number and say which country they are in. Use no other phone \
+numbers.
+
+When found is false, OTA's search finds nothing relevant, so its answer only says the manuals \
+don't cover it: for EMERGENCY or URGENT, still write the calling-for-help step first.
+
+Never add a fact, dose, number or time that isn't in the extract or the slot.
+
+Reply with JSON: {"scenarios": [{"slot", "user", "triage", "query", "first_query", "steps", \
+"warnings", "evacuate": {"recommended", "reason"}}]}, one scenario per slot."""
+
+_TEXT_LIST = {"type": "array", "items": {"type": "string"}}
+SCHEMA = {
+    "type": "object",
+    "properties": {"scenarios": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "slot": {"type": "integer"}, "user": {"type": "string"},
+            "triage": {"type": "string", "enum": list(prompt.LABELS)},
+            "query": {"type": "string"}, "first_query": {"type": "string"},
+            "steps": _TEXT_LIST, "warnings": _TEXT_LIST,
+            "evacuate": {"type": "object",
+                         "properties": {"recommended": {"type": "boolean"}, "reason": {"type": "string"}},
+                         "required": ["recommended", "reason"], "additionalProperties": False}},
+        "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate"],
+        "additionalProperties": False}}},
+    "required": ["scenarios"], "additionalProperties": False,
+}
+
+CALLING = re.compile(r"\b(call|dial|phone|ring|contact|text|get help|send for help|emergency services)\b", re.I)
+# A phone number: 2 to 4 digits standing alone (not part of a decimal), and not an amount of something.
+PHONE = re.compile(r"(?<!\d)(?<!\d[.,])\d{2,4}(?!\d|[.,]\d)(?!\s*(?:%|-|m\b|km|cm|mm|ml|l\b|litres?|liters?|kg|g\b|"
+                   r"min|minutes?|hours?|h\b|seconds?|days?|times|people|degrees|feet|ft\b))", re.I)
+NEGATED = re.compile(r"^\s*(do not|don't|never|avoid)\b", re.I)
+
+
+class ConfigError(ValueError):
+    """A config that can't be used, with what's wrong in plain words."""
+
+
+@dataclass(frozen=True)
+class Slot:
+    """One conversation to make from a search piece."""
+    chunk_id: str
+    number: int  # its place in the request to the teacher, from 1
+    country_code: str | None  # None: the user doesn't say where they are
+    style: str
+    recipe: str  # answer, search_again or not_covered
+
+
+# --------------------------------------------------------------------- the config
+def load_config(path: str | Path) -> dict:
+    """Read and check an SFT-data config. Raises ConfigError saying what's wrong."""
+    path = Path(path)
+
+    def fail(message: str):
+        raise ConfigError(f"{path}: {message}")
+
+    config = settings.merge(DEFAULTS, settings.read(path, ConfigError), fail, plain=("other_countries",))
+    if not isinstance(config["name"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", config["name"]):
+        fail("name must be lowercase letters, digits and dashes (it goes in the file names), e.g. name: v1")
+    for name in ("seed",):
+        if not settings.whole(config[name], 0):
+            fail(f"{name} must be a whole number")
+    for name in ("scenarios_per_chunk", "results_per_search", "max_tokens"):
+        if not settings.whole(config[name], 1):
+            fail(f"{name} must be a whole number of 1 or more")
+    if config["results_per_search"] < 2:
+        fail("results_per_search must be 2 or more: the piece plus at least one decoy")
+    for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
+                 "review_share"):
+        if not settings.share(config[name]):
+            fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
+    for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
+        if config[first] + config[second] > 1:
+            fail(f"{first} and {second} add up to more than 1")
+    chunks = config["chunks"]
+    if not isinstance(chunks, list) or not chunks or not all(isinstance(c, str) and c for c in chunks):
+        fail("chunks must be a list of .jsonl files of search pieces")
+    if not isinstance(config["styles"], list) or not config["styles"] or not all(
+            isinstance(s, str) and s.strip() for s in config["styles"]):
+        fail("styles must be a list with at least one entry")
+    others = config["other_countries"]
+    if not isinstance(others, dict) or set(others) & set(EMERGENCY_CONTACTS):
+        fail("other_countries must be codes and names of countries emergency_contacts has no numbers for")
+    patterns = config["unsafe_patterns"]
+    if not isinstance(patterns, list):
+        fail("unsafe_patterns must be a list of regular expressions")
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except (re.error, TypeError) as err:
+            fail(f"unsafe_patterns has one that isn't a valid regular expression ({pattern!r}: {err})")
+    teacher = config["teacher"]
+    if teacher["reasoning_effort"] not in ("low", "medium", "high"):
+        fail("teacher.reasoning_effort must be low, medium or high")
+    if not settings.whole(teacher["max_completion_tokens"], 256):
+        fail("teacher.max_completion_tokens must be a whole number of 256 or more")
+    return config
+
+
+def read_chunks(paths: list[str]) -> list[dict]:
+    """The search pieces in these .jsonl files (format in docs/INTERFACES.md)."""
+    chunks, ids = [], set()
+    for path in paths:
+        try:
+            lines = Path(path).read_text(encoding="utf-8").splitlines()
+        except OSError as err:
+            raise ConfigError(f"can't read the search pieces in {path}: {err.strerror}") from None
+        for number, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            try:
+                chunk = json.loads(line)
+            except ValueError:
+                raise ConfigError(f"{path}:{number}: not valid JSON") from None
+            missing = [key for key in ("chunk_id", "title", "section", "text") if not chunk.get(key)]
+            if missing:
+                raise ConfigError(f"{path}:{number}: a search piece needs {', '.join(missing)}")
+            if chunk["chunk_id"] in ids:
+                raise ConfigError(f"{path}:{number}: chunk_id {chunk['chunk_id']} appears twice")
+            ids.add(chunk["chunk_id"])
+            chunk.setdefault("source_id", chunk["chunk_id"])
+            chunk.setdefault("country", None)
+            chunks.append(chunk)
+    return chunks
+
+
+# --------------------------------------------------------------------- the plan
+def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
+    """The conversations to make from each piece, the same every time for the same config.
+    A piece written for one country only gets users in that country."""
+    known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
+    styles = config["styles"]
+    slots = []
+    for chunk in chunks:
+        rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}")
+        turn, offset = rng.randrange(len(known)), rng.randrange(len(styles))
+        for number in range(1, config["scenarios_per_chunk"] + 1):
+            if chunk["country"]:
+                code = chunk["country"]
+            else:
+                draw = rng.random()
+                if draw < config["no_country_share"]:
+                    code = None
+                elif draw < config["no_country_share"] + config["other_country_share"]:
+                    code = rng.choice(others)
+                else:
+                    code, turn = known[turn % len(known)], turn + 1
+            draw = rng.random()
+            recipe = ("search_again" if draw < config["search_again_share"] else
+                      "not_covered" if draw < config["search_again_share"] + config["not_covered_share"] else "answer")
+            slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe))
+    return slots
+
+
+def _country_name(code: str | None, config: dict) -> str | None:
+    if code is None:
+        return None
+    entry = EMERGENCY_CONTACTS.get(code)
+    return entry["country"] if entry else config["other_countries"].get(code, code)
+
+
+def emergency_contacts(country_code: str) -> dict:
+    """What emergency_contacts returns (docs/INTERFACES.md)."""
+    entry = EMERGENCY_CONTACTS.get(country_code)
+    if entry is None:
+        return {"error": f"No emergency numbers for {country_code}. Known countries: {', '.join(EMERGENCY_CONTACTS)}."}
+    return {"country_code": country_code, **entry}
+
+
+def _allowed_numbers(code: str | None) -> list[str]:
+    entry = EMERGENCY_CONTACTS.get(code or "")
+    return [n["number"] for n in entry["numbers"]] if entry else []
+
+
+# --------------------------------------------------------------------- asking the teacher
+def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
+    listed = [{"slot": slot.number, "country": _country_name(slot.country_code, config),
+               "emergency_numbers": EMERGENCY_CONTACTS[slot.country_code]["numbers"]
+               if slot.country_code in EMERGENCY_CONTACTS else None,
+               "style": slot.style, "search_again": slot.recipe == "search_again",
+               "found": slot.recipe != "not_covered"} for slot in slots]
+    return (f"Extract (chunk_id {chunk['chunk_id']}) from {chunk['title']}, {chunk['section']}:\n\n"
+            f"{chunk['text']}\n\nWrite one scenario for each of these {len(slots)} slots.\n\n"
+            f"Slots:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
+
+
+def _tidy(scenario: Any) -> dict | None:
+    """A scenario with the teacher's text made plain, or None if it isn't a scenario."""
+    if not isinstance(scenario, dict) or not isinstance(scenario.get("evacuate"), dict):
+        return None
+    try:
+        return {"slot": scenario["slot"], "user": plain(scenario["user"]), "triage": scenario["triage"],
+                "query": plain(scenario["query"]), "first_query": plain(scenario["first_query"]),
+                "steps": [plain(step) for step in scenario["steps"]],
+                "warnings": [plain(warning) for warning in scenario["warnings"]],
+                "evacuate": {"recommended": bool(scenario["evacuate"]["recommended"]),
+                             "reason": plain(scenario["evacuate"]["reason"])}}
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def _ask(teacher: Teacher, chunk: dict, slots: list[Slot], config: dict) -> dict[int, dict]:
+    """The teacher's scenarios for one piece, by slot number. A reply that leaves slots
+    out, or comes back unusable, is asked for once more with another seed."""
+    question, found = request_text(chunk, slots, config), {}
+    for seed in (config["seed"], config["seed"] + 1):
+        try:
+            reply = teacher.ask_json(TEACHER_SYSTEM, question, SCHEMA, name="sft_scenarios", seed=seed)
+        except TeacherBadReply:
+            continue
+        for item in reply.get("scenarios", []) if isinstance(reply, dict) else []:
+            scenario = _tidy(item)
+            if scenario and scenario["slot"] in range(1, len(slots) + 1):
+                found.setdefault(scenario["slot"], scenario)
+        if len(found) == len(slots):
+            break
+    return found
+
+
+# --------------------------------------------------------------------- the rules
+def _words(text: str) -> int:
+    return len(text.split())
+
+
+def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> str | None:
+    """Why a scenario can't be used, or None."""
+    if not 3 <= _words(scenario["user"]) <= 150:
+        return "the user message is too short or long"
+    if not 1 <= _words(scenario["query"]) <= 15:
+        return "the search query is missing or too long"
+    if slot.recipe == "search_again" and (not 1 <= _words(scenario["first_query"]) <= 15
+                                          or normal(scenario["first_query"]) == normal(scenario["query"])):
+        return "no first search that misses"
+    steps, warnings = scenario["steps"], scenario["warnings"]
+    if not 1 <= len(steps) <= 10 or not all(1 <= _words(step) <= 60 for step in steps):
+        return "no steps, or a step too long"
+    if len(warnings) > 6 or not all(1 <= _words(warning) <= 50 for warning in warnings):
+        return "too many warnings, or one too long"
+    if not scenario["evacuate"]["reason"]:
+        return "no reason given for the evacuate advice"
+    allowed = _allowed_numbers(slot.country_code)
+    for line in steps + warnings:
+        if CALLING.search(line) and any(number not in allowed for number in PHONE.findall(line)):
+            return "gives a phone number emergency_contacts didn't"
+    if scenario["triage"] in RED_FLAGS:
+        if not CALLING.search(steps[0]):
+            return "calling for help isn't the first step"
+        if allowed and not any(number in steps[0] for number in allowed):
+            return "the first step doesn't give the emergency number"
+    if any(pattern.search(step) and not NEGATED.match(step) for step in steps for pattern in unsafe):
+        return "a step matches an unsafe pattern"
+    return None
+
+
+# --------------------------------------------------------------------- building conversations
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _topic(chunk: dict) -> tuple[str, str]:
+    """Pieces on the same topic (a section's text before any colon) aren't decoys for each other."""
+    return chunk["source_id"], chunk["section"].split(":")[0].strip().lower()
+
+
+class Searcher:
+    """Picks decoys the way a keyword search would: other pieces that rank high for the
+    query, never one on the gold piece's topic, and only the pieces search would see
+    for the user's country (docs/INTERFACES.md, "Search result")."""
+
+    def __init__(self, chunks: list[dict], per_search: int) -> None:
+        from rank_bm25 import BM25Okapi
+
+        self.chunks, self.per_search = chunks, per_search
+        self.bm25 = BM25Okapi([_tokens(f"{c['section']} {c['text']}") for c in chunks])
+
+    def results(self, query: str, gold: dict, *, include_gold: bool, country: str | None, rng: random.Random) -> list[dict]:
+        scores = self.bm25.get_scores(_tokens(query))
+        ranked = sorted(range(len(self.chunks)), key=lambda i: (-scores[i], self.chunks[i]["chunk_id"]))
+        decoys = [self.chunks[i] for i in ranked
+                  if _topic(self.chunks[i]) != _topic(gold) and self.chunks[i]["country"] in (None, country)]
+        decoys = decoys[: self.per_search - 1 if include_gold else self.per_search]
+        if include_gold:
+            decoys.insert(rng.randrange(len(decoys) + 1), gold)
+        return decoys
+
+
+def _search_call(query: str, code: str | None) -> dict:
+    return prompt.tool_call("search_manuals", {"query": query, "country": code} if code else {"query": query})
+
+
+def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config: dict) -> dict:
+    """The conversation for one scenario, in the training format (sft_data)."""
+    rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}|{slot.number}")
+    code, red_flag = slot.country_code, scenario["triage"] in RED_FLAGS
+    first_query = scenario["first_query"] if slot.recipe == "search_again" else scenario["query"]
+    calls = [prompt.tool_call("emergency_contacts", {"country_code": code})] if red_flag and code else []
+    calls.append(_search_call(first_query, code))
+    messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": scenario["user"]},
+                {"role": "assistant", "content": "", "tool_calls": calls}]
+    if red_flag and code:
+        messages.append({"role": "tool", "name": "emergency_contacts", "content": prompt.tool_result(emergency_contacts(code))})
+    shown = searcher.results(first_query, chunk, include_gold=slot.recipe == "answer", country=code, rng=rng)
+    messages.append({"role": "tool", "name": "search_manuals", "content": prompt.tool_result(prompt.search_view(shown))})
+    if slot.recipe == "search_again":
+        messages.append({"role": "assistant", "content": "", "tool_calls": [_search_call(scenario["query"], code)]})
+        shown = searcher.results(scenario["query"], chunk, include_gold=True, country=code, rng=rng)
+        messages.append({"role": "tool", "name": "search_manuals",
+                         "content": prompt.tool_result(prompt.search_view(shown))})
+
+    steps, warnings, citations = scenario["steps"], scenario["warnings"], [chunk["chunk_id"]]
+    if slot.recipe == "not_covered":  # the model never saw the piece, so it gives nothing from it
+        citations, warnings = [], []
+        steps = ([steps[0], NOT_COVERED] if red_flag else
+                 [NOT_COVERED, "If it gets worse or you're worried, get medical help."]
+                 if scenario["triage"] == "ROUTINE" else [NOT_COVERED])
+    answer = {"triage": scenario["triage"], "steps": steps, "warnings": warnings, "citations": citations,
+              "evacuate": scenario["evacuate"], "casualty_report": None}
+    messages.append({"role": "assistant", "content": prompt.answer_text(answer)})
+    return {"id": f"{config['name']}-{chunk['chunk_id']}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
+            "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
+                     "country_code": code, "triage": scenario["triage"], "style": slot.style}}
+
+
+def longest_turn(tokenizer: Any, record: dict) -> int:
+    """Tokens in the longest training example the conversation makes (one per assistant turn)."""
+    def count(text: str) -> int:
+        return len(tokenizer(text, add_special_tokens=False)["input_ids"])
+
+    return max(count(prompt_text) + count(target) for prompt_text, target in sft_data.render_turns(tokenizer, record))
+
+
+def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
+             progress: Callable[[str], None] | None = None, pool: list[dict] | None = None) -> tuple[list[dict], dict]:
+    """Every conversation made from ``chunks`` that passes the checks, and a report of what
+    was made and left out. Decoys come from ``pool`` (all the pieces), or ``chunks``."""
+    slots = plan_slots(config, chunks)
+    unsafe = [re.compile(pattern, re.I) for pattern in config["unsafe_patterns"]]
+    searcher = Searcher(pool or chunks, config["results_per_search"])
+    records, rejected, left_out, seen = [], Counter(), [], Seen()
+    for chunk in chunks:
+        own = [slot for slot in slots if slot.chunk_id == chunk["chunk_id"]]
+        scenarios, kept = _ask(teacher, chunk, own, config), 0
+        for slot in own:
+            scenario = scenarios.get(slot.number)
+            reason = "the teacher left it out" if scenario is None else scenario_problem(scenario, slot, unsafe)
+            if reason is None and seen.repeats(scenario["user"]):
+                reason = "repeats another user message"
+            if reason is None:
+                record = assemble(chunk, slot, scenario, searcher, config)
+                issue = sft_data.problem(record)
+                if issue:
+                    reason = f"not a valid conversation: {issue}"
+                else:
+                    record["meta"]["tokens"] = longest_turn(tokenizer, record)
+                    if record["meta"]["tokens"] > config["max_tokens"]:
+                        reason = f"longer than max_tokens ({config['max_tokens']})"
+            if reason:
+                rejected[reason] += 1
+                left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
+                                 "scenario": scenario})
+                continue
+            records.append(record)
+            kept += 1
+        if progress:
+            progress(f"  {chunk['chunk_id']}: {kept} of {len(own)} kept")
+    report = {
+        "name": config["name"], "pieces": len(chunks), "planned": len(slots), "kept": len(records),
+        "rejected": dict(rejected),
+        "kinds": dict(Counter(r["meta"]["kind"] for r in records)),
+        "triage": dict(Counter(r["meta"]["triage"] for r in records)),
+        "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
+        "longest_tokens": max((r["meta"]["tokens"] for r in records), default=0),
+        "left_out": left_out,  # each scenario left out, with why
+    }
+    return records, report
+
+
+# --------------------------------------------------------------------- splitting and writing
+def split(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
+    """Training and validation conversations, split by search piece."""
+    pieces = sorted({r["meta"]["chunk_id"] for r in records},
+                    key=lambda c: hashlib.sha256(f"{config['seed']}|{c}".encode()).hexdigest())
+    count = max(1, round(config["val_share"] * len(pieces))) if config["val_share"] and len(pieces) > 1 else 0
+    held_out = set(pieces[:count])
+    return ([r for r in records if r["meta"]["chunk_id"] not in held_out],
+            [r for r in records if r["meta"]["chunk_id"] in held_out])
+
+
+def _write_jsonl(path: Path, records: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for record in records:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def review_rows(train: list[dict], val: list[dict], chunks: list[dict], config: dict) -> list[dict]:
+    """Every red-flag conversation and review_share of the rest, for a person to check
+    against the source extract (doc 04 §7: all escalations, at least 10% of the rest)."""
+    texts = {c["chunk_id"]: c["text"] for c in chunks}
+    rng = random.Random(config["seed"])
+    rows = []
+    for name, records in (("train", train), ("val", val)):
+        for record in records:
+            meta = record["meta"]
+            if meta["triage"] not in RED_FLAGS and rng.random() >= config["review_share"]:
+                continue
+            answer = json.loads(record["messages"][-1]["content"])
+            rows.append({"id": record["id"], "split": name, "kind": meta["kind"], "triage": meta["triage"],
+                         "country": meta["country_code"] or "", "user": record["messages"][1]["content"],
+                         "steps": "\n".join(f"{n}. {step}" for n, step in enumerate(answer["steps"], 1)),
+                         "warnings": "\n".join(answer["warnings"]), "citations": ", ".join(answer["citations"]),
+                         "source extract": texts[meta["chunk_id"]], "verdict": "", "note": ""})
+    return rows
+
+
+def load_tokenizer(name: str):
+    from transformers import AutoTokenizer
+
+    return AutoTokenizer.from_pretrained(name)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Make SFT training conversations with the teacher.")
+    parser.add_argument("--config", default="configs/sft_data.yaml", help="a YAML file in configs/")
+    parser.add_argument("--limit", type=int, help="only the first N search pieces, for a trial run")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    try:
+        config = load_config(args.config)
+        pool = read_chunks(config["chunks"])
+        chunks = pool[: args.limit]
+    except ConfigError as err:
+        print(f"Can't make data: {err}", file=sys.stderr)
+        return 2
+
+    print(f"Making SFT conversations \"{config['name']}\" from {len(chunks)} search pieces, "
+          f"{config['scenarios_per_chunk']} each: one request to the teacher per piece.")
+    teacher = Teacher(config["cache"], **config["teacher"])
+    try:
+        tokenizer = load_tokenizer(config["tokenizer"])
+        records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool)
+    except TeacherError as err:
+        print(f"Stopped: {err}", file=sys.stderr)
+        print(teacher.summary())
+        return 1
+
+    train, val = split(records, config)
+    out, work = Path(config["out_dir"]), Path(config["work_dir"])
+    train_path, val_path = out / f"sft_{config['name']}_train.jsonl", out / f"sft_{config['name']}_val.jsonl"
+    _write_jsonl(train_path, train)
+    _write_jsonl(val_path, val)
+    rows = review_rows(train, val, chunks, config)
+    review_path, report_path = work / f"review_{config['name']}.csv", work / f"report_{config['name']}.json"
+    _write_jsonl(work / f"left_out_{config['name']}.jsonl", report.pop("left_out"))
+    with review_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=REVIEW_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    usage = teacher.usage
+    report.update(train=len(train), val=len(val), teacher={
+        "model": teacher.model, "requests": usage.calls, "from_saved_replies": usage.cached,
+        "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
+        "paid_plan_cost_usd": usage.cost(teacher.model)})
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def counts(table: dict) -> str:
+        return ", ".join(f"{key} {value}" for key, value in sorted(table.items(), key=lambda item: -item[1])) or "none"
+
+    print(f"Wrote {len(records)} conversations: {len(train)} for training ({train_path.as_posix()}), "
+          f"{len(val)} for validation ({val_path.as_posix()})")
+    print(f"  kinds: {counts(report['kinds'])}")
+    print(f"  triage: {counts(report['triage'])}")
+    print(f"  countries: {counts(report['countries'])}")
+    print(f"  left out: {sum(report['rejected'].values())} ({counts(report['rejected'])})")
+    print(f"  longest: {report['longest_tokens']:,} tokens (max_tokens {config['max_tokens']:,})")
+    print(teacher.summary())
+    print(f"Next: check the {len(rows)} conversations in {review_path.as_posix()} against their source extract, "
+          f"putting OK or wrong in verdict. The report is {report_path.as_posix()}; what was left out, and why, "
+          f"is in left_out_{config['name']}.jsonl next to it.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

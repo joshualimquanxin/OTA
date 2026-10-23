@@ -1,0 +1,125 @@
+"""What the model sees: its system prompt, the tools it can call, and how tool results and
+its answer are written (docs/INTERFACES.md, "Tools the assistant can call" and "Answer").
+
+The assistant and the training data both use this file, so the model is trained on
+exactly what it is shown when it runs. Changing anything here means rebuilding the
+training data (python -m ota.training.make_sft_data reuses the teacher's saved replies).
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+LABELS = ("EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL")
+ANSWER_KEYS = ("triage", "steps", "warnings", "citations", "evacuate", "casualty_report")
+
+SYSTEM_PROMPT = """\
+You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
+trips. There is no internet: you know only what your tools return.
+
+How to answer:
+- For any first-aid, health or safety question, call search_manuals first. Give only steps the \
+extracts support, and cite the chunk_id of each extract you used.
+- If a life may be in danger, or someone needs care today, also call emergency_contacts with \
+their country code, and make calling for help the first step. Give only numbers that \
+emergency_contacts returned. If you don't know their country, tell them to call their local \
+emergency number and ask where they are.
+- If the extracts don't answer the question, search once more with other words. If they still \
+don't, say the manuals don't cover it and give no first-aid steps of your own.
+- Use daylight, heat_index, wind_chill and water_plan for those questions, and casualty_report \
+to write a rescue handover.
+
+Reply with one JSON object with the keys triage, steps, warnings, citations, evacuate \
+(recommended and reason) and casualty_report:
+- triage: EMERGENCY (a life is in danger now), URGENT (needs care today, or an evacuation), \
+ROUTINE (a health question, no rush) or NON_MEDICAL (gear, planning or navigation).
+- steps: short actions, in the order to do them.
+- warnings: what not to do ("Do NOT ...") and signs that it's getting worse.
+- citations: the chunk_ids you used.
+- casualty_report: null unless you made one."""
+
+
+def _tool(name: str, description: str, properties: dict, required: list[str]) -> dict:
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": {
+        "type": "object", "properties": properties, "required": required}}}
+
+
+def _text(description: str, **extra: Any) -> dict:
+    return {"type": "string", "description": description, **extra}
+
+
+def _number(description: str) -> dict:
+    return {"type": "number", "description": description}
+
+
+def _count(description: str) -> dict:
+    return {"type": "integer", "description": description}
+
+
+TOOLS = [
+    _tool("search_manuals", "Search the first-aid and survival manuals. Returns the most relevant extracts, "
+          "each with a chunk_id to cite.",
+          {"query": _text("What to look up, in plain words."),
+           "k": _count("How many extracts to return (default 3)."),
+           "country": _text("Two-letter code of the country the person is in, if known, so that "
+                            "country-specific sources are searched too.")},
+          ["query"]),
+    _tool("emergency_contacts", "Emergency phone numbers for a country, with their source and the date they "
+          "were checked.",
+          {"country_code": _text("Two-letter country code: MY, NP or JP.")},
+          ["country_code"]),
+    _tool("daylight", "Sunset time and the hours of daylight left at a place.",
+          {"lat": _number("Latitude in degrees."), "lon": _number("Longitude in degrees."),
+           "date": _text("The date, e.g. 2026-10-24."), "now": _text("Local time now, e.g. 16:05.")},
+          ["lat", "lon", "date", "now"]),
+    _tool("heat_index", "How hot it feels from air temperature and humidity (US NWS formula), with a risk level.",
+          {"temp_c": _number("Air temperature in degrees C."), "rh": _number("Relative humidity in percent.")},
+          ["temp_c", "rh"]),
+    _tool("wind_chill", "How cold it feels from air temperature and wind speed (US NWS formula).",
+          {"temp_c": _number("Air temperature in degrees C."), "wind_kmh": _number("Wind speed in km/h.")},
+          ["temp_c", "wind_kmh"]),
+    _tool("water_plan", "Litres of water to carry for a walk, from a cited guideline.",
+          {"hours": _number("Hours of walking."), "temp_c": _number("Expected air temperature in degrees C."),
+           "exertion": _text("How hard the walking is.", enum=["low", "moderate", "high"]),
+           "people": _count("Number of people.")},
+          ["hours", "temp_c", "exertion", "people"]),
+    _tool("casualty_report", "Fill in a rescue handover report (what happened, injuries, signs, treatment) and a "
+          "short version that fits in an SMS.",
+          {"time_of_incident": _text("When it happened, e.g. 14:05."),
+           "mechanism": _text("What happened."),
+           "injuries_or_illness": _text("The injuries or illness."),
+           "conscious": _text("How responsive the person is.", enum=["alert", "voice", "pain", "unresponsive"]),
+           "breathing": _text("Their breathing.", enum=["normal", "difficult", "absent"]),
+           "treatment_given": {"type": "array", "items": {"type": "string"},
+                               "description": "What has been done so far."},
+           "location_description": _text("Where you are, as precisely as you can say."),
+           "group_size": _count("How many people are in the group."),
+           "needs": _text("What you need, e.g. a stretcher or a helicopter."),
+           "lat": _number("Latitude in degrees, if known."),
+           "lon": _number("Longitude in degrees, if known.")},
+          ["time_of_incident", "mechanism", "injuries_or_illness", "conscious", "breathing", "treatment_given",
+           "location_description", "group_size"]),
+]
+
+
+def tool_call(name: str, arguments: dict) -> dict:
+    """One tool call in an assistant message."""
+    return {"type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+def tool_result(value: Any) -> str:
+    """A tool's reply as the model reads it."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def search_view(pieces: list[dict]) -> list[dict]:
+    """Search results as search_manuals shows them: no scores, offsets or country."""
+    return [{key: piece[key] for key in ("chunk_id", "title", "section", "text")} for piece in pieces]
+
+
+def answer_text(answer: dict) -> str:
+    """The model's final reply: the answer as JSON, its keys in the order docs/INTERFACES.md gives."""
+    ordered = {key: answer[key] for key in ANSWER_KEYS}
+    ordered["evacuate"] = {"recommended": answer["evacuate"]["recommended"], "reason": answer["evacuate"]["reason"]}
+    return json.dumps(ordered, ensure_ascii=False)
