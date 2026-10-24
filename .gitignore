@@ -11,8 +11,13 @@ venv/
 .env
 secrets/
 
-# downloaded sources: fetched by script, listed in data/DATA_CARD.md
+# downloaded sources: fetched by script or saved from a browser, listed in data/DATA_CARD.md
 data/raw/
+
+# the pieces cut from the sources and the cleaned source text: made by the chunker from the PDFs in the
+# team Drive folder, shared through its sources/processed subfolder (the text isn't ours to publish)
+data/processed/*.jsonl
+data/processed/*.txt
 
 # training data we make, kept private: triage drafts, the teacher's saved replies, the SFT
 # conversations and the generator's working files (sample pieces, report, review sheet)
@@ -38,5 +43,5 @@ results/runs/**/checkpoint-*/
 .DS_Store
 Thumbs.db
 
-#materials
+# course materials and private tooling (lecture notes, the plan generator)
 .information

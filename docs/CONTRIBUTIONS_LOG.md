@@ -1,0 +1,16 @@
+# Contributions log
+
+The course asks each of us to document the other three members' contributions (course pack §4). This log is the evidence: one line per piece of work, added when it happens, with where to find it. On Thu 12 Nov, write your statement about the other three from these rows.
+
+How to add a line: date, your name, what you did in one sentence, and the link or place (pull request, commit, sheet tab, Drive file). Daily one-liners in the group chat are the reminder; this file is the record.
+
+| Date | Who | What | Where |
+|---|---|---|---|
+| 23 Oct | Joshua | Repo layout, shared formats, data and model card skeletons, README | commit 90de8e4 |
+| 23 Oct | Joshua | Training logger that draws the curves in the cluster console | commit 887570e |
+| 23 Oct | Joshua | Downloaded and checked the sources: IFRC 2025, ATP 3-50.21, Nepal 2019, WHO SEARO 2016 | Drive `sources` |
+| 24 Oct | Joshua | SFT training job with resume after a cluster pause; smoke run on the cluster; exact base-model commit in `env.txt` | commits 61aa456, e41edaf; run `20261024_smoke_0511e9` |
+| 24 Oct | Joshua | Teacher wrapper for Groq; 480 triage drafts for the sheet | commit f9caf94; sheet tab "triage" |
+| 24 Oct | Joshua | Tool list and system prompt; SFT data generator and a 6-piece pilot | commit e84654a |
+| 24 Oct | Joshua | Architecture diagram, team plan, shared sheet, Drive folder and subfolders | Drive folder |
+| 24 Oct | Joshua | Trip-details line, planned triage mix, review sample and sources kept out of training in the generator; eval configs with margins fixed in advance; project, debug and contributions logs; data and model cards | this commit |

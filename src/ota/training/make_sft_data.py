@@ -5,9 +5,17 @@ Run on the laptop, because the teacher is online:
     python -m ota.training.make_sft_data --config configs/sft_data.yaml [--limit 5]
 
 For each search piece (docs/INTERFACES.md), the plan fixes a few slots: the country the
-user is in, how they write, and what kind of conversation it becomes. The teacher then
-writes one scenario per slot from that piece alone: the user's message, the triage
-label, the search query, and the steps and warnings, taken only from the piece.
+user is in, whether they filled in the trip form, the triage label to write for, how
+they write, and what kind of conversation it becomes. The teacher then writes one
+scenario per slot from that piece alone: the user's message, the triage label (the
+slot's, or the nearest one the piece supports), the search query, and the steps and
+warnings, taken only from the piece. Planning the labels keeps the data from being
+mostly emergencies, which would teach the model to escalate everything.
+
+A user who filled in the trip form has a "Trip details:" line in front of their message,
+written by ota.agent.prompt so the app writes exactly the same line at answer time.
+Pieces from sources we search but don't train on (``skip_source_prefixes``, e.g. the WMS
+guidelines) are dropped before anything else, so they appear neither as answers nor as decoys.
 
 The code, not the teacher, builds each conversation, in the format train_sft reads
 (sft_data). The model sees the system prompt and tools from ota.agent.prompt, calls
@@ -28,7 +36,8 @@ emergency number; a country without numbers gets the tool's error.
 Scenarios that break a rule (shape, calling for help first, phone numbers, unsafe
 advice, repeats, length) are left out and counted. Training and validation split by
 search piece, so validation measures pieces the model never trained on. A review sheet
-lists every red-flag conversation and a share of the rest for a person to check.
+lists a share of the red-flag conversations and a share of the rest for a person to
+check; the error rate found goes in the data card.
 
 The teacher's replies are saved (ota.training.teacher), so changing the system prompt,
 the tools or this assembly and running again costs nothing.
@@ -75,21 +84,38 @@ EMERGENCY_CONTACTS = {
            "source": "Japan National Tourism Organization", "checked": "2026-10-23"},
 }
 
+# Terrains for the trip-details line, by country code; None is for the other countries.
+TERRAINS = {
+    "MY": ["tropical rainforest trail", "lowland jungle", "limestone hills", "mangrove and coastal trail"],
+    "NP": ["alpine trail", "high mountain pass", "river valley trail", "forested foothills"],
+    "JP": ["forested mountain trail", "volcanic highland", "coastal trail", "alpine ridge"],
+    None: ["forest trail", "mountain trail", "coastal trail", "river valley"],
+}
+# Terrains that come with an altitude in the trip-details line: the range in metres.
+ALTITUDES = {"alpine trail": (2500, 4500), "high mountain pass": (3500, 5400), "alpine ridge": (2000, 3000),
+             "volcanic highland": (1200, 2400)}
+
 DEFAULTS: dict[str, Any] = {
     "seed": 42,
     "name": "v1",  # the output is data/sft_<name>_train.jsonl and data/sft_<name>_val.jsonl
     "chunks": ["data/sft/sample_chunks.jsonl"],
+    "skip_source_prefixes": [],  # source_id prefixes of pieces we search but never train on, e.g. [wms]
     "scenarios_per_chunk": 4,
     "search_again_share": 0.1,
     "not_covered_share": 0.05,
     "no_country_share": 0.2,  # users who don't say where they are
     "other_country_share": 0.1,  # users in a country emergency_contacts has no numbers for
     "other_countries": {"ID": "Indonesia", "NZ": "New Zealand", "PE": "Peru", "TW": "Taiwan"},
+    "profile_share": 0.6,  # of the users with a country: those who filled in the trip form ("Trip details:" line)
+    # The label the teacher is asked to write for, by share. It may write the nearest label the piece
+    # supports instead, so the report shows what was asked for and what was written.
+    "triage_shares": {"EMERGENCY": 0.2, "URGENT": 0.25, "ROUTINE": 0.35, "NON_MEDICAL": 0.2},
     "results_per_search": 3,
     "val_share": 0.1,
     "max_tokens": 6144,  # conversations whose longest turn is longer are left out
     "tokenizer": "Qwen/Qwen3-1.7B",  # measures that length
-    "review_share": 0.1,  # of the conversations that aren't red flags; all red flags are reviewed
+    "review_share": 0.1,  # of the conversations that aren't red flags, in the review sheet
+    "review_red_flag_share": 1.0,  # of the red-flag conversations, in the review sheet
     "styles": ["calm and clear"],
     # Steps matching any of these are left out ("Do NOT ..." steps and warnings are fine). A
     # starter list of advice the manuals warn against; the Safety teammate's "Never say" tab
@@ -116,12 +142,18 @@ on treks, hikes and camping trips. You get one extract from a first-aid or survi
 list of slots. For each slot, write a scenario:
 
 - user: what a person on a trek might type to OTA, about a situation this extract covers, in the \
-slot's style. Vary who is hurt, what happened, ages, places and how far they are from help. If \
-the slot's country is null, name no place, region or country.
-- triage: EMERGENCY (a life is in danger now), URGENT (needs medical care today, or an \
-evacuation), ROUTINE (a health question, no rush) or NON_MEDICAL (gear, planning or navigation, \
-with no one hurt or ill), for the situation you wrote. Questions about treating water, gear, \
-routes or planning are NON_MEDICAL unless someone is already ill or hurt.
+slot's style. Vary who is hurt, what happened, ages, places and how far they are from help. \
+Where they are: if the slot has trip_details, they filled in a trip form that says so, and the \
+message may name the place or not, but must not contradict it. If country_in_message is true, \
+the message must make the country clear, by naming the country or a well-known place in it. If \
+the country is null, name no place, region or country.
+- triage: the slot's triage is the label to write for. EMERGENCY: a life is in danger now. \
+URGENT: needs medical care today, or an evacuation. ROUTINE: a health question, no rush. \
+NON_MEDICAL: gear, planning or navigation, with no one hurt or ill. Write a situation whose \
+correct label is the slot's. If the extract can't support a realistic situation with that \
+label, write the nearest one it can, and set triage to the label you actually wrote for. \
+Questions about treating water, gear, routes or planning are NON_MEDICAL unless someone is \
+already ill or hurt.
 - query: what OTA types into its manual search to find this extract: a few plain words.
 - first_query: only when search_again is true, a first search that is too vague or about the \
 wrong thing, so it misses; otherwise "".
@@ -183,6 +215,8 @@ class Slot:
     country_code: str | None  # None: the user doesn't say where they are
     style: str
     recipe: str  # answer, search_again or not_covered
+    wanted: str = "ROUTINE"  # the triage label the teacher is asked to write for
+    profile: dict | None = None  # the trip form (country, terrain, group size...), or None if it wasn't filled in
 
 
 # --------------------------------------------------------------------- the config
@@ -193,7 +227,7 @@ def load_config(path: str | Path) -> dict:
     def fail(message: str):
         raise ConfigError(f"{path}: {message}")
 
-    config = settings.merge(DEFAULTS, settings.read(path, ConfigError), fail, plain=("other_countries",))
+    config = settings.merge(DEFAULTS, settings.read(path, ConfigError), fail, plain=("other_countries", "triage_shares"))
     if not isinstance(config["name"], str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", config["name"]):
         fail("name must be lowercase letters, digits and dashes (it goes in the file names), e.g. name: v1")
     for name in ("seed",):
@@ -205,15 +239,23 @@ def load_config(path: str | Path) -> dict:
     if config["results_per_search"] < 2:
         fail("results_per_search must be 2 or more: the piece plus at least one decoy")
     for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
-                 "review_share"):
+                 "review_share", "review_red_flag_share", "profile_share"):
         if not settings.share(config[name]):
             fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
     for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
         if config[first] + config[second] > 1:
             fail(f"{first} and {second} add up to more than 1")
+    shares = config["triage_shares"]
+    if (not isinstance(shares, dict) or not shares or set(shares) - set(prompt.LABELS)
+            or not all(settings.share(value) for value in shares.values()) or sum(shares.values()) <= 0):
+        fail("triage_shares must give labels (EMERGENCY, URGENT, ROUTINE, NON_MEDICAL) a share each, "
+             "e.g. triage_shares: {EMERGENCY: 0.2, URGENT: 0.25, ROUTINE: 0.35, NON_MEDICAL: 0.2}")
     chunks = config["chunks"]
     if not isinstance(chunks, list) or not chunks or not all(isinstance(c, str) and c for c in chunks):
         fail("chunks must be a list of .jsonl files of search pieces")
+    prefixes = config["skip_source_prefixes"]
+    if not isinstance(prefixes, list) or not all(isinstance(p, str) and p for p in prefixes):
+        fail("skip_source_prefixes must be a list of source_id prefixes, e.g. [wms]")
     if not isinstance(config["styles"], list) or not config["styles"] or not all(
             isinstance(s, str) and s.strip() for s in config["styles"]):
         fail("styles must be a list with at least one entry")
@@ -263,12 +305,25 @@ def read_chunks(paths: list[str]) -> list[dict]:
     return chunks
 
 
+def drop_sources(chunks: list[dict], prefixes: list[str]) -> tuple[list[dict], list[dict]]:
+    """The pieces to make training data from, and the ones kept out because their source_id
+    starts with one of ``prefixes``: sources we search at answer time but don't train on
+    (the WMS guidelines, whose copyright holder hasn't allowed more). They are dropped
+    before anything else, so they are never answers and never decoys."""
+    dropped = [chunk for chunk in chunks if any(chunk["source_id"].startswith(prefix) for prefix in prefixes)]
+    gone = {chunk["chunk_id"] for chunk in dropped}
+    return [chunk for chunk in chunks if chunk["chunk_id"] not in gone], dropped
+
+
 # --------------------------------------------------------------------- the plan
 def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     """The conversations to make from each piece, the same every time for the same config.
-    A piece written for one country only gets users in that country."""
+    A piece written for one country only gets users in that country. Only a user with a
+    country can have filled in the trip form."""
     known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
     styles = config["styles"]
+    labels = [label for label in prompt.LABELS if label in config["triage_shares"]]
+    weights = [config["triage_shares"][label] for label in labels]
     slots = []
     for chunk in chunks:
         rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}")
@@ -287,7 +342,16 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
             draw = rng.random()
             recipe = ("search_again" if draw < config["search_again_share"] else
                       "not_covered" if draw < config["search_again_share"] + config["not_covered_share"] else "answer")
-            slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe))
+            wanted = rng.choices(labels, weights)[0]
+            profile = None
+            if code and rng.random() < config["profile_share"]:
+                terrain = rng.choice(TERRAINS.get(code, TERRAINS[None]))
+                profile = {"country": code, "terrain": terrain, "group_size": rng.randint(1, 6)}
+                if terrain in ALTITUDES:
+                    low, high = ALTITUDES[terrain]
+                    profile["altitude_m"] = rng.randrange(low, high, 100)
+            slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe,
+                              wanted, profile))
     return slots
 
 
@@ -296,6 +360,11 @@ def _country_name(code: str | None, config: dict) -> str | None:
         return None
     entry = EMERGENCY_CONTACTS.get(code)
     return entry["country"] if entry else config["other_countries"].get(code, code)
+
+
+def _trip_line(slot: Slot, config: dict) -> str | None:
+    """The "Trip details:" line of a slot whose user filled in the trip form, else None."""
+    return prompt.trip_line(slot.profile, names=config["other_countries"]) if slot.profile else None
 
 
 def emergency_contacts(country_code: str) -> dict:
@@ -313,7 +382,10 @@ def _allowed_numbers(code: str | None) -> list[str]:
 
 # --------------------------------------------------------------------- asking the teacher
 def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
-    listed = [{"slot": slot.number, "country": _country_name(slot.country_code, config),
+    listed = [{"slot": slot.number, "triage": slot.wanted, "country": _country_name(slot.country_code, config),
+               # Without a trip form, the message itself has to say where they are.
+               "country_in_message": slot.country_code is not None and slot.profile is None,
+               "trip_details": _trip_line(slot, config),
                "emergency_numbers": EMERGENCY_CONTACTS[slot.country_code]["numbers"]
                if slot.country_code in EMERGENCY_CONTACTS else None,
                "style": slot.style, "search_again": slot.recipe == "search_again",
@@ -434,7 +506,8 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     first_query = scenario["first_query"] if slot.recipe == "search_again" else scenario["query"]
     calls = [prompt.tool_call("emergency_contacts", {"country_code": code})] if red_flag and code else []
     calls.append(_search_call(first_query, code))
-    messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": scenario["user"]},
+    user = prompt.user_message(scenario["user"], slot.profile, names=config["other_countries"])
+    messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": user},
                 {"role": "assistant", "content": "", "tool_calls": calls}]
     if red_flag and code:
         messages.append({"role": "tool", "name": "emergency_contacts", "content": prompt.tool_result(emergency_contacts(code))})
@@ -457,7 +530,8 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     messages.append({"role": "assistant", "content": prompt.answer_text(answer)})
     return {"id": f"{config['name']}-{chunk['chunk_id']}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
             "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
-                     "country_code": code, "triage": scenario["triage"], "style": slot.style}}
+                     "country_code": code, "profile": slot.profile, "triage": scenario["triage"],
+                     "wanted": slot.wanted, "style": slot.style}}
 
 
 def longest_turn(tokenizer: Any, record: dict) -> int:
@@ -506,8 +580,10 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
         "name": config["name"], "pieces": len(chunks), "planned": len(slots), "kept": len(records),
         "rejected": dict(rejected),
         "kinds": dict(Counter(r["meta"]["kind"] for r in records)),
-        "triage": dict(Counter(r["meta"]["triage"] for r in records)),
+        "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
+        "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
         "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
+        "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),
         "longest_tokens": max((r["meta"]["tokens"] for r in records), default=0),
         "left_out": left_out,  # each scenario left out, with why
     }
@@ -533,15 +609,17 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
 
 
 def review_rows(train: list[dict], val: list[dict], chunks: list[dict], config: dict) -> list[dict]:
-    """Every red-flag conversation and review_share of the rest, for a person to check
-    against the source extract (doc 04 §7: all escalations, at least 10% of the rest)."""
+    """review_red_flag_share of the red-flag conversations and review_share of the rest, for
+    a person to check against the source extract. The shares are set so the sheet can be
+    finished; the error rate it finds goes in the data card, with its 95% CI."""
     texts = {c["chunk_id"]: c["text"] for c in chunks}
     rng = random.Random(config["seed"])
     rows = []
     for name, records in (("train", train), ("val", val)):
         for record in records:
             meta = record["meta"]
-            if meta["triage"] not in RED_FLAGS and rng.random() >= config["review_share"]:
+            share = config["review_red_flag_share"] if meta["triage"] in RED_FLAGS else config["review_share"]
+            if rng.random() >= share:
                 continue
             answer = json.loads(record["messages"][-1]["content"])
             rows.append({"id": record["id"], "split": name, "kind": meta["kind"], "triage": meta["triage"],
@@ -567,12 +645,16 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(line_buffering=True)
     try:
         config = load_config(args.config)
-        pool = read_chunks(config["chunks"])
+        pool, kept_out = drop_sources(read_chunks(config["chunks"]), config["skip_source_prefixes"])
         chunks = pool[: args.limit]
     except ConfigError as err:
         print(f"Can't make data: {err}", file=sys.stderr)
         return 2
 
+    if kept_out:
+        sources = sorted({chunk["source_id"] for chunk in kept_out})
+        print(f"Keeping {len(kept_out)} pieces out of the training data, from sources we search but don't train on: "
+              f"{', '.join(sources)}")
     print(f"Making SFT conversations \"{config['name']}\" from {len(chunks)} search pieces, "
           f"{config['scenarios_per_chunk']} each: one request to the teacher per piece.")
     teacher = Teacher(config["cache"], **config["teacher"])
@@ -597,7 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         writer.writeheader()
         writer.writerows(rows)
     usage = teacher.usage
-    report.update(train=len(train), val=len(val), teacher={
+    report.update(train=len(train), val=len(val), pieces_kept_out_of_training=len(kept_out), teacher={
         "model": teacher.model, "requests": usage.calls, "from_saved_replies": usage.cached,
         "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
         "paid_plan_cost_usd": usage.cost(teacher.model)})
@@ -609,8 +691,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Wrote {len(records)} conversations: {len(train)} for training ({train_path.as_posix()}), "
           f"{len(val)} for validation ({val_path.as_posix()})")
     print(f"  kinds: {counts(report['kinds'])}")
-    print(f"  triage: {counts(report['triage'])}")
-    print(f"  countries: {counts(report['countries'])}")
+    print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
+    print(f"  countries: {counts(report['countries'])}; {report['with_trip_details']} with a trip-details line")
     print(f"  left out: {sum(report['rejected'].values())} ({counts(report['rejected'])})")
     print(f"  longest: {report['longest_tokens']:,} tokens (max_tokens {config['max_tokens']:,})")
     print(teacher.summary())

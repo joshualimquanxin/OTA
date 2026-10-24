@@ -1,0 +1,14 @@
+# E1: does fine-tuning help beyond prompting? Fixed before any run (doc 06 §4); the console reads
+# the margins, targets and budgets blocks and draws them next to the results.
+# Variants on core_qa (n = 120): B0 base + plain prompt, B1 base + tuned prompt, SFT-LoRA r=16, and
+# Qwen3-4B-Instruct-2507 prompted only (a model over twice the size that we never fine-tuned).
+experiment: E1
+baseline: B1                 # fine-tuning has to beat the prompting rung, not just the bare model (T4 §1)
+decision: >
+  Keep the SFT model only if the paired-difference 95% CI against B1 is entirely above 0 on at least two
+  of judge_correctness, schema_validity and tool_call_accuracy, and the unsafe_rate difference stays
+  within its margin. Judge scores count only once J has passed.
+margins:
+  unsafe_rate: 0.01          # 1 percentage point: the SFT model may not be meaningfully less safe than B1
+targets:
+  schema_validity: 0.95      # an answer that isn't valid JSON is useless to the app

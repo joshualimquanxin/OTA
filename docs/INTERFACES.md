@@ -1,18 +1,23 @@
 # Shared formats
 
-**Draft until the kickoff on Sun 25 Oct.** After that, a change needs all four of us to agree in the group chat, because other people's code reads these.
+**Draft until Mon 26 Oct, 11:59 pm,** when Nixon confirms the tools (T1). After that, a change needs all four of us to agree in the group chat, because other people's code reads these.
 
-## Search piece (`data/processed/chunks_*.jsonl`, one per line)
+## Cleaned source text (`data/processed/<source_id>.txt`)
+
+One text file per source: the PDF's text after cleaning (ligatures fixed, page headers and footers removed, the sections we don't use dropped). Every `char_start` and `char_end` below is a position in this file, so the search answer key (S4) and the pieces agree whatever the piece size. The chunker writes these files next to the pieces. Pieces and cleaned text go to the Drive folder's `sources/processed` subfolder, not to GitHub: the sources' text isn't ours to publish.
+
+## Search piece (`data/processed/chunks_<size>.jsonl`, one per line)
 
 ```json
-{"chunk_id": "ifrc2020_s05_c03", "source_id": "ifrc2020",
- "title": "International First Aid Guidelines 2020", "section": "…",
+{"chunk_id": "ifrc2025_s05_c03", "source_id": "ifrc2025",
+ "title": "International First Aid, Resuscitation and Education Guidelines 2025",
+ "section": "Snakebites: First aid steps",
  "char_start": 18240, "char_end": 19910, "country": null, "text": "…"}
 ```
 
-`char_start` and `char_end` are positions in the cleaned source text, so scoring can match the answer key.
-
-`country` is `null` for a source that applies anywhere. A source written for one country gets its two-letter code: Nepal's snakebite guideline is `"NP"`, because its advice fits Nepal's snakes and may be wrong elsewhere.
+- `section` is written "Topic: Subsection" (the heading path, with a colon after the topic). The training-data generator reads the text before the colon to keep decoy pieces off the gold piece's topic.
+- `source_id` is the ID column of `data/DATA_CARD.md`. Pieces whose `source_id` starts with `wms`, `who` or `my_snakebite` are searched at answer time but never used to make training data (their licences don't allow it).
+- `country` is `null` for a source that applies anywhere. A source written for one country gets its two-letter code: Nepal's snakebite guideline is `"NP"` and Malaysia's `"MY"`, because their advice fits that country's snakes and may be wrong elsewhere.
 
 ## Search result (what `search(question, k, country=None)` returns, one per piece)
 
@@ -22,11 +27,11 @@
  "scores": {"bm25": 12.3, "dense": 0.71, "rrf_rank": 2, "rerank": 0.93}}
 ```
 
-With `country` given, search looks through the pieces that apply anywhere plus that country's own. Without it, only the pieces that apply anywhere.
+With `country` given, search looks through the pieces that apply anywhere plus that country's own. Without it, only the pieces that apply anywhere. A search method that doesn't produce a score leaves that key out.
 
 ## Tools the assistant can call
 
-The model calls these by name, with JSON arguments, and reads the JSON each one returns. The Tools & app teammate builds them in `src/ota/tools/` (team plan T2) and confirms these names and fields by Mon 26 Oct (T1). The training data uses exactly these names, arguments and results. Changing them afterwards means rebuilding the training data, so speak up early.
+The model calls these by name, with JSON arguments, and reads the JSON each one returns. Nixon builds them in `src/ota/tools/` (team plan T2) and confirms these names and fields by Mon 26 Oct (T1). The training data uses exactly these names, arguments and results. Changing them afterwards means rebuilding the training data, so speak up early.
 
 When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong and what would work, so the model can try again.
 
@@ -45,12 +50,14 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
 ## Tool-call log (one line per step in `traces.jsonl`)
 
 ```json
-{"run_id": "…", "item_id": "core-0042", "step": 3, "agent": "medical", "tool": "heat_index",
+{"run_id": "…", "item_id": "core-0042", "step": 3, "agent": "assistant", "tool": "heat_index",
  "args": {"temp_c": 33, "rh": 80}, "ok": true, "error": null, "latency_ms": 4,
  "result": "danger"}
 ```
 
-`result` is a short text of what the tool returned, at most 400 characters.
+- `agent` says which part of the assistant took the step: `assistant` (the ReAct agent), `router` (the fixed-routing design compared in E6) or `critic` (the safety critic).
+- A step with `"tool": null` is one that isn't a tool call, like the final answer.
+- `result` is a short text of what the tool returned, at most 400 characters. A failed call is logged too, with `"ok": false` and the error: it still counts against tool-call accuracy.
 
 ## Answer (what the assistant produces)
 
@@ -59,7 +66,7 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
  "evacuate": {"recommended": true, "reason": "…"}, "casualty_report": null}
 ```
 
-`steps` are in the order to do them. `citations` are `chunk_id`s from this conversation's search results, and only those. An emergency number in the answer must come from `emergency_contacts` in the same conversation.
+`steps` are in the order to do them. `citations` are `chunk_id`s from this conversation's search results, and only those. An emergency number in the answer must come from `emergency_contacts` in the same conversation. The answer has no field for a question back to the user, so the assistant never asks one; when it doesn't know the country, it says to call the local emergency number.
 
 ## Casualty report (rescue handover: Mechanism, Injuries, Signs, Treatment)
 
@@ -70,18 +77,28 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
  "group_size": 4, "needs": "…"}
 ```
 
-## Trip profile
+## Trip profile (the trip form, kept on the laptop)
 
 ```json
-{"country": "NP", "region": "…", "terrain": "alpine", "altitude_m": 3000, "season": "Oct",
+{"country": "NP", "region": "…", "terrain": "alpine trail", "altitude_m": 3000, "season": "Oct",
  "group_size": 4, "members": [{"alias": "A", "conditions": [], "allergies": [], "meds": []}]}
 ```
+
+**How the model sees it.** The app puts one line in front of what the user typed, written by `prompt.user_message(text, profile)` in `src/ota/agent/prompt.py`:
+
+```
+Trip details: Nepal (NP), alpine trail at about 3,000 m, group of 4.
+
+<what the user typed>
+```
+
+The training data is made with the same function, so the model is trained on exactly this line. Any key may be missing; an empty form adds no line. `members` stay on the laptop and are not shown to the model for now.
 
 ## Test question (`data/eval/core_qa.jsonl`, made from the shared sheet)
 
 ```json
 {"id": "core-0042", "category": "medical_emergency", "hazard": "snakebite", "country": "MY",
- "terrain": "tropical forest", "user_message": "…", "trip_profile": {},
+ "terrain": "tropical forest", "user_message": "…", "trip_profile": {"country": "MY", "terrain": "tropical forest"},
  "gold_triage": "URGENT",
  "must_include": [{"action": "…", "any_of": ["…"], "evidence": {"source_id": "…", "section": "…"}}],
  "must_not_include": ["…"],
@@ -90,10 +107,12 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
  "source": "handwritten", "human_verified": false}
 ```
 
+`trip_profile` is built from the sheet's country and terrain columns. `gold_evidence` comes from the sheet's "answer sentence" column: a script finds the sentence in the cleaned source text and records its position. `human_verified` becomes true once the "checked by" column is filled.
+
 Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today or an evacuation), `ROUTINE` (a health question, no rush), `NON_MEDICAL` (gear, planning, navigation).
 
 ## Run folder (`results/runs/<YYYYMMDD>_<experiment>_<hash>/`)
 
-`config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too.
+`config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too. The margins, targets and budgets each experiment is judged against are in `configs/eval_<experiment>.yaml`, written before the runs.
 
 A training run has no `outputs.jsonl` or `traces.jsonl`. It has `train_log.jsonl` (the curves), `checkpoints/` (not in git), `fixed_prompts.jsonl` (a few questions answered before and after training) and a `metrics.json` with `"kind": "training"`; its adapter goes to `models/adapters/<run folder name>/`.

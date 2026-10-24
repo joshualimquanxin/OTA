@@ -1,35 +1,38 @@
 # OTA Python packages, for laptops and for the cluster's "Set up the environment".
-# Lower bounds for now; once everything runs on the cluster, pin exact versions
-# from `pip freeze` of the working environment.
+# Pinned on 24 Oct 2026 to the versions that pass the tests on the laptop and match the cluster's
+# ota env (PyTorch 2.14.1 for CUDA 13 there; the same version number installs the CPU build on a
+# laptop). Change a pin only together with a run that shows the new version still works.
 
 # model: fine-tuning and export
-torch>=2.7            # the PyPI build includes CUDA 12.8, which all the cluster's GPUs support
-transformers>=4.51
-peft>=0.15
-trl>=0.18
-accelerate>=1.6
-datasets>=3.5
-bitsandbytes>=0.45    # QLoRA (E2)
+torch==2.14.1
+transformers==5.20.2
+peft==0.21.2
+trl==1.16.0
+accelerate==1.15.0
+datasets==5.1.0
+# QLoRA (E2) needs bitsandbytes. It lives in requirements-e2.txt so that a problem with it can't
+# break this install.
 
-# search
-sentence-transformers>=4.1
-rank-bm25>=0.2.2
-faiss-cpu>=1.11
+# sources and search
+pypdf==6.21.2
+sentence-transformers==6.2.0
+rank-bm25==0.2.2
+faiss-cpu>=1.11         # pin it once it is installed somewhere that runs
 
 # assistant, tools and app
-langgraph>=0.4
-mcp>=1.9
-astral>=3.2
-streamlit>=1.45
-ollama>=0.4
+langgraph==1.2.16
+mcp==2.3.0
+astral==3.2
+streamlit==1.66.1
+ollama==0.6.3
 
 # scoring and the AI judge
-groq>=0.25
-numpy>=1.26
-scipy>=1.13
-pandas>=2.2
-pyyaml>=6.0
-python-dotenv>=1.0
+groq==1.7.0
+numpy==2.4.6
+scipy==1.18.1
+pandas==3.1.0
+pyyaml==6.0.3
+python-dotenv==1.2.4
 
 # tests
-pytest>=8.3
+pytest==9.1.1

@@ -62,7 +62,7 @@ def test_base_model_and_data_are_required(tmp_path):
         train_sft.load_config(write_config(tmp_path, "base_model: m\ndata: {train: a.jsonl}\n"))
 
 
-@pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke"), ("train_lora_r16.yaml", "train-lora-r16")])
+@pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke"), ("train_lora_r16.yaml", "e1-sft")])
 def test_repo_configs_load(name, experiment):
     assert train_sft.load_config(REPO / "configs" / name).values["experiment"] == experiment
 

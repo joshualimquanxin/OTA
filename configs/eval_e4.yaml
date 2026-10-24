@@ -1,0 +1,14 @@
+# E4: which retrieval setup? Piece sizes 200/400/800 x {BM25, dense, RRF hybrid, hybrid + re-rank},
+# plus the long-context baseline (the whole chapter in the prompt). Scored against the answer key.
+experiment: E4
+baseline: dense-400          # the lab's pipeline: all-MiniLM-L6-v2 over 400-token pieces
+decision: >
+  Best Recall@budget within the latency budget, where the budget is about 1,200 retrieved tokens (k=6 at 200,
+  k=3 at 400, k=1 or 2 at 800) so bigger pieces can't inflate recall. Then faithfulness via the judge for the
+  top two setups and the long-context baseline. Known confound to report: all-MiniLM-L6-v2 embeds only the
+  first 256 word-pieces of a piece and the ms-marco cross-encoder 512, so 800-token pieces are partly
+  invisible to dense search (bge-small-en-v1.5 reads 512 and is the alternative embedder).
+margins:
+  recall_at_budget: 0.05     # setups within 5 points of the best count as ties; pick the faster one
+budgets:
+  retrieval_latency_p95_s: 2.0   # per query on the laptop's CPU, re-ranking included

@@ -120,6 +120,10 @@ def test_repo_config_loads():
     ("name: 'v 1'", "name"),
     ("unsafe_patterns: ['(']", "unsafe_patterns"),
     ("search_again_share: 0.7\nnot_covered_share: 0.5", "add up"),
+    ("profile_share: 2", "profile_share"),
+    ("review_red_flag_share: -1", "review_red_flag_share"),
+    ("triage_shares: {EMERGENCY: 0.5, BOGUS: 0.5}", "triage_shares"),
+    ("skip_source_prefixes: wms", "skip_source_prefixes"),
 ])
 def test_bad_setting_is_explained(tmp_path, line, problem):
     path = tmp_path / "sft_data.yaml"
@@ -139,6 +143,86 @@ def test_a_country_specific_piece_only_gets_conversations_in_its_country(tmp_pat
 def test_the_plan_is_the_same_every_time(config):
     chunks = gen.read_chunks(config["chunks"])
     assert gen.plan_slots(config, chunks) == gen.plan_slots(config, chunks)
+
+
+def test_the_plan_asks_for_a_mix_of_labels(tmp_path, tiny_tokenizer):
+    """The teacher is told which label to write for, so the data isn't mostly emergencies."""
+    config = make_config(tmp_path, scenarios_per_chunk=12, triage_shares={"ROUTINE": 0.5, "NON_MEDICAL": 0.5})
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    wanted = [slot.wanted for slot in slots]
+    assert set(wanted) == {"ROUTINE", "NON_MEDICAL"}
+    assert 20 <= wanted.count("ROUTINE") <= 52  # about half of 72, give or take
+
+    fake = FakeGroq(scenarios(triage=lambda chunk_id, slot: slot["triage"]))  # a teacher that writes what it's asked
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    for request in fake.requests:
+        chunk_id, asked_slots = asked(request)
+        assert [s["triage"] for s in asked_slots] == [s.wanted for s in slots if s.chunk_id == chunk_id]
+    assert set(report["triage"]) == {"ROUTINE", "NON_MEDICAL"} and report["triage_wanted"] == report["triage"]
+
+
+def test_the_trip_details_line_comes_from_the_trip_form(tmp_path, tiny_tokenizer):
+    """A user who filled in the trip form has a "Trip details:" line in front of their message, written
+    by ota.agent.prompt so the app does exactly the same; the teacher is told what the form says."""
+    config = make_config(tmp_path, profile_share=1.0, other_country_share=0.5)
+    fake = FakeGroq(scenarios())
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert records and report["with_trip_details"] == len(records)
+    for record in records:
+        profile, code = record["meta"]["profile"], record["meta"]["country_code"]
+        assert profile["country"] == code and profile["terrain"] and 1 <= profile["group_size"] <= 6
+        line, text = record["messages"][1]["content"].split("\n\n", 1)
+        assert line == prompt.trip_line(profile, names=config["other_countries"])
+        assert record["messages"][1]["content"] == prompt.user_message(text, profile, names=config["other_countries"])
+        name = gen.EMERGENCY_CONTACTS.get(code, {}).get("country") or config["other_countries"][code]
+        assert line.startswith(f"Trip details: {name} ({code}), ")
+    for request in fake.requests:
+        for slot in asked(request)[1]:
+            assert slot["trip_details"].startswith("Trip details: ") and slot["country_in_message"] is False
+
+
+def test_without_a_trip_form_the_message_itself_must_say_the_country(tmp_path, tiny_tokenizer):
+    config = make_config(tmp_path, profile_share=0.0)
+    fake = FakeGroq(scenarios())
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert report["with_trip_details"] == 0
+    assert not any(r["messages"][1]["content"].startswith("Trip details:") for r in records)
+    for request in fake.requests:
+        for slot in asked(request)[1]:
+            assert slot["trip_details"] is None and slot["country_in_message"] is True
+
+
+def test_a_user_with_no_country_has_no_trip_form(tmp_path, tiny_tokenizer):
+    config = make_config(tmp_path, no_country_share=1.0, profile_share=1.0)
+    fake = FakeGroq(scenarios())
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    for record in records:
+        if record["meta"]["country_code"] is None:
+            assert record["meta"]["profile"] is None and not record["messages"][1]["content"].startswith("Trip details:")
+    for request in fake.requests:
+        for slot in asked(request)[1]:
+            if slot["country"] is None:
+                assert slot["trip_details"] is None and slot["country_in_message"] is False
+
+
+def test_pieces_from_sources_kept_out_of_training_are_dropped_before_anything_else(tmp_path, tiny_tokenizer):
+    """WMS guidelines are searched at answer time but never used to make training data, not even as decoys."""
+    config = make_config(tmp_path, skip_source_prefixes=["wms"])
+    extra = tmp_path / "wms.jsonl"
+    extra.write_text(json.dumps({"chunk_id": "wms_heat_c01", "source_id": "wms_heat_2024", "title": "WMS heat illness 2024",
+                                 "section": "Cooling: first aid steps", "text": "Cool the person with water."}) + "\n",
+                     encoding="utf-8")
+    pool = gen.read_chunks(config["chunks"] + [extra.as_posix()])
+    kept, dropped = gen.drop_sources(pool, config["skip_source_prefixes"])
+    assert [c["chunk_id"] for c in dropped] == ["wms_heat_c01"] and len(kept) == len(PIECES)
+    records, _ = gen.generate(config, Teacher(config["cache"], client=FakeGroq(scenarios()), sleep=lambda s: None),
+                              tiny_tokenizer, kept, pool=kept)
+    shown = {piece["chunk_id"] for r in records for piece in tool_messages(r, "search_manuals")[0]}
+    assert records and "wms_heat_c01" not in shown and not {r["meta"]["chunk_id"] for r in records} & {"wms_heat_c01"}
 
 
 # --- the kinds of conversation --------------------------------------------------------------------
@@ -223,8 +307,10 @@ def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
     request = fake.requests[0]
     chunk_id, slots = asked(request)
     assert "Remove wet clothes" in request["messages"][1]["content"]
-    assert set(slots[0]) == {"slot", "country", "emergency_numbers", "style", "search_again", "found"}
-    assert "only what the extract says" in request["messages"][0]["content"]
+    assert set(slots[0]) == {"slot", "triage", "country", "country_in_message", "trip_details", "emergency_numbers",
+                             "style", "search_again", "found"}
+    system = request["messages"][0]["content"]
+    assert "only what the extract says" in system and "trip_details" in system and "nearest" in system
 
 
 # --- the checks -----------------------------------------------------------------------------------
@@ -306,6 +392,17 @@ def test_training_and_validation_never_share_a_search_piece(config, tiny_tokeniz
     val_pieces = {r["meta"]["chunk_id"] for r in val}
     assert val_pieces and not train_pieces & val_pieces
     assert len(train) + len(val) == len(records)
+
+
+def test_the_review_sheet_samples_red_flags_and_the_rest_by_their_shares(tmp_path, tiny_tokenizer):
+    """Checking every red flag by hand doesn't scale to the full run, so each kind has its own share."""
+    chunks = gen.read_chunks(make_config(tmp_path)["chunks"])
+    red_or_not = scenarios(triage=lambda chunk_id, slot: "URGENT" if slot["slot"] == 1 else "ROUTINE")
+    for red_share, other_share, expected in ((0.0, 0.0, 0), (1.0, 0.0, 6), (1.0, 1.0, 18)):
+        config = make_config(tmp_path, review_red_flag_share=red_share, review_share=other_share)
+        records, _ = run(config, tiny_tokenizer, red_or_not)
+        rows = gen.review_rows(*gen.split(records, config), chunks, config)
+        assert len(rows) == expected, (red_share, other_share)
 
 
 def test_the_command_writes_training_data_a_report_and_a_review_sheet(tmp_path, monkeypatch, capsys, tiny_tokenizer):

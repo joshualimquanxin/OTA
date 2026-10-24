@@ -1,0 +1,12 @@
+# The Ollama model for the laptop. Build it once the GGUF export has written the file next to this one:
+#   ollama create ota-q4 -f models/Modelfile.q4_k_m
+FROM ./ota-q4_k_m.gguf
+# 8192, not Ollama's default of 4096. The system prompt and tool list are about 1,600 tokens and three
+# extracts about 2,400 more; a second search reaches about 6,000. Ollama drops the start of a prompt
+# that doesn't fit, which would silently remove the system prompt.
+PARAMETER num_ctx 8192
+# Safety steps should come out the same every time, so sampling is nearly off (T5-6 Part 01).
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+# No SYSTEM line on purpose: the app sends the system prompt and the tool list from
+# src/ota/agent/prompt.py with every request, so the model is served exactly what it was trained on.

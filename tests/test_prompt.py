@@ -30,8 +30,27 @@ def test_the_tools_are_the_ones_in_interfaces_md():
 
 
 def test_the_system_prompt_names_the_labels_and_the_tools_it_relies_on():
-    for word in (*prompt.LABELS, "search_manuals", "emergency_contacts", "chunk_id"):
+    for word in (*prompt.LABELS, "search_manuals", "emergency_contacts", "chunk_id", "Trip details"):
         assert word in prompt.SYSTEM_PROMPT, word
+    # An answer is one JSON object with no place for a question, so the model can't be told to ask one.
+    assert "ask where they are" not in prompt.SYSTEM_PROMPT
+
+
+def test_the_trip_details_line_is_the_same_everywhere():
+    """docs/INTERFACES.md, "Trip profile": the app and the training data write the same line."""
+    profile = {"country": "NP", "terrain": "alpine trail", "altitude_m": 3000, "group_size": 4}
+    assert prompt.trip_line(profile) == "Trip details: Nepal (NP), alpine trail at about 3,000 m, group of 4."
+    assert prompt.trip_line({"country": "ID", "group_size": 1}, names={"ID": "Indonesia"}) == "Trip details: Indonesia (ID), alone."
+    assert prompt.trip_line({"country": "PE"}) == "Trip details: PE."
+    assert prompt.trip_line({"terrain": "coastal trail", "season": "July"}) == "Trip details: coastal trail, July."
+    assert prompt.trip_line({}) == ""
+
+
+def test_the_user_message_starts_with_the_trip_details_when_there_is_a_form():
+    assert prompt.user_message("Help", {"country": "MY", "terrain": "lowland jungle"}) == (
+        "Trip details: Malaysia (MY), lowland jungle.\n\nHelp")
+    assert prompt.user_message("Help", None) == "Help"
+    assert prompt.user_message("Help", {}) == "Help"
 
 
 def test_search_results_show_the_model_only_what_it_needs():

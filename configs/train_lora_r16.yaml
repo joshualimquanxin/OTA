@@ -1,11 +1,23 @@
+# The SFT run for E1: Qwen3-1.7B with thinking off, LoRA r=16, on the conversations that
+# configs/sft_data.yaml makes. Submitted from the console as "SFT training (LoRA)".
+experiment: e1-sft
+variant: SFT-LoRA r=16
 seed: 42
-base_model: Qwen/Qwen3-1.7B        # example; pin the exact revision
-method: lora                        # lora | qlora
+base_model: Qwen/Qwen3-1.7B        # env.txt records the exact commit the cluster's cache holds
+method: lora                        # qlora is E2's comparison and isn't wired up yet
 lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
-sft: {max_seq_length: 2048, completion_only_loss: true, packing: false}   # completion-only = mask prompt tokens
+# 6144, not 2048: a real answer turn is about 3,300 tokens and a second search makes it about 6,000.
+# Examples over the limit are dropped, not cut, so 2048 would have dropped every one of them.
+sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
+# Effective batch 16 (2 x 8): 6,000-token examples at batch 4 risk running out of a 24 GB card.
 train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 2,
-        per_device_batch: 4, grad_accum: 4, max_grad_norm: 1.0, weight_decay: 0.01,
-        precision: auto}   # auto = bf16 where the GPU supports it (3090, A40, L40S, RTX PRO 6000), else fp16
-data: {train: data/sft/train.jsonl, val: data/sft/val.jsonl}
-log_every_steps: 10
-eval_every_steps: 50
+        per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
+        precision: auto, gradient_checkpointing: true}   # auto = bf16 on the 3090, A40, L40S and the RTX PRO 6000 slice
+data: {train: data/sft_v1_train.jsonl, val: data/sft_v1_val.jsonl}   # what make_sft_data writes
+log_every_steps: 5
+eval_every_steps: 25         # validation loss and a checkpoint; about 100 steps an epoch at 1,500 conversations
+# The three demo scenarios, answered before and after training (the console shows both).
+fixed_prompts:
+  - "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."
+  - "Snake bit my ankle 10 minutes ago, Malaysia, about 2 hours from the trailhead."
+  - "3-day trek in Japan in July, how much water should 4 of us carry and how bad is the heat risk?"

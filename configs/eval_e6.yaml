@@ -1,0 +1,13 @@
+# E6: which assistant design, and how much of the result is the harness rather than the model?
+# Single ReAct agent vs deterministic routing, each with {local SFT model, local base model, frontier
+# reference via Groq}. The frontier run is evaluation-only (an upper bound) and is the second cut if behind.
+experiment: E6
+baseline: routing-sft        # the fixed pipeline stays as the baseline (T8 §8); the agent has to earn its cost
+decision: >
+  Choose the design with the best task_success at acceptable latency. Report tool_call_accuracy, mean steps,
+  budget-exhaustion rate and the harness-vs-model gap, plus two annotated trajectories (one clean, one that
+  went wrong) from traces.jsonl.
+budgets:
+  max_steps: 6               # per answer (doc 04 §3)
+  max_retrieval_calls: 3
+  latency_p95_s: 90.0        # end to end on the laptop's CPU

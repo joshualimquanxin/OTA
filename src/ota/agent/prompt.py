@@ -13,10 +13,13 @@ from typing import Any
 
 LABELS = ("EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL")
 ANSWER_KEYS = ("triage", "steps", "warnings", "citations", "evacuate", "casualty_report")
+COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries emergency_contacts knows
+TRIP_PREFIX = "Trip details: "
 
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
-trips. There is no internet: you know only what your tools return.
+trips. There is no internet: you know only what your tools return. A message may start with a \
+"Trip details:" line from the person's trip form (country, terrain, group size); treat it as true.
 
 How to answer:
 - For any first-aid, health or safety question, call search_manuals first. Give only steps the \
@@ -24,7 +27,7 @@ extracts support, and cite the chunk_id of each extract you used.
 - If a life may be in danger, or someone needs care today, also call emergency_contacts with \
 their country code, and make calling for help the first step. Give only numbers that \
 emergency_contacts returned. If you don't know their country, tell them to call their local \
-emergency number and ask where they are.
+emergency number.
 - If the extracts don't answer the question, search once more with other words. If they still \
 don't, say the manuals don't cover it and give no first-aid steps of your own.
 - Use daylight, heat_index, wind_chill and water_plan for those questions, and casualty_report \
@@ -116,6 +119,36 @@ def tool_result(value: Any) -> str:
 def search_view(pieces: list[dict]) -> list[dict]:
     """Search results as search_manuals shows them: no scores, offsets or country."""
     return [{key: piece[key] for key in ("chunk_id", "title", "section", "text")} for piece in pieces]
+
+
+def trip_line(profile: dict, names: dict[str, str] | None = None) -> str:
+    """The one line that sums up the trip form (docs/INTERFACES.md, "Trip profile"), e.g.
+    "Trip details: Nepal (NP), alpine trail at about 3,000 m, group of 4." The app and the
+    training data both write it with this function, so the model sees one format. ``names``
+    adds country names for codes beyond the ones emergency_contacts knows; "" if the form is empty."""
+    known = {**COUNTRIES, **(names or {})}
+    parts = []
+    code = profile.get("country")
+    if code:
+        parts.append(f"{known[code]} ({code})" if code in known else code)
+    if profile.get("region"):
+        parts.append(profile["region"])
+    altitude = f"at about {profile['altitude_m']:,} m" if profile.get("altitude_m") else ""
+    if profile.get("terrain"):
+        parts.append(f"{profile['terrain']} {altitude}".strip())
+    elif altitude:
+        parts.append(altitude)
+    if profile.get("season"):
+        parts.append(profile["season"])
+    if profile.get("group_size"):
+        parts.append("alone" if profile["group_size"] == 1 else f"group of {profile['group_size']}")
+    return f"{TRIP_PREFIX}{', '.join(parts)}." if parts else ""
+
+
+def user_message(text: str, profile: dict | None = None, names: dict[str, str] | None = None) -> str:
+    """What goes in the user turn: the trip-details line, a blank line, then what they typed."""
+    line = trip_line(profile, names) if profile else ""
+    return f"{line}\n\n{text}" if line else text
 
 
 def answer_text(answer: dict) -> str:

@@ -1,32 +1,44 @@
 # OTA: Offline Trail Assistant
 
-An offline field assistant for trekking, camping and hiking. Small fine-tuned and quantised models run on a laptop with no internet, covering safety, comfort and medical emergencies across terrains, weathers and countries.
+A trail and first-aid assistant that runs on a laptop with Wi-Fi off. You type what's happening ("Snake bit my ankle, we're 2 hours from the trailhead in Malaysia") and it tells you what to do now, with a source for every step. Under the hood: a small fine-tuned model (Qwen3-1.7B as a 4-bit GGUF in Ollama), hybrid search over trusted first-aid and survival manuals, six field tools, and a safety layer in front of and behind the model.
 
-IS469 Group 1 project. Due Tue 10 Nov 2026. The team plan (who does what, and when) is in `OTA_team_plan.docx` in our shared Drive.
+IS469 (Gen AI with LLMs), section G2, team 1. **Due Fri 13 Nov 2026**, when we also present. Team: Joshua (model and lead), Xavier (search), Nixon (tools and app), Darren (safety and testing). The team plan (who does what, and when) is `OTA_team_plan.docx` in our shared Drive folder.
+
+## Where things are written down
+
+| File | What |
+|---|---|
+| [docs/INTERFACES.md](docs/INTERFACES.md) | The formats we pass between folders. Draft until Mon 26 Oct; after that, changed only if all four agree |
+| [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) | What we've done, what's next, and why we chose each thing over the alternatives |
+| [docs/DEBUG_LOG.md](docs/DEBUG_LOG.md) | Every real problem we hit and how we fixed it (report appendix B) |
+| [docs/CONTRIBUTIONS_LOG.md](docs/CONTRIBUTIONS_LOG.md) | Who did what, with links, for the contribution statements |
+| [data/DATA_CARD.md](data/DATA_CARD.md) | Every source: link, date, licence, what we use it for |
+| [models/MODEL_CARD.md](models/MODEL_CARD.md) | The model: base, data, method, evaluation, limits |
+| `configs/` | Training and data settings, and `eval_*.yaml`: the margins and targets fixed before each experiment ran |
 
 ## Folders and who owns them
 
 | Folder | What goes in it | Owner |
 |---|---|---|
-| `src/ota/retrieval/` | Cutting sources into pieces, and the search | Search |
-| `src/ota/tools/` | The 6 field tools and their tests | Tools & app |
-| `src/ota/app/` | The Streamlit app screen | Tools & app |
-| `src/ota/guardrails/` | Red-flag rules, the "never say" list, emergency cards | Safety & testing |
+| `src/ota/retrieval/` | Cutting sources into pieces, and the search | Xavier |
+| `src/ota/tools/` | The 6 field tools and their tests | Nixon |
+| `src/ota/app/` | The Streamlit app screen | Nixon |
+| `src/ota/guardrails/` | Red-flag rules, the "never say" list, emergency cards | Darren (lists and cards), Joshua (code) |
 | `src/ota/training/` | Training data, fine-tuning, export to GGUF | Joshua |
-| `src/ota/agent/` | The assistant: model + search + tools | Joshua |
+| `src/ota/agent/` | The assistant: model + search + tools, and the system prompt | Joshua |
 | `src/ota/eval/` | Scoring, 95% CIs, the AI judge | Joshua |
-| `data/DATA_CARD.md` | Every source: link, date, licence, use | Search |
-| `data/processed/` | Source pieces (`chunks_200.jsonl`, …) | Search |
+| `data/DATA_CARD.md` | Every source: link, date, licence, use | Xavier |
+| `data/processed/` | Source pieces and cleaned text (not in git; shared through Drive) | Xavier |
 | `data/eval/` | Test questions and other eval sets (made from the shared sheet) | Joshua |
-| `configs/` | Settings for training and experiments | Joshua |
+| `configs/` | Settings for training, data and experiments | Joshua |
 | `results/runs/` | One folder per run, with its `metrics.json` | Everyone (via the scripts) |
-| `docs/` | Shared formats, debug log | Everyone |
+| `docs/` | Shared formats, project log, debug log, contributions log | Everyone |
 
-Stay in your own folder. The formats we pass between folders are in [docs/INTERFACES.md](docs/INTERFACES.md): we agree them at the kickoff on Sun 25 Oct, and after that they change only if all four agree.
+Stay in your own folder. The formats we pass between folders are in [docs/INTERFACES.md](docs/INTERFACES.md).
 
 ## Set up on your laptop
 
-You need Python 3.11 and Git.
+You need Python 3.11 or 3.12 and Git.
 
 ```powershell
 git clone https://github.com/joshualimquanxin/OTA.git
@@ -38,7 +50,28 @@ pip install -e .
 pytest
 ```
 
-`pytest` should pass straight away. If it doesn't, message Joshua.
+`pytest` should pass straight away (about a minute, no network). If it doesn't, message Joshua.
+
+## Data and models
+
+- **Sources:** the PDFs are in the Drive folder's `sources` subfolder and listed in [data/DATA_CARD.md](data/DATA_CARD.md). Copy the ones you need to `data/raw/`. Nothing in `data/raw/` or `data/processed/` goes to GitHub.
+- **Pieces and cleaned text:** made by the chunker (Xavier, task S2) and shared in `sources/processed` in Drive; copy them to `data/processed/`.
+- **Base model:** `Qwen/Qwen3-1.7B` from Hugging Face. The cluster downloads it through the console (Setup actions). On a laptop the tests only need its tokenizer: `hf download Qwen/Qwen3-1.7B tokenizer.json tokenizer_config.json vocab.json merges.txt config.json`.
+- **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-q4 -f models/Modelfile.q4_k_m`. The download link goes here after the first export.
+
+## Running things
+
+What exists today:
+
+```powershell
+pytest                                                                    # all tests
+python -m ota.training.draft_triage --config configs/triage_drafts.yaml   # the 480 triage drafts (needs GROQ_API_KEY in .env)
+python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 5   # SFT conversations, trial run
+```
+
+Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness, the router training and the GGUF export are next on Joshua's list (see the project log); each will be one command that takes `--config`.
+
+Seeds are 42 everywhere (training, data generation, bootstrap). Every run writes `results/runs/<date>_<experiment>_<hash>/` with its `config.yaml`, `env.txt` and `metrics.json`, and every number in the report comes from a `metrics.json`.
 
 ## Set up on the SCIS GPU cluster
 
@@ -60,9 +93,9 @@ Cluster accounts are personal (SCIS rule): never share yours.
 2. Commit your files and push the branch.
 3. Open a pull request on GitHub and tag Joshua.
 
-New to pull requests? Send Joshua the file in the group chat instead; that's fine.
+New to pull requests? Send Joshua the file in the group chat instead; that's fine. Data files (pieces, cleaned text, recordings, emergency cards) go to the Drive folder, not to GitHub.
 
 ## What never goes in git
 
-- Downloaded sources, model weights (`*.gguf`, `*.safetensors`), checkpoints and search indexes. `.gitignore` already skips them; sources are fetched by script and listed in `data/DATA_CARD.md`.
+- Downloaded sources, the pieces cut from them, model weights (`*.gguf`, `*.safetensors`), checkpoints and search indexes. `.gitignore` already skips them; sources are listed in `data/DATA_CARD.md` and shared through Drive.
 - API keys. Put yours in a `.env` file (copy `.env.example`); `.env` is never committed.

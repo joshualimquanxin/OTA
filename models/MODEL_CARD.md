@@ -1,13 +1,16 @@
 # Model card
 
-- **Base model and licence:**
-- **Fine-tuning data and method:**
-- **Intended use and users:** trekkers and group leaders on trips without signal; first-aid guidance, not diagnosis.
-- **Out of scope:** diagnosis beyond first aid; any claim of medical certification.
-- **Evaluation summary (with 95% CIs):**
-- **Known failure modes:**
-- **Safety measures:**
-- **Quantisation levels and hardware tested:**
-- **Disclaimer:** a course prototype. It does not replace first-aid training or emergency services.
+Filled in as the work lands; "pending" marks what the first real runs will add.
 
-Weights are not committed; download links go here.
+- **Base model and licence:** `Qwen/Qwen3-1.7B` (Apache-2.0), the commit the cluster's cache holds (`env.txt` of every run records it; 70d244cc at the time of writing). Thinking is off everywhere: the chat template is rendered with `enable_thinking=False` in the training data and at answer time.
+- **Fine-tuning method:** LoRA, r = 16, alpha = 16, dropout 0, on all linear layers; loss on the assistant's turns only; BF16; two epochs; PEFT + TRL on the SMU SCIS cluster (one GPU, 24 GB or more). Settings in `configs/train_lora_r16.yaml`; curves and the chosen checkpoint (lowest validation loss) in the run folder.
+- **Fine-tuning data:** conversations written by a teacher model (Groq `openai/gpt-oss-120b`, Apache-2.0) from extracts of the openly licensed sources in `data/DATA_CARD.md` (IFRC 2025, ATP 3-50.21 survival chapters, CDC Yellow Book 2026, US NWS, UK FCDO). Each conversation shows the model the search call, the extracts it returned and a cited JSON answer; some start with a "Trip details:" line from the trip form. Copyrighted sources (WMS, WHO, Malaysia MOH) are searched at answer time but never trained on. Planned mix-in of 10 to 20% general tool-use data (Hermes function calling v1, When2Call). Sizes, filters and the human-check error rate: in the data card after the full run.
+- **What the fine-tuning is for:** behaviour, not facts (T4 §1): answer in the fixed JSON format, call for help first in an emergency with the number the tool returned, search before giving steps, cite the extract each step comes from, say so when the manuals don't cover something, and call the field tools when they fit. Facts stay in the search index and the tools.
+- **Intended use and users:** trekkers and group leaders on trips without signal, on a laptop with Wi-Fi off; first-aid and trail-safety guidance drawn from the cited manuals, not diagnosis. A course prototype.
+- **Out of scope:** diagnosis beyond first aid; drug dosing; any claim of medical certification; use without the search index and the safety layer around it (the model on its own was never evaluated as a product).
+- **How it runs:** merged and exported to GGUF (f16, q8_0 and q4_k_m), served by Ollama on the laptop's CPU with `models/Modelfile.q4_k_m` (context window 8,192 tokens, temperature 0.2). Measured on Joshua's laptop with the base model: about 246 tokens/s reading a 2,400-token prompt and about 20 tokens/s writing, about 20 s per answer. E3 picks the smallest level that is as good as f16.
+- **Evaluation summary (with 95% CIs):** pending. E1 (fine-tuned vs the base model with a plain prompt, with a tuned prompt, and vs Qwen3-4B-Instruct-2507 prompted) on the 120 test questions: judge scores (once the judge passes protocol J), must-include coverage, unsafe-advice rate, schema validity, tool-call accuracy, escalation recall. Decision rules were fixed first in `configs/eval_e1.yaml`.
+- **Known failure modes:** pending the failure taxonomy over `core_qa`. Expected from the design: a wrong or missed search (retrieval miss), an answer that drifts from the extract, over-escalation of routine questions, long prompts cut by a too-small context window.
+- **Safety measures around the model:** a rules-plus-classifier triage check before the model runs, which shows the emergency card and the local number at once for EMERGENCY and URGENT; a safety critic after it, which checks that every medical step cites a retrieved extract and that nothing from the "never say" list appears, with one retry and then the card; the unsafe-pattern filter on the training data; the eval sets of dangerous and harmless-but-risky-sounding requests (E7).
+- **Distribution:** private to the team. Not on Hugging Face or anywhere public: the IFRC guidelines allow non-commercial copies with credit, and the copyrighted sources allow less. The weights are not in git; a download link for the team goes here after the first export.
+- **Disclaimer:** a course prototype. It does not replace first-aid training or emergency services.

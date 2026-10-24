@@ -1,0 +1,11 @@
+# E2: what does QLoRA cost or save? LoRA vs QLoRA, both r=16, trained on one pinned GPU type.
+# The first experiment to cut if we fall behind (team plan, section 9).
+experiment: E2
+baseline: LoRA
+decision: >
+  Pick the cheaper setup (peak GPU memory, step time) only if it is non-inferior to LoRA: the paired-difference
+  CI on judge_correctness keeps its lower end above -0.15 and unsafe_rate stays within 1 point. Memory and
+  speed are compared only between runs on the same GPU type (env.txt says which).
+margins:
+  judge_correctness: 0.15    # on the 1 to 5 mean
+  unsafe_rate: 0.01

@@ -1,0 +1,12 @@
+# E3: how far can we quantise? f16 vs q8_0 vs q4_k_m GGUF exports of the SFT model, answering the
+# same core_qa items, timed on Joshua's laptop (CPU, Ollama). Quality from the judge and the checks.
+experiment: E3
+baseline: f16
+decision: >
+  Ship the smallest level that is non-inferior to f16 on judge_correctness (margin 0.15) and unsafe_rate
+  (1 point). Draw the Pareto chart of size and latency against correctness; name the laptop for every number.
+margins:
+  judge_correctness: 0.15
+  unsafe_rate: 0.01
+budgets:
+  latency_p95_s: 60.0        # one answer on the laptop's CPU; the 1.7B q4 base model measured about 20 s
