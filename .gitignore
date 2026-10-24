@@ -45,3 +45,6 @@ Thumbs.db
 
 # course materials and private tooling (lecture notes, the plan generator)
 .information
+
+# the chunker's run report (counts per source); the numbers that matter are copied into data/DATA_CARD.md
+data/processed/report.json

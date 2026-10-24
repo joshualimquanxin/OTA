@@ -1,0 +1,11 @@
+# Streamlit settings for the app (streamlit run src/ota/app/ui.py).
+
+[browser]
+# No usage statistics: the app must make no network calls (the Wi-Fi-off test).
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"

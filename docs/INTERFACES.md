@@ -4,7 +4,7 @@
 
 ## Cleaned source text (`data/processed/<source_id>.txt`)
 
-One text file per source: the PDF's text after cleaning (ligatures fixed, page headers and footers removed, the sections we don't use dropped). Every `char_start` and `char_end` below is a position in this file, so the search answer key (S4) and the pieces agree whatever the piece size. The chunker writes these files next to the pieces. Pieces and cleaned text go to the Drive folder's `sources/processed` subfolder, not to GitHub: the sources' text isn't ours to publish.
+One text file per source: the PDF's text after cleaning (ligatures fixed, page headers and footers removed, the sections we don't use dropped). Every `char_start` and `char_end` below is a position in this file, so the search answer key (S4) and the pieces agree whatever the piece size. The chunker (`python -m ota.retrieval.chunk`, sources and their settings in `data/sources.yaml`) writes these files next to the pieces, with a `report.json` of the counts. Pieces and cleaned text go to the Drive folder's `sources/processed` subfolder, not to GitHub: the sources' text isn't ours to publish.
 
 ## Search piece (`data/processed/chunks_<size>.jsonl`, one per line)
 
@@ -16,7 +16,7 @@ One text file per source: the PDF's text after cleaning (ligatures fixed, page h
 ```
 
 - `section` is written "Topic: Subsection" (the heading path, with a colon after the topic). The training-data generator reads the text before the colon to keep decoy pieces off the gold piece's topic.
-- `source_id` is the ID column of `data/DATA_CARD.md`. Pieces whose `source_id` starts with `wms`, `who` or `my_snakebite` are searched at answer time but never used to make training data (their licences don't allow it).
+- `source_id` is the ID column of `data/DATA_CARD.md`. Pieces whose `source_id` starts with `wms`, `who`, `my_snakebite` or `np_snakebite` are searched at answer time but never used to make training data (their licences don't allow it, or state none).
 - `country` is `null` for a source that applies anywhere. A source written for one country gets its two-letter code: Nepal's snakebite guideline is `"NP"` and Malaysia's `"MY"`, because their advice fits that country's snakes and may be wrong elsewhere.
 
 ## Search result (what `search(question, k, country=None)` returns, one per piece)
@@ -38,10 +38,10 @@ When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets) |
-| `emergency_contacts` | `country_code` (`MY`, `NP` or `JP`) | `{"country_code": "NP", "country": "Nepal", "numbers": [{"service": "police", "number": "100"}, {"service": "tourist police", "number": "1144"}, {"service": "ambulance", "number": "102"}], "source": "<official link>", "checked": "2026-10-23"}`. For any other code: `{"error": "No emergency numbers for PE. Known countries: MY, NP, JP."}` |
+| `emergency_contacts` | `country_code` (`MY`, `NP` or `JP`) | `{"country_code": "NP", "country": "Nepal", "numbers": [{"service": "police", "number": "100"}, {"service": "tourist police", "number": "1144"}, {"service": "ambulance", "number": "102"}, {"service": "fire", "number": "101"}], "source": "<official link>", "checked": "2026-10-24"}`. For any other code: `{"error": "No emergency numbers for PE. Known countries: MY, NP, JP."}` |
 | `daylight` | `lat`, `lon` (degrees), `date` (`2026-10-24`), `now` (local time, `16:05`) | `{"sunset": "17:52", "daylight_left_h": 1.8}` |
-| `heat_index` | `temp_c`, `rh` (relative humidity, %) | `{"heat_index_c": 45.1, "risk": "danger", "source": "US NWS"}`; `risk` is `caution`, `extreme caution`, `danger` or `extreme danger` |
-| `wind_chill` | `temp_c`, `wind_kmh` | `{"wind_chill_c": -12.3, "source": "US NWS"}`; outside the formula's range (above 10 °C, or wind under 4.8 km/h), an error |
+| `heat_index` | `temp_c`, `rh` (relative humidity, %) | `{"heat_index_c": 48.1, "risk": "danger", "source": "US NWS"}` (for 33 °C and 80%); `risk` is `none`, `caution`, `extreme caution`, `danger` or `extreme danger` |
+| `wind_chill` | `temp_c`, `wind_kmh` | `{"wind_chill_c": -13.0, "source": "US NWS"}` (for −5 °C and 30 km/h); outside the formula's range (above 10 °C, or wind under 4.8 km/h), an error |
 | `water_plan` | `hours`, `temp_c`, `exertion` (`low`, `moderate` or `high`), `people` | `{"litres_per_person": 3.0, "litres_total": 12.0, "source": "…"}` |
 | `casualty_report` | `time_of_incident`, `mechanism`, `injuries_or_illness`, `conscious`, `breathing`, `treatment_given` (list), `location_description`, `group_size`, `needs` (optional), `lat`, `lon` (optional) | `{"report": <a casualty report, format below>, "text": "<a short version that fits in an SMS>"}` |
 

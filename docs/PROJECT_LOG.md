@@ -11,16 +11,16 @@ What we have done, what we will do, and why we chose each thing over the alterna
 - 24 Oct: the tool list and system prompt the model is trained on; the SFT data generator; a 6-piece pilot (19 conversations).
 - 24 Oct: team plan, shared sheet, Drive folder with its subfolders and the four source PDFs, architecture diagram.
 - 24 Oct, evening: audit against the course pack and the lecture notes; fixes: the trip-details line, the planned triage mix, the review sample, sources kept out of training, the eval configs with margins fixed in advance, pinned requirements, this log, the debug log entries, the data and model cards.
+- 24 Oct, evening: starter code for the three teammate folders. Search: the chunker (`data/sources.yaml`; sections from bookmarks, numbered or capital headings; the four sources cut: 690 IFRC pieces of 400 tokens) and meaning search with a saved index; BM25, fusion and re-ranking left as marked gaps with tests. Tools: `run_tool` with argument checks against the tool table, `emergency_contacts` and `search_manuals` finished, five stubs with reference tests from the published formulas. App: the Streamlit screen on a stand-in assistant whose demo steps are IFRC's own words. Drive source PDFs renamed by their data-card IDs.
 
 **In progress**
-- Starter code for Search, Tools & app and the app screen (promised for the end of Sun 25 Oct).
 - The eval harness: generate answers on the cluster, score on the laptop, build `core_qa` from the sheet.
 
 **Next, in order (Joshua)**
 
 | When | What | Why then |
 |---|---|---|
-| Sun 25 Oct | Starter code in `src/ota/retrieval/`, `src/ota/tools/`, `src/ota/app/`; WMS PDFs into the Drive `sources` folder | Xavier starts S2 on Tue 27, Nixon T2 on Wed 28 |
+| Sun 25 Oct | Review and push the starter code; post the three folder READMEs and the chunker command in the group chat; WMS PDFs into the Drive `sources` folder (Xavier, S1) | Xavier starts S1 on Mon 26, Nixon T1 on Mon 26 |
 | Mon 26 to Tue 27 | Harness skeleton: `--generate-only` on the cluster, scoring with CIs on the laptop, `core_qa` builder from the sheet | The judge check needs 50 answers by Sat 31; E4's command by Sat 31 |
 | Tue 27 | Upgrade Groq to the paid plan; run the full SFT data generation on Xavier's pieces | The free tier allows about 200k tokens a day; the run needs about 2M |
 | Wed 28 to Thu 29 | Review the sample sheet; decontaminate against the 120 questions; add the Hermes and When2Call mix; decide the judge model | Everything the training run depends on |
@@ -71,6 +71,16 @@ What we have done, what we will do, and why we chose each thing over the alterna
 | 22 | Failure causes assigned by code where possible (schema, unsafe content, over-refusal, wrong tool, budget, retrieval miss) and by hand for the rest; counts in `metrics.json` | Only final accuracies | "You must see what happens in terms of the internals of the system"; the taxonomy feeds the reflection section | Week 7 recording; doc 06 §7 |
 | 23 | Dates follow section G2: due Fri 13 Nov; Wi-Fi-off test Fri 6 Nov after class; practice Thu 12 Nov; nothing due on quiz day Fri 30 Oct | The first plan's Tue 10 Nov | The course pack's timetable for G2; the extra days go to the model run and the report, not to new features | Course pack §1, §3 |
 | 24 | The smoke-test data (`data/smoke/`) keeps its older prompt and tool names | Regenerating it | It only exercises the training plumbing, and its numbers mean nothing; regenerating would change the smoke run's hash for no gain | |
+| 25 | Starter code: meaning search is finished; BM25, reciprocal rank fusion and re-ranking are Xavier's, as three small methods with tests that are expected to fail until written (`xfail(strict=True)`) | Writing all four search methods myself | About 30 lines straight from the Topic 8 slides, and it gives Search a part to explain at the presentation; a strict xfail turns finished work into a visible signal | T8 |
+| 26 | Pieces are measured in Qwen3 tokens, stay inside one section, keep whole paragraphs when they fit, start with the last sentence of the piece before, and are exactly a slice of the cleaned text | Fixed character windows across the whole file (the labs' recipe) | "400 tokens" then means the same in training and in E4; the section label drives the decoy rule; the offsets make the S4 answer key checkable | T8; doc 06 E4 |
+| 27 | Sections come from each source's own structure: PDF bookmarks (IFRC), "CHAPTER n" plus numbered headings (Nepal), capital headings under chapter bookmarks (ATP); the WHO guideline is one section for now | One heading heuristic for everything | The sources differ; IFRC's 1,849 bookmarks are the only reliable map of its 56 topics; WHO's numbered lists defeat the heading rule | |
+| 28 | IFRC 2025: only the "FIRST AID" part (pages 111 to 522), without its education and research subsections (836 of 1,493) | The whole book | The rest is for trainers and researchers; it would dilute search and the training data | DATA_CARD |
+| 29 | Tools are typed functions behind `run_tool`, which checks arguments against the table in `prompt.TOOLS` and returns `{"error": ...}` for any problem; the five unbuilt tools are stubs with reference tests computed from the published NWS formulas and an independent sunset source | Letting Nixon design the signatures; letting exceptions propagate | The training data is fixed to the table, so a mismatch would silently break tool calls; the model must be able to act on an error | T4 section 9; T7 |
+| 30 | One emergency-number table (`ota.tools.emergency.CONTACTS`) for the training data and the app, with a source link and check date per country | A copy in the generator and another in the tool | Drift would teach the model numbers the app doesn't give | |
+| 31 | The source PDFs in Drive are named by their data-card ID, which is also `file` in `data/sources.yaml` | The publishers' long titles | One name in the data card, the sources list, Drive and `data/raw/` | |
+| 32 | The app's stand-in assistant gives IFRC 2025's own steps, copied word for word, for the two medical demo scenarios, and labels everything else "(Example)" | Made-up placeholder steps | Medical steps never come from memory, even in a demo | Course pack section 4 |
+| 33 | Nepal's snakebite guideline joins the search-only list (`np_snakebite` in `skip_source_prefixes`) | Training on it | It states no licence; the data card already treated it as all rights reserved, and the skip list had missed it | Row 9 |
+| 34 | `daylight` finds the time zone with `timezonefinder` (offline) | A UTC offset from the longitude | Longitude gives UTC+7 for Kuala Lumpur (really +8) and UTC+6 for Kathmandu (really +5:45) | |
 
 ## Open questions
 

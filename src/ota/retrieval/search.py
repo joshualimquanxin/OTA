@@ -1,0 +1,236 @@
+"""Search over the pieces (team plan S3; result format in docs/INTERFACES.md, "Search result").
+
+    python -m ota.retrieval.search "snake bit my ankle" --country MY
+
+Four ways to search, all from the Topic 8 slides, chosen with ``method``:
+- ``dense``: meaning search with all-MiniLM-L6-v2 (finished: the worked example).
+- ``bm25``: keyword search (S3, Xavier: ``Index.bm25_scores``).
+- ``hybrid``: both merged with reciprocal rank fusion (S3, Xavier: ``Index.fused_ranks``).
+- ``rerank``: the hybrid results re-scored by a cross-encoder (S3, Xavier: ``Index.rerank_scores``).
+
+The embeddings of a pieces file are saved in ``data/index/`` and rebuilt when the pieces or
+the model change, so a search starts in a second once the index exists. With ``country``
+given, the pieces that apply anywhere plus that country's own are searched; without it,
+only the pieces that apply anywhere. A method that doesn't produce a score leaves that key
+out of ``scores``.
+
+Mind the model limits for E4's write-up: all-MiniLM reads only the first 256 word-pieces of
+a piece and the cross-encoder the first 512, so with 400- and 800-token pieces they see
+the start of each piece only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import functools
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+
+DEFAULT_CHUNKS = Path("data/processed/chunks_400.jsonl")
+INDEX_DIR = Path("data/index")
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+METHODS = ("bm25", "dense", "hybrid", "rerank")
+RRF_K = 60  # the constant in reciprocal rank fusion, 1 / (RRF_K + rank)
+RERANK_CANDIDATES = 20  # how many hybrid results the cross-encoder re-scores
+PIECE_KEYS = ("chunk_id", "source_id", "title", "section", "char_start", "char_end", "country", "text")
+
+
+# --------------------------------------------------------------------- models
+class Embedder:
+    """all-MiniLM (or another sentence-transformers model): texts to unit-length vectors."""
+
+    def __init__(self, name: str = EMBEDDING_MODEL):
+        from sentence_transformers import SentenceTransformer
+
+        self.name = name
+        self.model = SentenceTransformer(name)
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        return self.model.encode(list(texts), normalize_embeddings=True, batch_size=64, show_progress_bar=False,
+                                 convert_to_numpy=True).astype(np.float32)
+
+
+class Reranker:
+    """A cross-encoder: scores (question, text) pairs, higher is more relevant."""
+
+    def __init__(self, name: str = RERANK_MODEL):
+        from sentence_transformers import CrossEncoder
+
+        self.name = name
+        self.model = CrossEncoder(name)
+
+    def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+        return [float(s) for s in self.model.predict(list(pairs), show_progress_bar=False)]
+
+
+def load_embedder(name: str = EMBEDDING_MODEL) -> Embedder:
+    return Embedder(name)
+
+
+def load_reranker(name: str = RERANK_MODEL) -> Reranker:
+    return Reranker(name)
+
+
+# --------------------------------------------------------------------- the index
+def read_pieces(path: str | Path) -> list[dict]:
+    """The pieces in a chunks_<size>.jsonl file."""
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-")
+
+
+class Index:
+    """The pieces of one chunks file with their embeddings, and the search over them."""
+
+    def __init__(self, chunks: list[dict], embedder, embeddings: np.ndarray | None = None, reranker=None):
+        self.chunks = chunks
+        self.embedder = embedder
+        self.reranker = reranker
+        self.embeddings = embeddings if embeddings is not None else embedder.encode([c["text"] for c in chunks])
+
+    @classmethod
+    def build(cls, chunks_file: str | Path, embedder, index_dir: str | Path | None = None, reranker=None) -> "Index":
+        """The index for a chunks file, from the saved embeddings in ``index_dir`` when they
+        match the file and the model, otherwise computed and saved."""
+        chunks_file, index_dir = Path(chunks_file), Path(index_dir or INDEX_DIR)
+        chunks = read_pieces(chunks_file)
+        ids = [c["chunk_id"] for c in chunks]
+        digest = hashlib.sha256(chunks_file.read_bytes()).hexdigest()
+        stem = f"{chunks_file.stem}__{_slug(embedder.name)}"
+        saved, meta = index_dir / f"{stem}.npz", index_dir / f"{stem}.json"
+        embeddings = None
+        if saved.is_file() and meta.is_file():
+            about = json.loads(meta.read_text(encoding="utf-8"))
+            with np.load(saved) as data:
+                if about.get("chunks_sha256") == digest and list(data["chunk_ids"]) == ids:
+                    embeddings = data["embeddings"]
+        if embeddings is None:
+            embeddings = embedder.encode([c["text"] for c in chunks])
+            index_dir.mkdir(parents=True, exist_ok=True)
+            np.savez(saved, embeddings=embeddings, chunk_ids=np.array(ids))
+            meta.write_text(json.dumps({"chunks_file": str(chunks_file), "chunks_sha256": digest,
+                                        "model": embedder.name, "pieces": len(chunks)}, indent=2), encoding="utf-8")
+        return cls(chunks, embedder, embeddings, reranker)
+
+    # ----------------------------------------------------------------- the pieces a search may return
+    def candidates(self, country: str | None) -> list[int]:
+        """The pieces that apply anywhere, plus the country's own when a country is given."""
+        return [i for i, c in enumerate(self.chunks) if c["country"] is None or c["country"] == country]
+
+    # ----------------------------------------------------------------- scoring: the finished example
+    def dense_scores(self, question: str) -> np.ndarray:
+        """Cosine similarity between the question and every piece (the vectors are unit length)."""
+        return self.embeddings @ self.embedder.encode([question])[0]
+
+    # ----------------------------------------------------------------- scoring: S3 (Xavier)
+    def bm25_scores(self, question: str) -> np.ndarray:
+        """S3 (Xavier): a BM25 score for every piece, in the order of ``self.chunks``.
+
+        The slides' keyword method. ``rank_bm25.BM25Okapi`` wants each piece as a list of
+        lower-cased words (split on anything that isn't a letter or digit); build it once,
+        keep it on ``self``, and return ``get_scores`` for the question's words as a numpy
+        array. The training-data generator does the same for its decoys
+        (``Searcher`` in src/ota/training/make_sft_data.py), if you want to look.
+        """
+        raise NotImplementedError("S3 (Xavier): BM25 keyword search")
+
+    def fused_ranks(self, *rankings: list[int]) -> list[int]:
+        """S3 (Xavier): reciprocal rank fusion of several rankings, best piece first.
+
+        Each ranking is a list of piece indexes, best first. A piece's fused score is the
+        sum over the rankings of 1 / (RRF_K + its rank there), ranks starting at 1; a
+        piece missing from a ranking adds nothing. Return the indexes sorted by fused
+        score, highest first.
+        """
+        raise NotImplementedError("S3 (Xavier): reciprocal rank fusion")
+
+    def rerank_scores(self, question: str, pieces: list[dict]) -> list[float]:
+        """S3 (Xavier): a cross-encoder score for each piece against the question.
+
+        ``self.reranker.predict`` takes a list of (question, piece text) pairs and gives
+        one score per pair; ``load_reranker()`` makes the real one (ms-marco-MiniLM-L-6-v2).
+        Return the scores in the order of ``pieces``.
+        """
+        raise NotImplementedError("S3 (Xavier): cross-encoder re-ranking")
+
+    # ----------------------------------------------------------------- the search
+    def search(self, question: str, k: int = 3, country: str | None = None, method: str = "dense") -> list[dict]:
+        """The top ``k`` pieces for the question, each with its ``scores`` (docs/INTERFACES.md)."""
+        if method not in METHODS:
+            raise ValueError(f"method must be one of {', '.join(METHODS)}, not {method!r}")
+        allowed = self.candidates(country)
+        if method == "dense":
+            scores = self.dense_scores(question)
+            return [self._result(i, dense=scores[i]) for i in sorted(allowed, key=lambda i: -scores[i])[:k]]
+        if method == "bm25":
+            scores = self.bm25_scores(question)
+            return [self._result(i, bm25=scores[i]) for i in sorted(allowed, key=lambda i: -scores[i])[:k]]
+
+        dense, bm25 = self.dense_scores(question), self.bm25_scores(question)
+        fused = self.fused_ranks(sorted(allowed, key=lambda i: -bm25[i]), sorted(allowed, key=lambda i: -dense[i]))
+        results = [self._result(i, bm25=bm25[i], dense=dense[i], rrf_rank=rank) for rank, i in enumerate(fused, 1)]
+        if method == "hybrid":
+            return results[:k]
+        top = results[:RERANK_CANDIDATES]
+        for result, score in zip(top, self.rerank_scores(question, top)):
+            result["scores"]["rerank"] = round(float(score), 4)
+        return sorted(top, key=lambda r: -r["scores"]["rerank"])[:k]
+
+    def _result(self, i: int, **scores) -> dict:
+        piece = {key: self.chunks[i][key] for key in PIECE_KEYS}
+        piece["scores"] = {name: (int(v) if name == "rrf_rank" else round(float(v), 4)) for name, v in scores.items()}
+        return piece
+
+
+# --------------------------------------------------------------------- the one function the assistant uses
+@functools.lru_cache(maxsize=4)
+def load_index(chunks_file: str = str(DEFAULT_CHUNKS), model: str = EMBEDDING_MODEL,
+               reranker_model: str | None = None) -> Index:
+    """The index for a chunks file, built once per process."""
+    reranker = load_reranker(reranker_model) if reranker_model else None
+    return Index.build(Path(chunks_file), load_embedder(model), INDEX_DIR, reranker=reranker)
+
+
+def search(question: str, k: int = 3, country: str | None = None, method: str = "dense",
+           chunks_file: str | Path = DEFAULT_CHUNKS) -> list[dict]:
+    """The top ``k`` pieces for a question (docs/INTERFACES.md, "Search result")."""
+    index = load_index(str(chunks_file), EMBEDDING_MODEL, RERANK_MODEL if method == "rerank" else None)
+    return index.search(question, k, country, method)
+
+
+# --------------------------------------------------------------------- the command
+def format_results(results: list[dict]) -> str:
+    lines = []
+    for rank, piece in enumerate(results, 1):
+        scores = " ".join(f"{name}={value}" for name, value in piece["scores"].items())
+        text = piece["text"].replace("\n", " ")
+        lines.append(f"{rank}. {piece['chunk_id']}  [{piece['section']}]  {scores}\n   {text[:160]}{'...' if len(text) > 160 else ''}")
+    return "\n".join(lines) if lines else "no pieces found"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Search the pieces.")
+    parser.add_argument("question")
+    parser.add_argument("--k", type=int, default=3)
+    parser.add_argument("--country", default=None, help="two-letter code, e.g. MY")
+    parser.add_argument("--method", default="dense", choices=METHODS)
+    parser.add_argument("--chunks", default=str(DEFAULT_CHUNKS), help="the pieces file to search")
+    args = parser.parse_args(argv)
+    if not Path(args.chunks).is_file():
+        print(f"error: {args.chunks} isn't there. Run python -m ota.retrieval.chunk first, or copy the pieces "
+              f"from the Drive folder's sources/processed subfolder into data/processed/.")
+        return 2
+    print(format_results(search(args.question, args.k, args.country, args.method, args.chunks)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

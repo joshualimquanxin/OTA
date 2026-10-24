@@ -13,4 +13,8 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 24 Oct | Joshua | Teacher wrapper for Groq; 480 triage drafts for the sheet | commit f9caf94; sheet tab "triage" |
 | 24 Oct | Joshua | Tool list and system prompt; SFT data generator and a 6-piece pilot | commit e84654a |
 | 24 Oct | Joshua | Architecture diagram, team plan, shared sheet, Drive folder and subfolders | Drive folder |
-| 24 Oct | Joshua | Trip-details line, planned triage mix, review sample and sources kept out of training in the generator; eval configs with margins fixed in advance; project, debug and contributions logs; data and model cards | this commit |
+| 24 Oct | Joshua | Trip-details line, planned triage mix, review sample and sources kept out of training in the generator; eval configs with margins fixed in advance; project, debug and contributions logs; data and model cards | commit b20bd98 |
+| 24 Oct | Joshua | Search starter code: `data/sources.yaml`, the chunker (clean text, sections, pieces in Qwen3 tokens) and meaning search with a saved index; the four sources cut into pieces | `src/ota/retrieval/`, Drive `sources/processed` |
+| 24 Oct | Joshua | Tools starter code: `run_tool` with argument checks, `emergency_contacts` (numbers re-checked, sources linked) and `search_manuals`; five stubs with reference tests | `src/ota/tools/`, `tests/test_tools.py` |
+| 24 Oct | Joshua | App starter code: the Streamlit screen, the answer and card rendering, the stand-in assistant with IFRC's steps for the demo scenarios | `src/ota/app/` |
+| 24 Oct | Joshua | Source PDFs in Drive renamed by data-card ID; READMEs with each teammate's tasks in their folder | Drive `sources`; `src/ota/*/README.md` |

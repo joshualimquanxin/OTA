@@ -1,0 +1,46 @@
+# The sources the chunker cuts into search pieces (python -m ota.retrieval.chunk).
+#
+# One entry per source. `id` is the ID column of data/DATA_CARD.md, and `file` is the file's
+# name in the team Drive folder's "sources" subfolder (copy that folder into data/raw/, or run
+# the chunker with --raw pointing at it). Settings and their meanings: src/ota/retrieval/sources.py.
+#
+# Xavier (S1, S2): add one entry per source you add to the Drive folder. `sections: none` always
+# works (the whole file is one section named after the source); use `numbered` when headings
+# are numbered like "2.1 First aid", `bookmarks` when the PDF has a clickable outline.
+
+sources:
+  - id: ifrc2025
+    title: International First Aid, Resuscitation and Education Guidelines 2025
+    file: ifrc2025.pdf
+    pages: "111-522"          # the "FIRST AID" part: topics from General approach to Anxiety and panic
+    sections: bookmarks
+    topic_depth: 1            # "Snakebites" is the topic, "First aid steps" the subsection
+    drop_sections:            # the sections for trainers and researchers, not for first aiders
+      - Education considerations
+      - Facilitation tips and tools
+      - Facilitation tips
+      - Facilitation tools
+      - Scientific foundation
+      - Education review
+      - Systematic reviews
+      - Learning connections
+
+  - id: atp3-50-21
+    title: US Army ATP 3-50.21 Survival (2018)
+    file: atp3-50-21.pdf
+    pages: "55-70, 117-194"   # chapters 3 (water) and 5 to 8 (fire, shelter, movement, equipment) only
+    sections: caps            # chapters from the outline, headings written in capitals
+
+  - id: np_snakebite_2019
+    title: National Guidelines for Snakebite Management in Nepal (2019)
+    file: np_snakebite_2019.pdf
+    country: NP
+    pages: "13-"              # from "CHAPTER 1"; the pages before are the contents and foreword
+    sections: numbered
+
+  - id: who_searo_2016
+    title: WHO South-East Asia Guidelines for the Management of Snakebites, 2nd edition (2016)
+    file: who_searo_2016.pdf
+    pages: "16-"              # from the executive summary
+    sections: none            # its numbered lists look like headings; one section until Xavier finds a better rule
+    extraction: plain         # two columns: layout mode would read across both

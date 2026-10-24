@@ -36,6 +36,36 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Fix: `max_tokens: 6144` in `configs/sft_data.yaml` and `max_seq_length: 6144` in `configs/train_lora_r16.yaml`, with per-device batch 2 and gradient accumulation 8 so the effective batch stays 16 inside 24 GB.
 - Verification: `data/sft/report_v1.json` (`longest_tokens: 3729`); the config loads in `tests/test_train_sft.py`. GPU memory is confirmed on the first real run.
 
+### 2026-10-24 · chunker · headings that open pages were removed as running headers
+- Symptom: on the real IFRC file, every topic lost its "Key action" and "Chain of survival behaviours" sections, and the Nepal guideline had no chapter topics at all (its "CHAPTER n" lines were gone).
+- Cause: the header/footer rule dropped any line found at the top or bottom of 4 or more pages. In a 412-page guideline with 56 topics laid out the same way, "Key action" opens 56 pages and "CHAPTER n" opens 9.
+- Fix: a running line must sit at the edge of at least 30% of the pages (and at least 4): footers are on half or all of them, headings on a few percent (`extract.running_lines`).
+- Verification: `tests/test_extract.py::test_a_subsection_heading_that_opens_a_few_pages_is_not_a_running_header`; the re-run shows `Snakebites: Key action` and Nepal's chapters.
+
+### 2026-10-24 · chunker · numbers in the text became headings
+- Symptom: Nepal had a topic "Minutes whole blood" (from "20 MINUTES WHOLE BLOOD CLOTTING TEST") and the WHO guideline's topics were sentence fragments from its numbered recommendations ("7 Antivenom should only be given to patients").
+- Cause: any line starting with a number and a capital letter counted as a heading, and a wrapped heading kept only its first line.
+- Fix: a heading's number must fit the hierarchy so far ("2.1" inside chapter 2, "2.2" after "2.1"; one-number headings only in order and only when the document has no "CHAPTER n" lines), and a heading in capitals takes its continuation lines (`sections._follows`, `_wrapped`). The WHO guideline uses `sections: none` until a better rule exists.
+- Verification: `tests/test_sections.py::test_inside_chapters_a_number_alone_is_not_a_heading`, `test_without_chapter_lines_numbered_topics_run_in_order`; Nepal's 30 sections read as its table of contents.
+
+### 2026-10-24 · chunker · a chapter outside the kept pages claimed the next chapter
+- Symptom: the army manual's fire sections were labelled "Food: Fire basics".
+- Cause: chapter 4 (Food) is left out by the page range, so its bookmark pointed at the first kept page after it, which is where chapter 5 (Fire) starts; both chapters began at the same offset and the wrong one won.
+- Fix: a chapter that starts where a later chapter starts has no pages of its own and is skipped (`sections.from_caps`).
+- Verification: `tests/test_sections.py::test_a_chapter_whose_pages_were_left_out_claims_no_topic`.
+
+### 2026-10-24 · chunker · two-column pages read across both columns
+- Symptom: the WHO guideline's lines mixed the left and right columns ("3.4.2 Quantity of venom injected at a   be ignored or dismissed.").
+- Cause: pypdf's layout mode keeps the page's geometry, which is right for single-column PDFs (and keeps words whole) but interleaves columns.
+- Fix: `extraction: plain` per source in `data/sources.yaml`; the WHO guideline uses it.
+- Verification: the cleaned `who_searo_2016.txt` reads column by column.
+
+### 2026-10-24 · tools · the tool table's heat index example was wrong
+- Symptom: `docs/INTERFACES.md` gave 45.1 °C for 33 °C and 80% humidity; the NWS equation gives 118.7 °F = 48.1 °C.
+- Cause: the example was written from memory.
+- Fix: the example now says 48.1, and the reference tests for the tools are computed from the published formulas (`tests/test_tools.py`), with the sunset checked against sunrise-sunset.org.
+- Verification: the tests carry the values and their sources.
+
 ### 2026-10-24 · SFT data · the pilot was almost all emergencies
 - Symptom: of 19 kept conversations, 12 were EMERGENCY, 3 URGENT, 4 ROUTINE and 0 NON_MEDICAL (`data/sft/report_v1.json`).
 - Cause: the teacher chose the label itself, and first-aid extracts invite emergencies. A model trained on that escalates everything, which E7 counts as false alarms and the lectures call over-refusal.

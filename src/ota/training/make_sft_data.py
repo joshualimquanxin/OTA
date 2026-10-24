@@ -59,6 +59,8 @@ from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
+from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
+from ota.tools.emergency import emergency_contacts
 from ota.training import sft_data
 from ota.training.dedupe import Seen, normal
 from ota.training.teacher import DEFAULT_MODEL, Teacher, TeacherBadReply, TeacherError, plain
@@ -68,21 +70,6 @@ RED_FLAGS = ("EMERGENCY", "URGENT")
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations",
                   "source extract", "verdict", "note"]
-
-# Stands in for the Tools & app teammate's emergency_contacts (team plan T2, due Wed 28 Oct),
-# with the numbers checked on 23 Oct 2026. Swap in the real tool when it lands; the teacher's
-# saved replies make rebuilding the conversations free.
-EMERGENCY_CONTACTS = {
-    "MY": {"country": "Malaysia", "numbers": [{"service": "police, ambulance and fire", "number": "999"}],
-           "source": "malaysia.gov.my", "checked": "2026-10-23"},
-    "NP": {"country": "Nepal", "numbers": [{"service": "police", "number": "100"},
-                                           {"service": "tourist police", "number": "1144"},
-                                           {"service": "ambulance", "number": "102"}],
-           "source": "Nepal Police; UK government travel advice for Nepal", "checked": "2026-10-23"},
-    "JP": {"country": "Japan", "numbers": [{"service": "police", "number": "110"},
-                                           {"service": "fire and ambulance", "number": "119"}],
-           "source": "Japan National Tourism Organization", "checked": "2026-10-23"},
-}
 
 # Terrains for the trip-details line, by country code; None is for the other countries.
 TERRAINS = {
@@ -365,14 +352,6 @@ def _country_name(code: str | None, config: dict) -> str | None:
 def _trip_line(slot: Slot, config: dict) -> str | None:
     """The "Trip details:" line of a slot whose user filled in the trip form, else None."""
     return prompt.trip_line(slot.profile, names=config["other_countries"]) if slot.profile else None
-
-
-def emergency_contacts(country_code: str) -> dict:
-    """What emergency_contacts returns (docs/INTERFACES.md)."""
-    entry = EMERGENCY_CONTACTS.get(country_code)
-    if entry is None:
-        return {"error": f"No emergency numbers for {country_code}. Known countries: {', '.join(EMERGENCY_CONTACTS)}."}
-    return {"country_code": country_code, **entry}
 
 
 def _allowed_numbers(code: str | None) -> list[str]:

@@ -5,12 +5,12 @@
 # Upload, to data/) and train on them with configs/train_lora_r16.yaml.
 seed: 42
 name: v1
-# Sample pieces cut from the manuals until Xavier's pieces arrive (S2, Tue 27 Oct). Then:
-#   chunks: [data/processed/chunks_400.jsonl]
-chunks: [data/sft/sample_chunks.jsonl]
-# Sources we search at answer time but never train on (their licences don't allow it): the WMS
-# guidelines, the WHO snakebite guideline and Malaysia's. Their pieces are dropped before anything else.
-skip_source_prefixes: [wms, who, my_snakebite]
+# The pieces cut by python -m ota.retrieval.chunk (copy them from the Drive folder's sources/processed
+# subfolder into data/processed/ if you haven't run the chunker). Xavier's sources join them on Tue 27 Oct.
+chunks: [data/processed/chunks_400.jsonl]
+# Sources we search at answer time but never train on (their licences don't allow it, or state none):
+# the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else.
+skip_source_prefixes: [wms, who, my_snakebite, np_snakebite]
 scenarios_per_chunk: 4
 search_again_share: 0.1      # the first search misses and the model searches again
 not_covered_share: 0.05      # nothing relevant is found; the answer says so

@@ -34,7 +34,7 @@ IS469 (Gen AI with LLMs), section G2, team 1. **Due Fri 13 Nov 2026**, when we a
 | `results/runs/` | One folder per run, with its `metrics.json` | Everyone (via the scripts) |
 | `docs/` | Shared formats, project log, debug log, contributions log | Everyone |
 
-Stay in your own folder. The formats we pass between folders are in [docs/INTERFACES.md](docs/INTERFACES.md).
+Stay in your own folder. The formats we pass between folders are in [docs/INTERFACES.md](docs/INTERFACES.md). The Search, Tools and app folders each have a README with what is already there and your tasks in order.
 
 ## Set up on your laptop
 
@@ -54,8 +54,8 @@ pytest
 
 ## Data and models
 
-- **Sources:** the PDFs are in the Drive folder's `sources` subfolder and listed in [data/DATA_CARD.md](data/DATA_CARD.md). Copy the ones you need to `data/raw/`. Nothing in `data/raw/` or `data/processed/` goes to GitHub.
-- **Pieces and cleaned text:** made by the chunker (Xavier, task S2) and shared in `sources/processed` in Drive; copy them to `data/processed/`.
+- **Sources:** the PDFs are in the Drive folder's `sources` subfolder, each named by its ID in [data/DATA_CARD.md](data/DATA_CARD.md) (`ifrc2025.pdf`), with the chunker's settings for each in `data/sources.yaml`. Copy that folder into `data/raw/`, or run the chunker with `--raw` pointing at it. Nothing in `data/raw/` or `data/processed/` goes to GitHub.
+- **Pieces and cleaned text:** made by the chunker (`python -m ota.retrieval.chunk`; Xavier runs it in task S2) and shared in `sources/processed` in Drive; copy them to `data/processed/` if you don't run it yourself. The search saves its index in `data/index/` (not in git) and rebuilds it when the pieces change.
 - **Base model:** `Qwen/Qwen3-1.7B` from Hugging Face. The cluster downloads it through the console (Setup actions). On a laptop the tests only need its tokenizer: `hf download Qwen/Qwen3-1.7B tokenizer.json tokenizer_config.json vocab.json merges.txt config.json`.
 - **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-q4 -f models/Modelfile.q4_k_m`. The download link goes here after the first export.
 
@@ -66,7 +66,11 @@ What exists today:
 ```powershell
 pytest                                                                    # all tests
 python -m ota.training.draft_triage --config configs/triage_drafts.yaml   # the 480 triage drafts (needs GROQ_API_KEY in .env)
-python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 5   # SFT conversations, trial run
+python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 5   # SFT conversations, trial run (needs the pieces)
+python -m ota.retrieval.chunk --raw "G:\My Drive\IS469 G2T1 OTA\sources"   # cut the sources into pieces, data/processed/
+python -m ota.retrieval.search "snake bit my ankle" --country MY            # search the pieces
+python -m ota.tools emergency_contacts country_code=NP                     # run one tool
+streamlit run src/ota/app/ui.py                                            # the app screen (run from the repo root)
 ```
 
 Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness, the router training and the GGUF export are next on Joshua's list (see the project log); each will be one command that takes `--config`.
