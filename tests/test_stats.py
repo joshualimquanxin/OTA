@@ -56,3 +56,8 @@ def test_spearman_with_a_tie():
 
 def test_percentile():
     assert stats.percentile([1, 2, 3, 4], 50) == 2.5
+
+def test_bootstrap_statistic_of_the_median_is_deterministic_and_brackets_it():
+    a = stats.bootstrap_statistic([1, 2, 3, 4], lambda v: stats.percentile(v, 50))
+    b = stats.bootstrap_statistic([1, 2, 3, 4], lambda v: stats.percentile(v, 50))
+    assert a == b and a.value == 2.5 and a.low <= 2.5 <= a.high and a.n == 4 and a.method == "bootstrap"

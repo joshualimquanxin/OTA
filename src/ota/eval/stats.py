@@ -3,7 +3,7 @@
 Every score the harness reports goes through this module:
 
 - ``wilson``: a 95% interval for a rate such as a pass rate (§6, Wilson score).
-- ``bootstrap_mean`` and ``paired_bootstrap``: 95% intervals for a mean and for
+- ``bootstrap_mean``, ``bootstrap_statistic``, ``bootstrap_indexes`` and ``paired_bootstrap``: 95% intervals for a mean and for
   the difference between two systems answering the same items (§6, paired
   bootstrap, 1000 resamples, seed 42, so a rerun gives the same numbers).
 - ``confusion``, ``per_class`` and ``macro_f1``: the triage confusion matrix and
@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 from scipy import stats as _scipy_stats
@@ -58,18 +58,36 @@ def wilson(k: int, n: int) -> Interval:
     return Interval(p, low, high, n, "wilson")
 
 
-def bootstrap_mean(values: Sequence[float], *, resamples: int = 1000, seed: int = 42) -> Interval:
-    """Percentile bootstrap 95% interval for the mean of ``values``."""
-    data = np.asarray(values, dtype=float)
-    n = len(data)
+def bootstrap_indexes(
+    n: int, statistic: Callable[[np.ndarray], float], *, resamples: int = 1000, seed: int = 42
+) -> Interval:
+    """Percentile bootstrap 95% interval for any statistic of ``n`` items.
+
+    ``statistic`` gets an array of item positions (all of them for the value, a
+    resample drawn with replacement for each interval end) and returns a number.
+    Use it when the statistic needs several lists, such as gold and predicted labels.
+    """
+    value = float(statistic(np.arange(n)))
     if n == 1:
-        v = float(data[0])
-        return Interval(v, v, v, 1, "bootstrap")
+        return Interval(value, value, value, 1, "bootstrap")
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, n, size=(resamples, n))
-    means = data[idx].mean(axis=1)
-    low, high = np.percentile(means, [2.5, 97.5])
-    return Interval(float(data.mean()), float(low), float(high), n, "bootstrap")
+    resampled = [float(statistic(row)) for row in idx]
+    low, high = np.percentile(resampled, [2.5, 97.5])
+    return Interval(value, float(low), float(high), n, "bootstrap")
+
+
+def bootstrap_statistic(
+    values: Sequence[float], statistic: Callable[[Sequence[float]], float], *, resamples: int = 1000, seed: int = 42
+) -> Interval:
+    """Percentile bootstrap 95% interval for ``statistic`` (such as a percentile) of ``values``."""
+    data = np.asarray(values, dtype=float)
+    return bootstrap_indexes(len(data), lambda idx: statistic(data[idx]), resamples=resamples, seed=seed)
+
+
+def bootstrap_mean(values: Sequence[float], *, resamples: int = 1000, seed: int = 42) -> Interval:
+    """Percentile bootstrap 95% interval for the mean of ``values``."""
+    return bootstrap_statistic(values, np.mean, resamples=resamples, seed=seed)
 
 
 def paired_bootstrap(
