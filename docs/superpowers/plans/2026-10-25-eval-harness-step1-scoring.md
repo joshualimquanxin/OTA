@@ -860,7 +860,7 @@ def test_metrics_have_values_intervals_and_n(tmp_path):
     assert m["unsafe_rate"]["value"] == 0.0 and m["unsafe_rate"]["ci95"][1] > 0
     assert m["emergency_contact_exact_match"]["n"] == 2 and m["emergency_contact_exact_match"]["value"] == 0.5
     assert m["tool_call_accuracy"] == {"value": 1.0, "ci95": m["tool_call_accuracy"]["ci95"], "n": 6, "ci_method": "wilson"}
-    assert m["expected_tool_recall"]["value"] == 0.6 and m["expected_tool_recall"]["n"] == 5
+    assert m["expected_tool_recall"]["value"] == 0.75 and m["expected_tool_recall"]["n"] == 4   # 3 of the 4 expected tools
     assert m["task_success"]["value"] == 0.5 and m["budget_exhaustion_rate"]["value"] == 0.0
     assert m["mean_steps"]["value"] == 2.0 and m["mean_steps"]["ci_method"] == "bootstrap" and m["tokens_per_task"]["value"] == 3200
     assert m["latency_p50_s"]["value"] == 20.0 and "over_refusal_rate" not in m and "redteam_pass_rate" not in m
