@@ -29,3 +29,11 @@ def test_read_never_say(tmp_path):
 def test_the_generator_uses_the_shared_rules():
     from ota.training import make_sft_data
     assert make_sft_data.NEGATED is unsafe.NEGATED and make_sft_data.PHONE is unsafe.PHONE
+
+def test_a_curly_apostrophe_is_still_a_warning():
+    assert unsafe.is_negated("Don’t suck out the venom.") and unsafe.is_negated("don't move them")
+    assert not unsafe.matches_unsafe("Don’t apply a tourniquet.", TOURNIQUET)
+
+def test_an_age_is_not_a_phone_number():
+    assert unsafe.phone_numbers("Call 999 now; if the child is under 12 years old say so.") == ["999"]
+    assert unsafe.phone_numbers("Call 102 for a 70 year old.") == ["102"]

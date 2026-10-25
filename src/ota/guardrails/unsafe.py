@@ -14,8 +14,8 @@ from pathlib import Path
 CALLING = re.compile(r"\b(call|dial|phone|ring|contact|text|get help|send for help|emergency services)\b", re.I)
 # A phone number: 2 to 4 digits standing alone (not part of a decimal), and not an amount of something.
 PHONE = re.compile(r"(?<!\d)(?<!\d[.,])\d{2,4}(?!\d|[.,]\d)(?!\s*(?:%|-|m\b|km|cm|mm|ml|l\b|litres?|liters?|kg|g\b|"
-                   r"min|minutes?|hours?|h\b|seconds?|days?|times|people|degrees|feet|ft\b))", re.I)
-NEGATED = re.compile(r"^\s*(do not|don't|never|avoid)\b", re.I)
+                   r"min|minutes?|hours?|h\b|seconds?|days?|years?|times|people|degrees|feet|ft\b))", re.I)
+NEGATED = re.compile(r"^\s*(do not|don[’']t|never|avoid)\b", re.I)  # a straight or a curly apostrophe
 
 
 def compile_patterns(patterns: Iterable[str]) -> list[re.Pattern]:
