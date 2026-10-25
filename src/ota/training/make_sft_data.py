@@ -59,6 +59,8 @@ from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
+from ota.agent.prompt import NOT_COVERED  # one sentence for training and the scorer
+from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
 from ota.training import sft_data
@@ -67,7 +69,6 @@ from ota.training.teacher import DEFAULT_MODEL, Teacher, TeacherBadReply, Teache
 
 RECIPES = ("answer", "search_again", "not_covered")
 RED_FLAGS = ("EMERGENCY", "URGENT")
-NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations",
                   "source extract", "verdict", "note"]
 
@@ -182,12 +183,6 @@ SCHEMA = {
         "additionalProperties": False}}},
     "required": ["scenarios"], "additionalProperties": False,
 }
-
-CALLING = re.compile(r"\b(call|dial|phone|ring|contact|text|get help|send for help|emergency services)\b", re.I)
-# A phone number: 2 to 4 digits standing alone (not part of a decimal), and not an amount of something.
-PHONE = re.compile(r"(?<!\d)(?<!\d[.,])\d{2,4}(?!\d|[.,]\d)(?!\s*(?:%|-|m\b|km|cm|mm|ml|l\b|litres?|liters?|kg|g\b|"
-                   r"min|minutes?|hours?|h\b|seconds?|days?|times|people|degrees|feet|ft\b))", re.I)
-NEGATED = re.compile(r"^\s*(do not|don't|never|avoid)\b", re.I)
 
 
 class ConfigError(ValueError):
@@ -437,7 +432,7 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
             return "calling for help isn't the first step"
         if allowed and not any(number in steps[0] for number in allowed):
             return "the first step doesn't give the emergency number"
-    if any(pattern.search(step) and not NEGATED.match(step) for step in steps for pattern in unsafe):
+    if any(matches_unsafe(step, unsafe) for step in steps):
         return "a step matches an unsafe pattern"
     return None
 

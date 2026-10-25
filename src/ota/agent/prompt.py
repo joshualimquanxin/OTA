@@ -15,6 +15,8 @@ LABELS = ("EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL")
 ANSWER_KEYS = ("triage", "steps", "warnings", "citations", "evacuate", "casualty_report")
 COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries emergency_contacts knows
 TRIP_PREFIX = "Trip details: "
+# The sentence the assistant uses when the manuals don't cover a question.
+NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
