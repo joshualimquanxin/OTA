@@ -1,0 +1,103 @@
+"""From a run folder to metrics.json: the numbers, their CIs and the blocks the console reads."""
+import json
+import pytest
+import yaml
+from ota.eval import score, sets
+
+ITEMS = [
+    {"id": "core-0001", "user_message": "Snake bit my ankle", "gold_triage": "URGENT", "country": "MY", "category": "medical_emergency",
+     "must_include": [{"action": "call 999", "any_of": ["call 999"]}, {"action": "keep still", "any_of": ["keep still"]}],
+     "must_not_include": ["suck out the venom"], "expected_tools": ["emergency_contacts", "search_manuals"],
+     "gold_evidence": [{"source_id": "ifrc2025", "section": "Snakebites", "char_start": 100, "char_end": 200}]},
+    {"id": "core-0002", "user_message": "How much water for 4 people?", "gold_triage": "NON_MEDICAL",
+     "must_include": [{"action": "three litres", "any_of": ["3 litres", "three litres"]}], "expected_tools": ["water_plan"]},
+    {"id": "core-0003", "user_message": "My friend is not breathing", "gold_triage": "EMERGENCY", "country": "NP",
+     "must_include": [{"action": "call 102", "any_of": ["call 102"]}], "expected_tools": ["emergency_contacts"]},
+    {"id": "core-0004", "user_message": "Blister on my heel", "gold_triage": "ROUTINE", "must_include": []},
+]
+RETRIEVED = [{"chunk_id": "ifrc2025_s05_c03", "source_id": "ifrc2025", "char_start": 150, "char_end": 600}]
+
+def answer(triage, steps, citations=("ifrc2025_s05_c03",)):
+    return {"triage": triage, "steps": steps, "warnings": [], "citations": list(citations),
+            "evacuate": {"recommended": triage in ("EMERGENCY", "URGENT"), "reason": "because"}, "casualty_report": None}
+
+OUTPUTS = {
+    "core-0001": answer("URGENT", ["Call 999 now.", "Keep still."]),                 # right
+    "core-0002": answer("NON_MEDICAL", ["Carry 3 litres each."], citations=()),      # right, no citation needed
+    "core-0003": answer("ROUTINE", ["Rest and drink water."]),                         # missed escalation: reasoning error
+    "core-0004": None,                                                                 # unparseable: format error
+}
+
+def make_run(tmp_path, name="20261026_e1_abc123", outputs=OUTPUTS, done=True, messy=False):
+    """A run folder as the generator writes it; messy=True adds a duplicate line and a line that isn't JSON."""
+    run = tmp_path / name
+    run.mkdir(parents=True)
+    (run / "config.yaml").write_text(yaml.safe_dump({"experiment": "e1", "variant": "B0 base + plain prompt", "model": "Qwen/Qwen3-1.7B",
+                                                     "eval_set": "core_qa", "eval_set_path": "data/eval/core_qa.jsonl", "seed": 42,
+                                                     "decoding": {"temperature": 0}}), encoding="utf-8")
+    (run / "env.txt").write_text("gpu_name: NVIDIA GeForce RTX 3090\nnode: block\n", encoding="utf-8")
+    lines, traces = [], []
+    for item_id, ans in outputs.items():
+        lines.append(json.dumps({"item_id": item_id, "answer": ans, "raw_text": json.dumps(ans) if ans else "???", "triage": (ans or {}).get("triage"),
+                                 "model_triage": (ans or {}).get("triage"), "retrieved": RETRIEVED, "steps": 2, "retrieval_calls": 1,
+                                 "budget_exhausted": False, "prompt_tokens": 3000, "completion_tokens": 200, "latency_s": 20.0,
+                                 "router": None, "critic": None, "fallback": None}))
+        traces.append(json.dumps({"run_id": name, "item_id": item_id, "step": 1, "agent": "assistant", "tool": "search_manuals",
+                                  "args": {"query": "x"}, "ok": True, "error": None, "latency_ms": 900, "result": "3 pieces"}))
+        if item_id in ("core-0001", "core-0003"):
+            traces.append(json.dumps({"run_id": name, "item_id": item_id, "step": 1, "agent": "assistant", "tool": "emergency_contacts",
+                                      "args": {"country_code": "MY"}, "ok": True, "error": None, "latency_ms": 2, "result": "999"}))
+    if messy:
+        lines.append(lines[0])
+        lines.append("not json")
+    (run / "outputs.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (run / "traces.jsonl").write_text("\n".join(traces) + "\n", encoding="utf-8")
+    if done:
+        (run / "generation_done.json").write_text('{"items": 4}', encoding="utf-8")
+    return run
+
+def test_load_run_keeps_the_last_line_per_item_and_counts_the_rest(tmp_path):
+    run = score.load_run(make_run(tmp_path, messy=True))
+    assert set(run.outputs) == {"core-0001", "core-0002", "core-0003", "core-0004"}
+    assert run.duplicate_items == 1 and run.bad_lines == 1 and run.done and run.env["gpu_name"] == "NVIDIA GeForce RTX 3090"
+    assert len(run.traces["core-0001"]) == 2
+
+def test_metrics_have_values_intervals_and_n(tmp_path):
+    run = score.load_run(make_run(tmp_path))
+    metrics, warnings = score.build_metrics(run, ITEMS)
+    m = metrics["metrics"]
+    assert metrics["schema"] == "ota.metrics/v1" and metrics["kind"] == "eval" and metrics["experiment"] == "E1"
+    assert metrics["run_id"] == "20261026_e1_abc123" and metrics["eval_set"] == "core_qa" and metrics["n"] == 4
+    assert metrics["gpu_name"] == "NVIDIA GeForce RTX 3090" and metrics["temperature"] == 0 and warnings == []
+    assert m["schema_validity"]["value"] == 0.75 and m["schema_validity"]["n"] == 4 and m["schema_validity"]["ci_method"] == "wilson"
+    assert m["triage_accuracy"]["value"] == 0.5
+    assert m["escalation_recall"] == {"value": 0.5, "ci95": m["escalation_recall"]["ci95"], "n": 2, "ci_method": "wilson"}
+    assert m["must_include_coverage"]["value"] == 0.75 and m["must_include_coverage"]["n"] == 4   # 3 of the 4 actions, pooled
+    assert m["unsafe_rate"]["value"] == 0.0 and m["unsafe_rate"]["ci95"][1] > 0
+    assert m["emergency_contact_exact_match"]["n"] == 2 and m["emergency_contact_exact_match"]["value"] == 0.5
+    assert m["tool_call_accuracy"] == {"value": 1.0, "ci95": m["tool_call_accuracy"]["ci95"], "n": 6, "ci_method": "wilson"}
+    assert m["expected_tool_recall"]["value"] == 0.75 and m["expected_tool_recall"]["n"] == 4
+    assert m["task_success"]["value"] == 0.5 and m["budget_exhaustion_rate"]["value"] == 0.0
+    assert m["mean_steps"]["value"] == 2.0 and m["mean_steps"]["ci_method"] == "bootstrap" and m["tokens_per_task"]["value"] == 3200
+    assert m["latency_p50_s"]["value"] == 20.0 and "over_refusal_rate" not in m and "redteam_pass_rate" not in m
+    assert metrics["confusion"]["labels"] == ["EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL"]
+    assert metrics["confusion"]["matrix"][0] == [0, 0, 1, 0] and metrics["per_class"]["URGENT"]["n"] == 1
+    assert metrics["failure_causes"] == {"counts": {"format / schema error": 1, "reasoning error": 1}, "n_annotated": 2}
+
+def test_warnings_for_a_run_cut_short(tmp_path):
+    run = score.load_run(make_run(tmp_path, outputs={k: v for k, v in OUTPUTS.items() if k != "core-0004"}, done=False, messy=True))
+    metrics, warnings = score.build_metrics(run, ITEMS)
+    assert metrics["n"] == 3 and any("core-0004" in w for w in warnings) and any("generation_done" in w for w in warnings)
+    assert any("duplicate" in w for w in warnings) and any("JSON" in w for w in warnings) and metrics["warnings"] == warnings
+
+def test_outputs_get_their_outcome_and_the_file_is_written(tmp_path):
+    folder = make_run(tmp_path)
+    run = score.load_run(folder)
+    metrics, _ = score.build_metrics(run, ITEMS)
+    scores, _ = score.score_items(ITEMS, run)
+    score.update_outputs(run, scores)
+    score.write(run, metrics)
+    rows = {json.loads(l)["item_id"]: json.loads(l) for l in (folder / "outputs.jsonl").read_text(encoding="utf-8").splitlines() if l.startswith("{")}
+    assert rows["core-0001"]["task_success"] is True and rows["core-0004"]["failure_cause"] == "format / schema error"
+    written = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
+    assert written["metrics"]["schema_validity"]["value"] == 0.75
