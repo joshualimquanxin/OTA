@@ -157,3 +157,61 @@ def test_main_needs_the_test_questions(tmp_path, capsys):
     (tmp_path / "empty").mkdir()
     assert build_sets.main(["--sheet", str(tmp_path / "empty"), "--out", str(tmp_path / "out")]) == 2
     assert "Test questions" in capsys.readouterr().err
+
+
+def test_triage_split_does_not_depend_on_row_order_and_keeps_the_first_duplicate():
+    import random
+    rows = triage_rows()
+    shuffled = list(rows)
+    random.Random(1).shuffle(shuffled)
+    assert build_sets.split_triage(shuffled) == build_sets.split_triage(rows)
+    duplicate = dict(rows[5], message="a later copy with a different message")
+    split = build_sets.split_triage(rows + [duplicate])
+    assert sum(i["id"] == rows[5]["id"] for part in split.values() for i in part) == 1
+    assert all(i["user_message"] != duplicate["message"] for part in split.values() for i in part)
+    assert any("more than once" in p and rows[5]["id"] in p for p in build_sets.triage_problems(rows + [duplicate]))
+    assert {k: len(v) for k, v in split.items()} == {k: len(v) for k, v in build_sets.split_triage(rows).items()}
+
+def test_never_say_matches_through_punctuation():
+    import re
+    [rule] = build_sets.build_never_say([{"never say (the advice)": "(Suck out the venom.)", "hazard": "snakebite"}])
+    assert re.search(rule["pattern"], "Please suck out the venom.", re.I)
+    assert re.search(rule["pattern"], "“Suck out, the venom”", re.I)
+
+def test_a_repeated_core_qa_id_keeps_the_first_row_and_reports_the_second(sheet, srcs, tmp_path):
+    with (sheet / "OTA shared sheet - Test questions.csv").open("a", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=build_sets.COLUMNS)
+        writer.writerow(dict(ROWS[0], **{"user message": "second copy"}))
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    report = build_sets.build_all(sheet, tmp_path / "eval", tmp_path / "sources.yaml", processed)
+    items = sets.read_items(tmp_path / "eval" / "core_qa.jsonl")
+    assert [i["id"] for i in items] == ["core-0001", "core-0002", "core-0004"] and items[0]["user_message"] == "Snake bit my ankle"
+    assert any("core-0001" in p and "more than once" in p for p in report["core_qa"]["problems"])
+
+def test_bad_or_missing_sources_file_is_a_build_error(sheet, tmp_path, capsys):
+    out = ["--sheet", str(sheet), "--out", str(tmp_path / "out"), "--processed", str(tmp_path)]
+    assert build_sets.main(out + ["--sources", str(tmp_path / "nope.yaml")]) == 2
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("not: sources", encoding="utf-8")
+    assert build_sets.main(out + ["--sources", str(bad)]) == 2
+    assert "bad.yaml" in capsys.readouterr().err
+
+def test_an_unreadable_text_file_is_a_build_error(sheet, srcs, tmp_path, capsys):
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    (processed / "ifrc2025.txt").write_bytes(b"\xff\xfe\xfa bad bytes")
+    code = build_sets.main(["--sheet", str(sheet), "--out", str(tmp_path / "out"), "--sources", str(tmp_path / "sources.yaml"),
+                            "--processed", str(processed)])
+    assert code == 2 and "ifrc2025.txt" in capsys.readouterr().err
+
+def test_an_optional_tab_with_a_wrong_header_is_reported_and_the_rest_is_built(sheet, srcs, tmp_path, capsys):
+    (sheet / "Red flags.csv").write_text("hazard,phrases\nhypothermia,slurred speech\n", encoding="utf-8")
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    report = build_sets.build_all(sheet, tmp_path / "eval", tmp_path / "sources.yaml", processed)
+    assert (tmp_path / "eval" / "core_qa.jsonl").exists() and not (tmp_path / "eval" / "red_flags.jsonl").exists()
+    assert len(report["bad_tabs"]) == 1 and "Red flags" in report["bad_tabs"][0]
+    code = build_sets.main(["--sheet", str(sheet), "--out", str(tmp_path / "out"), "--sources", str(tmp_path / "sources.yaml"),
+                            "--processed", str(processed)])
+    assert code == 0 and "Red flags" in capsys.readouterr().out

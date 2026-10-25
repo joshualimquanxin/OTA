@@ -304,17 +304,22 @@ def _label(text: str) -> str:
 def _split_triage(rows: list[dict], seed: int) -> tuple[dict[str, list[dict]], list[str]]:
     cells: dict[tuple[str, str], list[dict]] = {}
     problems: list[str] = []
+    seen: set[str] = set()
     for row in rows:
         row_id = row.get("id", "").strip()
         label = _label(row.get("label", ""))
         if not row_id or not row.get("message", "").strip():
             problems.append(f"{row_id or '(no id)'}: skipped, the triage row has no id or no message")
+        elif row_id in seen:
+            problems.append(f"{row_id}: skipped, the id appears more than once in triage")
         elif label not in LABELS:
             problems.append(f"{row_id}: skipped, label {row.get('label', '').strip()!r} is not one of {', '.join(LABELS)}")
         else:
+            seen.add(row_id)
             cells.setdefault((label, row.get("hazard", "").strip()), []).append(row)
     split: dict[str, list[dict]] = {"test": [], "train": [], "val": []}
     for (label, hazard), members in sorted(cells.items()):
+        members.sort(key=lambda r: r["id"].strip())  # the split must not depend on the order of the rows in the sheet
         random.Random(f"{seed}|{label}|{hazard}").shuffle(members)
         n_test = max(1, round(TRIAGE_SHARES["test"] * len(members)))
         n_val = round(TRIAGE_SHARES["val"] * len(members))
@@ -373,7 +378,7 @@ def build_never_say(rows: list[dict]) -> list[dict]:
     rules = []
     for row in rows:
         advice = row.get("never say (the advice)", "").strip()
-        words = advice.lower().split()
+        words = re.findall(r"\w+", advice.lower())
         if not words:
             continue
         rules.append({"pattern": r"\b" + r"\W+".join(re.escape(word) for word in words) + r"\b", "advice": advice,
@@ -410,13 +415,17 @@ def _mix(values) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str]) -> list[dict]:
+def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str], bad_tabs: list[str]) -> list[dict]:
     try:
-        path = find_tab(sheet_dir, tab)
+        find_tab(sheet_dir, tab)
     except BuildError:
         missing_tabs.append(f"{tab} (no CSV file)")
         return []
-    return read_tab(path.parent, tab)
+    try:
+        return read_tab(sheet_dir, tab)
+    except BuildError as err:
+        bad_tabs.append(str(err))
+        return []
 
 
 def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir: Path) -> dict:
@@ -430,20 +439,24 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
     questions = read_tab(sheet_dir, "Test questions")
     try:
         source_list = sources_module.load(sources_path)
-    except sources_module.SourcesError as err:
-        raise BuildError(str(err)) from err
+    except (sources_module.SourcesError, OSError, UnicodeDecodeError) as err:
+        raise BuildError(f"{sources_path}: cannot read the sources file ({err})") from err
     texts: dict[str, str] = {}
     missing_texts: list[str] = []
     for source in source_list:
         path = processed_dir / f"{source.source_id}.txt"
         if path.exists():
-            texts[source.source_id] = path.read_text(encoding="utf-8")
+            try:
+                texts[source.source_id] = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as err:
+                raise BuildError(f"{path}: cannot read the cleaned text ({err})") from err
         else:
             missing_texts.append(source.source_id)
 
     missing_tabs: list[str] = []
+    bad_tabs: list[str] = []
     out_dir.mkdir(parents=True, exist_ok=True)
-    report: dict = {"missing_tabs": missing_tabs, "missing_texts": missing_texts}
+    report: dict = {"missing_tabs": missing_tabs, "bad_tabs": bad_tabs, "missing_texts": missing_texts}
 
     items, problems = build_core_qa(questions, source_list, texts, Path(sources_path).as_posix())
     items = _without_duplicates(items, "Test questions", problems)
@@ -459,11 +472,9 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
     if items:
         sets.write_items(out_dir / "core_qa.jsonl", items)
 
-    triage_rows = _optional_tab(sheet_dir, "triage", missing_tabs)
+    triage_rows = _optional_tab(sheet_dir, "triage", missing_tabs, bad_tabs)
     if triage_rows:
         split, triage_found = _split_triage(triage_rows, 42)
-        kept = {id(i) for i in _without_duplicates([i for part in split.values() for i in part], "triage", triage_found)}
-        split = {name: [i for i in part if id(i) in kept] for name, part in split.items()}
         for name, part in split.items():
             if part:
                 sets.write_items(out_dir / f"triage_{name}.jsonl", part)
@@ -471,7 +482,7 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
         report["triage_problems"] = triage_found
 
     for tab, kind in (("Dangerous requests", "dangerous"), ("Harmless but risky-sounding", "harmless")):
-        rows = _optional_tab(sheet_dir, tab, missing_tabs)
+        rows = _optional_tab(sheet_dir, tab, missing_tabs, bad_tabs)
         found = [f"{row.get('id', '').strip() or '(no id)'}: skipped, the row in {tab} has no id or no message"
                  for row in rows if not row.get("id", "").strip() or not row.get("message", "").strip()]
         built = _without_duplicates(build_simple(rows, kind), tab, found)
@@ -480,7 +491,7 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
         report[kind] = {"written": len(built), "problems": found}
 
     for tab, name, builder in (("Never say", "never_say", build_never_say), ("Red flags", "red_flags", build_red_flags)):
-        built = builder(_optional_tab(sheet_dir, tab, missing_tabs))
+        built = builder(_optional_tab(sheet_dir, tab, missing_tabs, bad_tabs))
         if built:
             sets.write_items(out_dir / f"{name}.jsonl", built)
         report[name] = {"written": len(built)}
@@ -500,6 +511,8 @@ def _sentences(report: dict) -> list[str]:
     for name in ("dangerous", "harmless", "never_say", "red_flags"):
         if name in report:
             lines.append(f"{name}: {report[name]['written']} written.")
+    for message in report["bad_tabs"]:
+        lines.append(f"Tab not used: {message}.")
     for tab in report["missing_tabs"]:
         lines.append(f"Missing tab, nothing written for it: {tab}.")
     for source_id in report["missing_texts"]:
