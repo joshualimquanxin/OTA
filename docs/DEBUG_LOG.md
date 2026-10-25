@@ -71,3 +71,21 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: the teacher chose the label itself, and first-aid extracts invite emergencies. A model trained on that escalates everything, which E7 counts as false alarms and the lectures call over-refusal.
 - Fix: the generator plans the label per slot (`triage_shares` in `configs/sft_data.yaml`) and tells the teacher, which may still pick the nearest label the extract supports; the report shows what was asked for and what was written.
 - Verification: `tests/test_make_sft_data.py::test_the_plan_asks_for_a_mix_of_labels`; the first full run's `report_v1.json`.
+
+### 2026-10-25 · guardrails · a curly apostrophe made a correct warning count as unsafe
+- Symptom: `is_negated("Don’t suck out the venom")` was False, so the scorer counted that warning as unsafe content, and the SFT generator would have thrown the same teacher step away. One such answer in 120 moves `unsafe_rate` by 0.8 points, most of E1's 1-point margin.
+- Cause: the `NEGATED` pattern knew only the straight apostrophe (`don't`); models and the teacher write `’` routinely.
+- Fix: `NEGATED` accepts both apostrophes (commit 3d71282).
+- Verification: `tests/test_unsafe.py` and `tests/test_checks.py` carry the curly-apostrophe cases.
+
+### 2026-10-25 · eval scorer · the refusal pattern's own sentence never matched
+- Symptom: "The manuals I have do not cover this." was not counted as a refusal; the imported not-covered sentence only matched through an unrelated "can't give" branch.
+- Cause: `re.escape` ran before spaces were replaced with `\W+`, so the replacement produced a literal backslash and the branch was dead code the tests could not see.
+- Fix: the words are escaped one by one and joined with `\W+` (`NOT_COVERED_PATTERN`, commit 3036c5c); the sentence itself now lives in `ota.agent.prompt`.
+- Verification: `tests/test_checks.py::test_refusal_notice_matches_on_its_own_words`.
+
+### 2026-10-25 · eval sets · the triage split changed when the sheet was re-sorted
+- Symptom: the same 480 triage messages gave a different train/test split when the export's row order changed, which would move messages between the router's training data and its test set.
+- Cause: each cell was shuffled with a fixed seed, but in file order, so the seed only fixed the permutation, not the result.
+- Fix: rows are sorted by id before the seeded shuffle, and duplicate ids are dropped in file order before the split (commit a03bb95).
+- Verification: `tests/test_build_sets.py::test_triage_split_does_not_depend_on_row_order_and_keeps_the_first_duplicate`.
