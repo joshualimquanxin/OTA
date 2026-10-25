@@ -109,7 +109,11 @@ def read_items(path: str | os.PathLike[str]) -> list[dict]:
     path = Path(path)
     items: list[dict] = []
     seen: set[str] = set()
-    with path.open(encoding="utf-8") as handle:
+    try:
+        handle = path.open(encoding="utf-8")
+    except OSError as err:
+        raise SetError(f"{path}: the eval set can't be read ({err.strerror or err})") from None
+    with handle:
         for number, line in enumerate(handle, 1):
             if not line.strip():
                 continue

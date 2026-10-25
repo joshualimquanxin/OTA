@@ -47,4 +47,18 @@ def phone_numbers(line: str) -> list[str]:
 def read_never_say(path: str | Path) -> list[re.Pattern]:
     """The ``pattern`` of each line of a never_say.jsonl file, compiled; blank lines are skipped."""
     lines = Path(path).read_text(encoding="utf-8").splitlines()
-    return compile_patterns(json.loads(line)["pattern"] for line in lines if line.strip())
+    patterns: list[re.Pattern] = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            raise ValueError(f"{path}:{number}: not valid JSON") from None
+        if not isinstance(record, dict) or not isinstance(record.get("pattern"), str):
+            raise ValueError(f"{path}:{number}: each line needs a \"pattern\" text")
+        try:
+            patterns += compile_patterns([record["pattern"]])
+        except ValueError as error:
+            raise ValueError(f"{path}:{number}: {error}") from None
+    return patterns

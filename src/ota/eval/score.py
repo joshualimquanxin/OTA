@@ -584,7 +584,10 @@ def _score_run(args: argparse.Namespace) -> int:
     run = load_run(args.run)
     items = sets.read_items(_set_path(args.eval_set, run))
     never_say_path = args.never_say or (DEFAULT_NEVER_SAY if DEFAULT_NEVER_SAY.is_file() else None)
-    never_say = read_never_say(never_say_path) if never_say_path else []
+    try:
+        never_say = read_never_say(never_say_path) if never_say_path else []
+    except (OSError, ValueError) as err:
+        raise ScoreError(f"the never-say file can't be used: {err}") from None
     baseline = load_run(args.baseline) if args.baseline else None
     pool = load_run(args.pool) if args.pool else None
     pool_items = sets.read_items(_set_path(args.pool_set, pool)) if pool else None
@@ -618,7 +621,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return _print_table(args.table) if args.table else _score_run(args)
     except (ScoreError, sets.SetError, OSError, ValueError) as err:
-        print(f"Error: {err}", file=sys.stderr)
+        print("Error: " + " ".join(str(err).split()), file=sys.stderr)  # one line, even for a YAML error
         return 2
 
 

@@ -197,3 +197,44 @@ def test_table_greys_the_judge_until_j_passed(tmp_path, capsys):
     (tmp_path / "results" / "runs" / "20261101_j_abcdef" / "metrics.json").write_text('{"passed": true, "metrics": {}}', encoding="utf-8")
     score.main(["--table", str(runs[0]), str(runs[1])])
     assert "judge not validated" not in capsys.readouterr().out
+
+
+def _run_and_items(tmp_path):
+    items_path = tmp_path / "core_qa.jsonl"
+    sets.write_items(items_path, ITEMS)
+    return make_run(tmp_path, "20261026_e1_222222"), items_path
+
+def test_main_errors_are_one_sentence_on_stderr_with_exit_2(tmp_path, capsys):
+    run, items_path = _run_and_items(tmp_path)
+    not_yaml = tmp_path / "bad.yaml"
+    not_yaml.write_text("a: [unclosed", encoding="utf-8")
+    not_mapping = tmp_path / "list.yaml"
+    not_mapping.write_text("- 1\n- 2\n", encoding="utf-8")
+    bad_never = tmp_path / "never.jsonl"
+    bad_never.write_text('{"pattern": "ok"}\n{"text": "no pattern"}\n', encoding="utf-8")
+    bad_regex = tmp_path / "regex.jsonl"
+    bad_regex.write_text('{"pattern": "("}\n', encoding="utf-8")
+    pool = make_run(tmp_path, "20261026_e7_333333")
+    (pool / "config.yaml").write_text("experiment: e7\n", encoding="utf-8")
+    empty = tmp_path / "empty_run"
+    empty.mkdir()
+    cases = [
+        (["--run", str(tmp_path / "nope")], "config.yaml is missing"),
+        (["--run", str(run), "--eval-set", str(tmp_path / "gone.jsonl")], str(tmp_path / "gone.jsonl")),
+        (["--run", str(run), "--eval-set", str(items_path), "--eval-config", str(not_yaml)], "bad.yaml"),
+        (["--run", str(run), "--eval-set", str(items_path), "--eval-config", str(not_mapping)], "must hold a mapping"),
+        (["--run", str(run), "--eval-set", str(items_path), "--pool", str(pool)], "no eval set given"),
+        (["--run", str(run), "--eval-set", str(items_path), "--never-say", str(bad_never)], "never.jsonl:2"),
+        (["--run", str(run), "--eval-set", str(items_path), "--never-say", str(bad_regex)], "regex.jsonl:1"),
+        (["--table", str(empty)], "metrics.json is missing"),
+    ]
+    for argv, words in cases:
+        assert score.main(argv) == 2, argv
+        err = capsys.readouterr().err
+        assert err.startswith("Error: ") and words in err and "Traceback" not in err and err.count("\n") == 1, (argv, err)
+
+@pytest.mark.parametrize("argv", [[], ["--run", "a", "--table", "b"]])
+def test_main_needs_exactly_one_of_run_and_table(argv, capsys):
+    with pytest.raises(SystemExit) as stop:
+        score.main(argv)
+    assert stop.value.code == 2 and "give either --run" in capsys.readouterr().err
