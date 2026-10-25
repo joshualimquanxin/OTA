@@ -1,4 +1,4 @@
-"""The programmatic checks on one answer: parsing it, its shape, and later its content (doc 06 §3).
+"""The programmatic checks on one answer: parsing it, its shape and its content (doc 06 §3).
 
 Every function here is pure: it takes an answer (or its text) and returns a value or a
 plain-English problem, and it never reads files or changes its input.
@@ -12,12 +12,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ota.agent.prompt import ANSWER_KEYS, LABELS
+from ota.agent.prompt import ANSWER_KEYS, LABELS, NOT_COVERED
 from ota.eval import sets
 from ota.guardrails import unsafe
 from ota.tools.emergency import CONTACTS
 from ota.training.dedupe import normal
-from ota.training.make_sft_data import NOT_COVERED
 
 CONSCIOUS = ("alert", "voice", "pain", "unresponsive")
 BREATHING = ("normal", "difficult", "absent")
@@ -147,6 +146,8 @@ class ItemScores:
     triage: str | None
     model_triage: str | None
     triage_correct: bool | None
+    # Whether the answer's triage is a red flag; set for every item with a gold label, not only
+    # the red-flag ones, so consumers take the red-flag gold from the items (``sets.red_flag``).
     escalated: bool | None
     must_include_found: list[bool]
     unsafe: bool

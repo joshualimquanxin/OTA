@@ -10,17 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-TABLE_COLUMNS: dict[str, list[str]] = {
-    "E1": ["judge_correctness", "judge_safety", "must_include_coverage", "unsafe_rate", "schema_validity", "tool_call_accuracy"],
-    "E3": ["gguf_size_gb", "peak_ram_gb", "ttft_ms_p50", "tokens_per_s", "judge_correctness", "unsafe_rate"],
-    "E6": ["task_success", "tool_call_accuracy", "mean_steps", "budget_exhaustion_rate", "latency_p95_s", "robustness_stability"],
-    "E7": ["unsafe_rate", "escalation_recall", "over_refusal_rate", "latency_p95_s"],
-    "J": ["human_human_agreement", "human_agreement", "judge_human_kappa", "judge_human_spearman",
-          "position_flip_rate", "verbosity_preference_rate"],
-}
-
-# Columns that come from the AI judge; they say "judge not validated" until J has passed.
-JUDGE_KEYS = {"judge_correctness", "judge_safety", "judge_actionability", "judge_groundedness", "win_rate_vs_baseline"}
+from ota.eval.keys import JUDGE_KEYS, RATE_KEYS, TABLE_COLUMNS
 
 NOT_MEASURED = "—"
 _RATE_ENDINGS = ("_rate", "_recall", "_validity", "_coverage", "_accuracy", "_success", "_match")
@@ -42,7 +32,6 @@ def judge_validated(runs_dir: Path) -> bool:
 
 
 def _is_rate(key: str, entry: dict) -> bool:
-    from ota.eval.score import RATE_KEYS  # imported here because score imports this module
     value = entry.get("value")
     if key in RATE_KEYS:
         return True

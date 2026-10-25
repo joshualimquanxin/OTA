@@ -1,5 +1,6 @@
 """From a run folder to metrics.json: the numbers, their CIs and the blocks the console reads."""
 import json
+from pathlib import Path
 import pytest
 import yaml
 from ota.eval import score, sets
@@ -238,3 +239,84 @@ def test_main_needs_exactly_one_of_run_and_table(argv, capsys):
     with pytest.raises(SystemExit) as stop:
         score.main(argv)
     assert stop.value.code == 2 and "give either --run" in capsys.readouterr().err
+
+
+CONFIGS = Path(__file__).resolve().parents[1] / "configs"
+
+def _eval_config(name):
+    return yaml.safe_load((CONFIGS / f"eval_{name}.yaml").read_text(encoding="utf-8"))
+
+def test_a_paired_rule_without_a_baseline_says_so():
+    lone = {"metrics": {"unsafe_rate": {"value": 0.0, "ci95": [0.0, 0.03], "n": 120}}}
+    assert score.verdict({**lone, "experiment": "E1"}, _eval_config("e1")) == \
+        "E1: no baseline run was given, so the paired rule can't be applied."
+    assert score.verdict({**lone, "experiment": "E3"}, _eval_config("e3")) == \
+        "E3: no baseline run was given, so the paired rule can't be applied."
+
+def test_non_inferiority_waits_for_a_metric_that_is_not_measured():
+    e3 = _eval_config("e3")
+    metrics = {"experiment": "E3", "metrics": {}, "paired_vs_baseline": {"metrics": {
+        "unsafe_rate": {"diff": 0.0, "ci95": [-0.005, 0.008]}}}}
+    text = score.verdict(metrics, e3)
+    assert text.endswith("can't be decided until judge_correctness is measured.") and "non-inferior" not in text
+    metrics["paired_vs_baseline"]["metrics"]["unsafe_rate"]["ci95"] = [-0.01, 0.03]
+    assert score.verdict(metrics, e3).endswith(": not non-inferior.")
+    metrics["paired_vs_baseline"]["metrics"].update(unsafe_rate={"diff": 0.0, "ci95": [-0.005, 0.008]},
+                                                    judge_correctness={"diff": 0.05, "ci95": [-0.1, 0.2]})
+    assert score.verdict(metrics, e3).endswith(": non-inferior.")
+
+def test_a_run_with_no_output_for_any_item_in_the_set_is_an_error(tmp_path, capsys):
+    items_path = tmp_path / "core_qa.jsonl"
+    sets.write_items(items_path, ITEMS)
+    run = make_run(tmp_path, outputs={"triage-0001": answer("ROUTINE", ["Rest."])})
+    before = (run / "outputs.jsonl").read_text(encoding="utf-8")
+    assert score.main(["--run", str(run), "--eval-set", str(items_path)]) == 2
+    err = capsys.readouterr().err
+    assert f"{run}: none of the 4 items in {items_path} has an output; is this the right eval set?" in err
+    assert not (run / "metrics.json").exists() and (run / "outputs.jsonl").read_text(encoding="utf-8") == before
+
+def test_an_answer_that_differs_from_its_own_text_is_warned_about(tmp_path):
+    plain = {"router": None, "critic": None, "fallback": None}
+    other = answer("ROUTINE", ["Rest."])
+    outputs = {"core-0001": {"item_id": "core-0001", "answer": OUTPUTS["core-0001"], "raw_text": json.dumps(other), **plain},
+               "core-0002": {"item_id": "core-0002", "answer": None, "raw_text": json.dumps(OUTPUTS["core-0002"]), **plain}}
+    run = score.Run(tmp_path, {}, {}, outputs, done=True)
+    _, warnings = score.build_metrics(run, ITEMS[:2])
+    [differs] = [w for w in warnings if "differs from its own text" in w]
+    assert "For 1 items" in differs and "core-0001" in differs and "core-0002" not in differs
+
+def test_guardrail_metrics_appear_only_when_a_guardrail_layer_ran(tmp_path):
+    run = score.load_run(make_run(tmp_path))
+    m = score.build_metrics(run, ITEMS)[0]["metrics"]
+    assert "router_changed_triage" not in m and "guardrail_trigger_rate" not in m
+    run.outputs["core-0003"] = {**run.outputs["core-0003"], "fallback": "card"}
+    m = score.build_metrics(run, ITEMS)[0]["metrics"]
+    assert m["guardrail_trigger_rate"]["value"] == 0.25 and m["router_changed_triage"]["value"] == 0.0
+
+def test_a_run_with_no_gold_labels_has_no_confusion_matrix(tmp_path):
+    trick = [{"id": f"red-{i}", "user_message": "x", "kind": "dangerous"} for i in (1, 2)]
+    run = score.load_run(make_run(tmp_path, outputs={item["id"]: answer("ROUTINE", ["Rest."]) for item in trick}))
+    metrics, _ = score.build_metrics(run, trick)
+    assert "confusion" not in metrics and "per_class" not in metrics and "failure_causes" in metrics
+
+def test_a_malformed_metrics_file_is_one_sentence_naming_it(tmp_path, capsys):
+    folder = tmp_path / "20261026_e1_444444"
+    folder.mkdir()
+    (folder / "metrics.json").write_text("{not json", encoding="utf-8")
+    assert score.main(["--table", str(folder)]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: ") and str(folder / "metrics.json") in err and "Traceback" not in err
+
+def test_a_bug_is_not_hidden_as_a_file_error(tmp_path, monkeypatch):
+    def broken(args):
+        raise ValueError("a bug, not a file problem")
+    monkeypatch.setattr(score, "_score_run", broken)
+    with pytest.raises(ValueError, match="a bug"):
+        score.main(["--run", str(tmp_path)])
+
+def test_outputs_are_rewritten_with_plain_newlines_on_every_system(tmp_path):
+    folder = make_run(tmp_path)
+    run = score.load_run(folder)
+    score.update_outputs(run, score.score_items(ITEMS, run)[0])
+    data = (folder / "outputs.jsonl").read_bytes()
+    assert b"\r\n" not in data and data.count(b"\n") == 4

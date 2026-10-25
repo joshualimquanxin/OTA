@@ -59,6 +59,7 @@ from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
+from ota.agent.prompt import NOT_COVERED  # one sentence for training and the scorer
 from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
@@ -68,7 +69,6 @@ from ota.training.teacher import DEFAULT_MODEL, Teacher, TeacherBadReply, Teache
 
 RECIPES = ("answer", "search_again", "not_covered")
 RED_FLAGS = ("EMERGENCY", "URGENT")
-NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations",
                   "source extract", "verdict", "note"]
 
