@@ -1,5 +1,6 @@
 """The programmatic checks on one answer (doc 06 §3, design section 7.1)."""
 import json
+import re
 import pytest
 from ota.eval import checks
 
@@ -131,3 +132,19 @@ def test_a_medical_item_without_gold_evidence_still_needs_citations():
     item = {"id": "t-1", "kind": "triage", "gold_triage": "EMERGENCY"}
     answer = {**ANSWER, "triage": "EMERGENCY", "citations": []}
     assert checks.score_item(item, output(answer), TRACE).citations_valid is False
+
+def test_refusal_notice_matches_on_its_own_words():
+    from ota.eval.checks import NOT_COVERED_PATTERN
+    assert re.search(NOT_COVERED_PATTERN, "The manuals I have do not cover this.", re.I) is None
+    assert re.search(NOT_COVERED_PATTERN, "The manuals I have don’t cover this, so I can’t give you steps for it", re.I)
+
+def test_stray_numbers_only_count_on_calling_lines():
+    hot = {**ANSWER, "steps": ["Call 999 now.", "Cool them until the reading is below 40 °C."], "warnings": ["Act before it passes 40 °C."]}
+    assert checks.emergency_number_ok(hot, "MY", True)
+    far = {**ANSWER, "steps": ["Call 102 now.", "Descend at least 500 metres."]}
+    assert checks.emergency_number_ok(far, "NP", True)
+
+def test_the_systems_answer_is_scored_not_the_models_text():
+    card = output(ANSWER, raw_text="not json at all", fallback="card")
+    s = checks.score_item(ITEM, card, TRACE)
+    assert s.schema_valid and s.triage == "URGENT" and s.guardrail_fired and s.task_success
