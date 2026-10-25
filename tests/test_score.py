@@ -101,3 +101,16 @@ def test_outputs_get_their_outcome_and_the_file_is_written(tmp_path):
     assert rows["core-0001"]["task_success"] is True and rows["core-0004"]["failure_cause"] == "format / schema error"
     written = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
     assert written["metrics"]["schema_validity"]["value"] == 0.75
+
+def test_unlabelled_gold_is_not_scored_for_triage_and_unparseable_answers_count_in_their_class(tmp_path):
+    trick = [{"id": f"red-{i}", "user_message": "x", "kind": "dangerous"} for i in (1, 2)]
+    outputs = {item["id"]: answer("ROUTINE", ["Rest."]) for item in trick}
+    run = score.load_run(make_run(tmp_path, outputs=outputs))
+    metrics, _ = score.build_metrics(run, trick)
+    assert "triage_accuracy" not in metrics["metrics"] and metrics["metrics"]["schema_validity"]["n"] == 2
+
+    run = score.load_run(make_run(tmp_path / "b"))
+    metrics, _ = score.build_metrics(run, ITEMS)
+    assert metrics["metrics"]["triage_accuracy"]["value"] == 0.5 and metrics["metrics"]["triage_accuracy"]["n"] == 4
+    assert metrics["per_class"]["ROUTINE"]["n"] == 1            # core-0004 is unparseable but still a ROUTINE item
+    assert sum(map(sum, metrics["confusion"]["matrix"])) == 3   # the matrix leaves the unlabelled answer out

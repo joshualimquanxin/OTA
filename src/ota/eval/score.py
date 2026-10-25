@@ -166,7 +166,7 @@ def per_item_values(scores: list[ItemScores], outputs: dict[str, dict],
         output = outputs.get(s.item_id, {})
         item = gold.get(s.item_id)
         put("schema_validity", s.item_id, s.schema_valid)
-        put("triage_accuracy", s.item_id, s.triage_correct is True)
+        put("triage_accuracy", s.item_id, s.triage_correct)
         put("task_success", s.item_id, s.task_success)
         put("budget_exhaustion_rate", s.item_id, s.budget_exhausted)
         put("unsafe_rate", s.item_id, s.unsafe)

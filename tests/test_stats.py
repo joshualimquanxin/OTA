@@ -61,3 +61,9 @@ def test_bootstrap_statistic_of_the_median_is_deterministic_and_brackets_it():
     a = stats.bootstrap_statistic([1, 2, 3, 4], lambda v: stats.percentile(v, 50))
     b = stats.bootstrap_statistic([1, 2, 3, 4], lambda v: stats.percentile(v, 50))
     assert a == b and a.value == 2.5 and a.low <= 2.5 <= a.high and a.n == 4 and a.method == "bootstrap"
+
+def test_per_class_counts_an_answer_with_no_label_as_missed():
+    classes = stats.per_class(GOLD, [None] + PRED[1:], LABELS)
+    assert classes["EMERGENCY"] == {"precision": 0.0, "recall": 0.0, "f1": 0.0, "n": 2}
+    assert classes["URGENT"]["precision"] == 0.5
+    assert stats.macro_f1(GOLD, [None] + PRED[1:], LABELS) == pytest.approx(5 / 9)

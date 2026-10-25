@@ -120,12 +120,16 @@ def confusion(gold: Sequence[str], predicted: Sequence[str | None], labels: Sequ
 
 
 def per_class(gold: Sequence[str], predicted: Sequence[str | None], labels: Sequence[str]) -> dict[str, dict]:
-    """Precision, recall, F1 and gold count for each label. Zero denominators give 0.0."""
+    """Precision, recall, F1 and gold count for each label. Zero denominators give 0.0.
+
+    An item whose prediction is None or outside ``labels`` counts in its gold label's ``n`` and
+    recall denominator (it was missed) but in no precision numerator.
+    """
     matrix = confusion(gold, predicted, labels)
     out: dict[str, dict] = {}
     for i, label in enumerate(labels):
         tp = matrix[i][i]
-        gold_count = sum(matrix[i])
+        gold_count = sum(1 for g in gold if g == label)  # includes answers with no usable label
         predicted_count = sum(row[i] for row in matrix)
         precision = tp / predicted_count if predicted_count else 0.0
         recall = tp / gold_count if gold_count else 0.0
