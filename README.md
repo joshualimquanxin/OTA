@@ -75,7 +75,7 @@ python -m ota.tools emergency_contacts country_code=NP                     # run
 streamlit run src/ota/app/ui.py                                            # the app screen (run from the repo root)
 ```
 
-Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness, the router training and the GGUF export are next on Joshua's list (see the project log); each will be one command that takes `--config`.
+Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness's two commands are above: `ota.eval.build_sets` builds the sets and `ota.eval.score` scores a run folder (the cluster job that generates the answers is in progress). The router training and the GGUF export are next on Joshua's list (see the project log); each will be one command that takes `--config`.
 
 Seeds are 42 everywhere (training, data generation, bootstrap). Every run writes `results/runs/<date>_<experiment>_<hash>/` with its `config.yaml`, `env.txt` and `metrics.json`, and every number in the report comes from a `metrics.json`.
 

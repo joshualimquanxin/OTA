@@ -12,6 +12,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `build_sets.py` | Builds the sets from the shared sheet's CSV exports | Done |
 | `score.py` | Scores a run folder into `metrics.json`: rates and means with intervals, the paired comparison with a baseline, pooled escalation recall, the pre-registered verdict; it is also the command | Done |
 | `table.py` | Lays several `metrics.json` files side by side as the report's results table | Done |
+| `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
 
 ## Build the sets
 
@@ -36,13 +37,15 @@ What to look for: a line `Wrote ...metrics.json`, then any warnings (a missing i
 
 The scorer also writes each answer's outcome (`task_success`, `failure_cause`, `triage`) back into the run's `outputs.jsonl`.
 
+Two things to know when reading the numbers. For `must_include_coverage`, `tool_call_accuracy` and `expected_tool_recall`, the run's value is pooled over all actions or calls, but the paired `diff` against the baseline is a difference of per-item means, so it won't equal the two files' values subtracted. And `citation_validity` and `emergency_contact_exact_match` are computed over the answers that parsed only, so a run with many parse failures can look better on them; `task_success` is where those failures cost it.
+
 ## Print the results table
 
 ```powershell
 python -m ota.eval.score --table results/runs/<run1> results/runs/<run2>
 ```
 
-One row per run, one column per metric, each cell `value [low, high]`: rates as percentages, means with two decimals, a dash where a metric was not measured. The columns for each experiment are in `table.py`; an experiment it doesn't know gets every metric the first run has. The judge's columns say `judge not validated` until the judge-check run (a folder `*_j_*` next to the runs, with `"passed": true` in its `metrics.json`) exists.
+One row per run, one column per metric, each cell `value [low, high]`: rates as percentages, means with two decimals, a dash where a metric was not measured. The columns for each experiment are in `keys.py`; an experiment it doesn't know gets every metric the first run has. The judge's columns say `judge not validated` until the judge-check run (a folder `*_j_*` next to the runs, with `"passed": true` in its `metrics.json`) exists.
 
 ## What a run folder must contain
 
@@ -54,7 +57,7 @@ One row per run, one column per metric, each cell `value [low, high]`: rates as 
 - `env.txt`: the GPU and library versions.
 - `generation_done.json`: written when generation finished; without it the scorer warns that the run was cut short.
 
-`metrics.json` is written last, and its names (`unsafe_rate`, `escalation_recall`, ...) come from the cluster console's metric registry (`console/data/metrics_registry.yaml` in the console repo), so its Results pages read the file as it is. `RULES` in `score.py` is a copy of the registry's verdict rules; keep the two in step.
+`metrics.json` is written last, and its names (`unsafe_rate`, `escalation_recall`, ...) come from the cluster console's metric registry (`console/data/metrics_registry.yaml` in the console repo), so its Results pages read the file as it is. `RULES` in `score.py` mirrors the registry's verdict rules for E1, E3 and E7 (keep them in step); E2's is derived from the margins in `configs/eval_e2.yaml`.
 
 ## Try it
 
@@ -65,7 +68,7 @@ python -m ota.eval.score --run tests/fixtures/eval_run_example --eval-set tests/
 python -m ota.eval.score --table tests/fixtures/eval_run_example
 ```
 
-You should see `Wrote ...metrics.json (4 items scored).`, no warnings, and a table with `75.0% [30.1%, 95.4%]` under schema validity. The scorer writes `metrics.json` (git ignores it) and updates `outputs.jsonl`; `git checkout tests/fixtures/eval_run_example` puts the example back.
+You should see `Wrote ...metrics.json (4 items scored).`, no warnings, and a table with `75.0% [30.1%, 95.4%]` under schema validity. The scorer writes `metrics.json` (git ignores it); the committed `outputs.jsonl` already holds each answer's outcome, so scoring it again leaves it unchanged.
 
 ## What the later steps add
 
