@@ -97,3 +97,11 @@ def test_build_core_qa(sheet, srcs):
     assert any("core-0004" in p and "911" in p for p in problems)
     for item in items:
         assert sets.problem(item) is None
+
+def test_a_row_without_an_id_is_skipped_with_a_problem(sheet, srcs):
+    blank_id = dict(ROWS[0], id="", **{"user message": "hi"})
+    item, problems = build_sets.parse_row(blank_id, srcs, {})
+    assert item is None and len(problems) == 1 and "no id" in problems[0] and "'hi'" in problems[0]
+    items, problems = build_sets.build_core_qa(build_sets.read_tab(sheet, "Test questions") + [blank_id], srcs, {"ifrc2025": IFRC_TEXT})
+    assert [i["id"] for i in items] == ["core-0001", "core-0002", "core-0004"]
+    assert any("no id" in p for p in problems)

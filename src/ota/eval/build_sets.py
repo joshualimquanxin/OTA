@@ -205,12 +205,14 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
               sources_name: str = "data/sources.yaml") -> tuple[dict | None, list[str]]:
     """One "Test questions" row as an eval item, and the problems found in it.
 
-    The item is None when the row can't be used: no user message, no triage, a triage that
+    The item is None when the row can't be used: no id, no user message, no triage, a triage that
     isn't a label, or a country that isn't one of ours.
     """
-    row_id = row.get("id", "").strip() or "(no id)"
+    row_id = row.get("id", "").strip()
     problems: list[str] = []
     message = row.get("user message", "").strip()
+    if not row_id:
+        return None, [f"(no id): skipped, the row has no id (user message: {message!r})"]
     triage = re.sub(r"[\s-]+", "_", row.get("triage", "").strip().upper())
     if not message or not triage:
         return None, [f"{row_id}: skipped, the user message or triage is blank"]
