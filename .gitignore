@@ -48,3 +48,9 @@ Thumbs.db
 
 # the chunker's run report (counts per source); the numbers that matter are copied into data/DATA_CARD.md
 data/processed/report.json
+
+# eval harness working files: the sheet's CSV exports (the built sets in data/eval/*.jsonl are committed),
+# the judge's saved replies, and the judge-check sheets and their key (shared through Drive, not GitHub)
+data/eval/sheet/
+data/judge_cache/
+data/eval/judge_check/

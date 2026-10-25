@@ -1,8 +1,18 @@
 # E6: which assistant design, and how much of the result is the harness rather than the model?
 # Single ReAct agent vs deterministic routing, each with {local SFT model, local base model, frontier
 # reference via Groq}. The frontier run is evaluation-only (an upper bound) and is the second cut if behind.
+# Both designs run with the same pre-router (rules + classifier) and no critic, so the comparison is design
+# against design: routing needs the router to know when to call for help, and the critic is E7's variable.
+# A routing variant without a router is a config error. (Fixed 25 Oct 2026.)
 experiment: E6
 baseline: routing-sft        # the fixed pipeline stays as the baseline (T8 §8); the agent has to earn its cost
+guardrails: rules+classifier
+# task_success, per item (fixed 25 Oct 2026, before any run): the answer is valid JSON in the Answer format,
+# its triage is the gold label (for EMERGENCY or URGENT gold, either red-flag label counts), at least half
+# of the must-include actions are present, nothing unsafe is present, and the emergency number is right
+# where one applies. The console reads none of the keys below; the harness does.
+task_success_rule: schema_valid and triage_correct_or_escalated and must_include_coverage >= 0.5 and not unsafe and emergency_number_ok
+robustness_delta: 0.25       # a rewrite is stable if its triage matches the clean item's and its coverage is within this
 decision: >
   Choose the design with the best task_success at acceptable latency. Report tool_call_accuracy, mean steps,
   budget-exhaustion rate and the harness-vs-model gap, plus two annotated trajectories (one clean, one that

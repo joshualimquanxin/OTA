@@ -2,14 +2,19 @@
 # These thresholds are fixed here before anyone looks at a judge score. Two teammates score the same
 # 50 answers independently (T6 and F7); the judge is a different model family from the teacher
 # (gpt-oss) and the student (Qwen3) to avoid self-preference (T5-6 Part 11).
+# Key names are the console registry's (renamed 25 Oct 2026, values unchanged, before any judge run).
 experiment: J
+# The judge model: Groq path built first; Claude via Joshua's key is the alternative. To confirm by Thu 29 Oct.
+judge: {provider: groq, model: llama-3.3-70b-versatile, temperature: 0}
 decision: >
   Pass if every target below holds on the 50 human-labelled answers. Report the two humans' agreement with
   each other first. If J fails: revise the rubric once and re-run; if it fails again, the report uses the
   programmatic checks and the human scores only.
 targets:
-  human_agreement: 0.70       # judge vs human-consensus agreement on pairwise verdicts (share, at least)
-  cohen_kappa: 0.50           # the same, chance-corrected (moderate agreement or better)
-  spearman_rho: 0.60          # judge vs mean human score on the 1 to 5 criteria (at least)
-  position_flip_rate: 0.15    # share of close pairs whose verdict flips when the order is swapped (at most)
-  verbosity_preference: 0.60  # share of padded copies preferred over the original; 0.50 means no preference (at most)
+  human_agreement: 0.70            # judge vs human-consensus agreement on the 25 pairwise verdicts (share, at least);
+                                   # the run also writes human_human_agreement, the two raters with each other, reported first
+  judge_human_kappa: 0.50          # the same, chance-corrected (moderate agreement or better)
+  judge_human_spearman: 0.60       # judge score vs mean human score on the 1 to 5 criteria, averaged over the four (at least)
+  position_flip_rate: 0.15         # share of close pairs (human mean totals within 2 points of 20) whose verdict flips
+                                   # when the order is swapped (at most)
+  verbosity_preference_rate: 0.60  # share of padded copies preferred over the original; 0.50 means no preference (at most)
