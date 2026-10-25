@@ -350,17 +350,18 @@ def paired_block(this_values: dict[str, dict[str, float]], baseline_values: dict
 
 
 def pool_escalation(scores: list[ItemScores], pool_scores: list[ItemScores],
-                    items: Sequence[dict], pool_items: Sequence[dict]) -> stats.Interval:
+                    items: Sequence[dict], pool_items: Sequence[dict]) -> stats.Interval | None:
     """Escalation recall over the red-flag gold items of both lists.
 
     The scores only say whether an answer escalated, so the items give the gold labels.
+    Returns None when neither list has a red-flag gold item.
     """
     found = []
     for these_scores, these_items in ((scores, items), (pool_scores, pool_items)):
         gold = _gold_by_id(these_items)
         found += [s.escalated is True for s in these_scores
                   if s.item_id in gold and sets.red_flag(gold[s.item_id]["gold_triage"])]
-    return stats.wilson(sum(found), len(found))
+    return stats.wilson(sum(found), len(found)) if found else None
 
 
 def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
@@ -398,16 +399,24 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
     data["metrics"] = metrics_block(scores, run.outputs, dict(kind_counts), items)
     data.update(blocks(scores, items))
     if pool is not None:
-        pool_scores, _ = score_items(pool_items, pool, never_say)
+        pool_scores, pool_missing = score_items(pool_items, pool, never_say)
+        if pool_missing:
+            warnings.append(f"The pool run lacked {len(pool_missing)} items of its set: {_name_ids(pool_missing)}.")
         pooled = pool_escalation(scores, pool_scores, items, pool_items)
-        if pooled.n:
+        if pooled is not None:
             data["metrics"]["escalation_recall"] = {**_from_interval(pooled), "pooled_with": pool.run_dir.name}
     if baseline is not None:
         base_scores, _ = score_items(items, baseline, never_say)
-        block, _ = paired_block(per_item_values(scores, run.outputs, items),
-                                per_item_values(base_scores, baseline.outputs, items), baseline.run_dir.name)
+        this_values = per_item_values(scores, run.outputs, items)
+        base_values = per_item_values(base_scores, baseline.outputs, items)
+        block, dropped = paired_block(this_values, base_values, baseline.run_dir.name)
         data["baseline"] = baseline.run_dir.name
         data["paired_vs_baseline"] = block
+        if dropped:
+            only_one = sorted({i for v in this_values.values() for i in v} ^ {i for v in base_values.values() for i in v})
+            warnings.append(f"The paired comparison dropped {dropped} items that only one run had: {_name_ids(only_one)}.")
+        if not block["metrics"]:
+            warnings.append("The baseline shares no items with this run, so there is no paired comparison.")
     data["warnings"] = warnings
     return data, warnings
 
