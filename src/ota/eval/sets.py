@@ -23,6 +23,12 @@ DEFAULTS: dict = {
 }
 TOOL_NAMES = {tool["function"]["name"] for tool in TOOLS}
 RED_FLAGS = ("EMERGENCY", "URGENT")
+# The team plan's twelve hazards (also the list in configs/triage_drafts.yaml).
+HAZARDS = (
+    "heat illness", "dehydration", "hypothermia", "altitude illness", "lightning", "snakebite",
+    "stings and allergic reactions", "bleeding wounds", "sprains and suspected fractures", "head injury",
+    "getting lost or running out of daylight", "water treatment",
+)
 
 
 class SetError(ValueError):

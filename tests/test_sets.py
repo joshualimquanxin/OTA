@@ -1,6 +1,8 @@
 """Eval items: the test-question format of docs/INTERFACES.md, read with its defaults filled in."""
 import json
+from pathlib import Path
 import pytest
+import yaml
 from ota.eval import sets
 
 GOOD = {"id": "core-0001", "user_message": "Snake bit my ankle", "gold_triage": "URGENT",
@@ -46,3 +48,8 @@ def test_red_flag():
 def test_expected_tools_must_be_a_list_of_names(tmp_path, tools):
     with pytest.raises(sets.SetError, match=r"set\.jsonl:2: .*expected_tools"):
         sets.read_items(write(tmp_path, GOOD, {**GOOD, "expected_tools": tools}))
+
+def test_the_hazards_are_the_team_plans_twelve():
+    config = Path(__file__).resolve().parents[1] / "configs" / "triage_drafts.yaml"
+    assert len(sets.HAZARDS) == 12
+    assert set(sets.HAZARDS) == set(yaml.safe_load(config.read_text(encoding="utf-8"))["hazards"])

@@ -7,7 +7,9 @@ in the form ``ota.eval.sets`` reads and writes. It covers:
 * the "Test questions" tab, which becomes ``core_qa``: each row becomes an item, and its
   "answer sentence" is searched for in the cleaned source text
   (``data/processed/<source_id>.txt``), so the item carries the character offsets of the
-  evidence (``docs/INTERFACES.md``, "Cleaned source text");
+  evidence (``docs/INTERFACES.md``, "Cleaned source text"); the items whose evidence was
+  located also go into ``retrieval_gt.jsonl``, the answer key the search experiment (E4)
+  scores against;
 * the other tabs: "triage" is split per (label, hazard) cell into test, train and val;
   "Dangerous requests" and "Harmless but risky-sounding" become trick-question sets;
   "Never say" becomes pattern rules and "Red flags" becomes phrase lists;
@@ -25,6 +27,8 @@ import argparse
 import copy
 import csv
 import difflib
+import json
+import os
 import random
 import re
 import sys
@@ -55,6 +59,7 @@ TAB_COLUMNS: dict[str, list[str]] = {
 TRIAGE_SHARES = {"test": 0.4, "train": 0.5, "val": 0.1}
 FUZZY_RATIO = 0.85
 ANCHOR_WORDS = 5
+ID_PATTERN = re.compile(r"^core-\d{4}$")
 
 
 class BuildError(ValueError):
@@ -114,18 +119,21 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z]+|\d+", text.lower()))
 
 
-def match_source(text: str, sources: list[Source]) -> str | None:
-    """The id of the one source that shares the most words with the text, or None (also on a tie)."""
+def source_candidates(text: str, sources: list[Source]) -> list[str]:
+    """The ids of the sources that share the most words with the text: one, several on a tie, or none."""
     wanted = _tokens(text)
     scores = []
     for source in sources:
         known = _tokens(source.source_id) | _tokens(Path(source.file).stem) | _tokens(source.title)
         scores.append((len(wanted & known), source.source_id))
-    if not scores:
-        return None
-    best = max(score for score, _ in scores)
-    winners = [source_id for score, source_id in scores if score == best]
-    return winners[0] if best >= 1 and len(winners) == 1 else None
+    best = max((score for score, _ in scores), default=0)
+    return [source_id for score, source_id in scores if score == best] if best >= 1 else []
+
+
+def match_source(text: str, sources: list[Source]) -> str | None:
+    """The id of the one source that shares the most words with the text, or None (also on a tie)."""
+    candidates = source_candidates(text, sources)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def parse_source_section(text: str, sources: list[Source]) -> tuple[str | None, str]:
@@ -223,7 +231,8 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
     """One "Test questions" row as an eval item, and the problems found in it.
 
     The item is None when the row can't be used: no id, no user message, no triage, a triage that
-    isn't a label, or a country that isn't one of ours.
+    isn't a label, or a country that isn't one of ours. An id that doesn't look like ``core-0042``
+    or a hazard outside ``sets.HAZARDS`` is reported, and the row is kept as typed.
     """
     row_id = row.get("id", "").strip()
     problems: list[str] = []
@@ -247,12 +256,21 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
                  "human_verified": bool(row.get("checked by", "").strip())})
     profile = {"country": country, "terrain": item["terrain"]}
     item["trip_profile"] = {key: value for key, value in profile.items() if value}
+    if not ID_PATTERN.match(row_id):
+        problems.append(f"{row_id}: the id doesn't look like core-0042 (core- and four digits)")
+    hazard = row.get("hazard", "").strip()
+    if hazard.lower() not in sets.HAZARDS:
+        problems.append(f"{row_id}: hazard {hazard!r} is not one of the twelve ({', '.join(sets.HAZARDS)})")
 
     source_text = row.get("source + section", "").strip()
     source_id, section = parse_source_section(source_text, sources)
     if source_text and source_id is None:
         named = re.split("[,:]", source_text)[0].strip()
-        problems.append(f"{row_id}: source {named!r} not in {sources_name}")
+        candidates = source_candidates(named, sources)
+        if len(candidates) > 1:
+            problems.append(f"{row_id}: source {named!r} matches more than one source ({', '.join(candidates)})")
+        else:
+            problems.append(f"{row_id}: source {named!r} not in {sources_name}")
     evidence = {"source_id": source_id, "section": section} if source_id else None
 
     item["must_include"] = _must_include(row.get("must include", ""))
@@ -415,6 +433,15 @@ def _mix(values) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    """Write rows that aren't eval items as one compact JSON object per line, through a temporary file."""
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    os.replace(temporary, path)
+
+
 def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str], bad_tabs: list[str]) -> list[dict]:
     try:
         find_tab(sheet_dir, tab)
@@ -471,6 +498,11 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
     }
     if items:
         sets.write_items(out_dir / "core_qa.jsonl", items)
+    answer_key = [{"id": item["id"], "query": item["user_message"], "country": item["country"],
+                   "gold_evidence": item["gold_evidence"]} for item in items if item["gold_evidence"]]
+    if answer_key:
+        _write_jsonl(out_dir / "retrieval_gt.jsonl", answer_key)
+    report["retrieval_gt"] = len(answer_key)
 
     triage_rows = _optional_tab(sheet_dir, "triage", missing_tabs, bad_tabs)
     if triage_rows:
@@ -504,7 +536,8 @@ def _sentences(report: dict) -> list[str]:
              f"evidence located for {core['evidence_located']}, answer sentence not found for {core['evidence_missing']}; "
              f"{core['human_verified']} checked by a second person.",
              "core_qa triage mix: " + (", ".join(f"{k} {v}" for k, v in core["triage_mix"].items()) or "none") + ".",
-             "core_qa category mix: " + (", ".join(f"{k} {v}" for k, v in core["category_mix"].items()) or "none") + "."]
+             "core_qa category mix: " + (", ".join(f"{k} {v}" for k, v in core["category_mix"].items()) or "none") + ".",
+             f"retrieval_gt: {report['retrieval_gt']} queries with located evidence written."]
     if "triage" in report:
         parts = report["triage"]
         lines.append(f"triage: {parts['test']} test, {parts['train']} train and {parts['val']} val messages written.")

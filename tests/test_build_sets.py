@@ -1,5 +1,6 @@
 """Eval sets from the shared sheet's CSV exports and the cleaned source text."""
 import csv
+import json
 import pytest
 from ota.eval import build_sets, sets
 from ota.retrieval import sources as sources_module
@@ -215,3 +216,41 @@ def test_an_optional_tab_with_a_wrong_header_is_reported_and_the_rest_is_built(s
     code = build_sets.main(["--sheet", str(sheet), "--out", str(tmp_path / "out"), "--sources", str(tmp_path / "sources.yaml"),
                             "--processed", str(processed)])
     assert code == 0 and "Red flags" in capsys.readouterr().out
+
+def test_build_all_writes_the_retrieval_answer_key(sheet, srcs, tmp_path):
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    (processed / "ifrc2025.txt").write_text(IFRC_TEXT, encoding="utf-8")
+    out = tmp_path / "eval"
+    report = build_sets.build_all(sheet, out, tmp_path / "sources.yaml", processed)
+    rows = [json.loads(line) for line in (out / "retrieval_gt.jsonl").read_text(encoding="utf-8").splitlines()]
+    start = IFRC_TEXT.index("Advise")
+    assert rows == [{"id": "core-0001", "query": "Snake bit my ankle", "country": "MY",
+                     "gold_evidence": [{"source_id": "ifrc2025", "section": "Snakebites: First aid steps",
+                                        "char_start": start, "char_end": IFRC_TEXT.index("possible.") + len("possible.")}]}]
+    assert report["retrieval_gt"] == 1
+    assert build_sets.main(["--sheet", str(sheet), "--out", str(tmp_path / "again"), "--sources", str(tmp_path / "sources.yaml"),
+                            "--processed", str(processed)]) == 0
+
+def test_no_located_evidence_writes_no_retrieval_answer_key(sheet, srcs, tmp_path):
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    report = build_sets.build_all(sheet, tmp_path / "eval", tmp_path / "sources.yaml", processed)
+    assert report["retrieval_gt"] == 0 and not (tmp_path / "eval" / "retrieval_gt.jsonl").exists()
+
+def test_an_odd_id_and_an_unknown_hazard_are_kept_and_reported(srcs):
+    row = dict(ROWS[0], id="q7", hazard="Heat-illness")
+    item, problems = build_sets.parse_row(row, srcs, {})
+    assert item is not None and item["id"] == "q7" and item["hazard"] == "Heat-illness"
+    assert any(p.startswith("q7: ") and "core-0042" in p for p in problems)
+    assert any(p.startswith("q7: ") and "'Heat-illness'" in p for p in problems)
+    item, problems = build_sets.parse_row(dict(ROWS[0], hazard=" Heat Illness "), srcs, {})
+    assert not any("hazard" in p for p in problems)
+
+def test_a_source_that_matches_two_sources_says_so(srcs):
+    assert build_sets.source_candidates("Guidelines", srcs) == ["ifrc2025", "np_snakebite_2019"]
+    assert build_sets.match_source("Guidelines", srcs) is None
+    item, problems = build_sets.parse_row(dict(ROWS[0], **{"source + section": "Guidelines, Chapter 3"}), srcs, {})
+    assert item is not None
+    assert "core-0001: source 'Guidelines' matches more than one source (ifrc2025, np_snakebite_2019)" in problems
+    assert not any("not in" in p for p in problems)
