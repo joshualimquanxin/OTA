@@ -54,3 +54,6 @@ data/processed/report.json
 data/eval/sheet/
 data/judge_cache/
 data/eval/judge_check/
+
+# the scorer writes this into the hands-on example run (src/ota/eval/README.md)
+tests/fixtures/eval_run_example/metrics.json

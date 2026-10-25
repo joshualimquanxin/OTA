@@ -1,0 +1,8 @@
+decoding:
+  temperature: 0
+eval_set: core_qa
+eval_set_path: data/eval/core_qa.jsonl
+experiment: e1
+model: Qwen/Qwen3-1.7B
+seed: 42
+variant: B0 base + plain prompt

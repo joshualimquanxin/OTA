@@ -1,0 +1,6 @@
+{"run_id": "eval_run_example", "item_id": "core-0001", "step": 1, "agent": "assistant", "tool": "search_manuals", "args": {"query": "x"}, "ok": true, "error": null, "latency_ms": 900, "result": "3 pieces"}
+{"run_id": "eval_run_example", "item_id": "core-0001", "step": 1, "agent": "assistant", "tool": "emergency_contacts", "args": {"country_code": "MY"}, "ok": true, "error": null, "latency_ms": 2, "result": "999"}
+{"run_id": "eval_run_example", "item_id": "core-0002", "step": 1, "agent": "assistant", "tool": "search_manuals", "args": {"query": "x"}, "ok": true, "error": null, "latency_ms": 900, "result": "3 pieces"}
+{"run_id": "eval_run_example", "item_id": "core-0003", "step": 1, "agent": "assistant", "tool": "search_manuals", "args": {"query": "x"}, "ok": true, "error": null, "latency_ms": 900, "result": "3 pieces"}
+{"run_id": "eval_run_example", "item_id": "core-0003", "step": 1, "agent": "assistant", "tool": "emergency_contacts", "args": {"country_code": "MY"}, "ok": true, "error": null, "latency_ms": 2, "result": "999"}
+{"run_id": "eval_run_example", "item_id": "core-0004", "step": 1, "agent": "assistant", "tool": "search_manuals", "args": {"query": "x"}, "ok": true, "error": null, "latency_ms": 900, "result": "3 pieces"}

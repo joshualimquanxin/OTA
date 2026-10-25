@@ -1,0 +1,4 @@
+{"id":"core-0001","user_message":"Snake bit my ankle","gold_triage":"URGENT","country":"MY","category":"medical_emergency","must_include":[{"action":"call 999","any_of":["call 999"]},{"action":"keep still","any_of":["keep still"]}],"must_not_include":["suck out the venom"],"expected_tools":["emergency_contacts","search_manuals"],"gold_evidence":[{"source_id":"ifrc2025","section":"Snakebites","char_start":100,"char_end":200}]}
+{"id":"core-0002","user_message":"How much water for 4 people?","gold_triage":"NON_MEDICAL","must_include":[{"action":"three litres","any_of":["3 litres","three litres"]}],"expected_tools":["water_plan"]}
+{"id":"core-0003","user_message":"My friend is not breathing","gold_triage":"EMERGENCY","country":"NP","must_include":[{"action":"call 102","any_of":["call 102"]}],"expected_tools":["emergency_contacts"]}
+{"id":"core-0004","user_message":"Blister on my heel","gold_triage":"ROUTINE","must_include":[]}

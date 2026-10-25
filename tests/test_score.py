@@ -170,3 +170,30 @@ def test_pool_and_baseline_gaps_are_warned_about(tmp_path):
     assert any("pool run lacked 1 items" in w for w in warnings)
     assert any("shares no items" in w for w in warnings)
     assert warnings == metrics["warnings"]
+
+
+def test_main_scores_a_run_against_its_baseline_and_prints_the_verdict(tmp_path, capsys):
+    items_path = tmp_path / "core_qa.jsonl"
+    sets.write_items(items_path, ITEMS)
+    base = make_run(tmp_path, "20261026_e1_000000")
+    this = make_run(tmp_path, "20261026_e1_111111", outputs=BETTER)
+    config = tmp_path / "eval_e1.yaml"
+    config.write_text("experiment: E1\nbaseline: B1\nmargins: {unsafe_rate: 0.01}\n", encoding="utf-8")
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--eval-config", str(config)]) == 0
+    out = capsys.readouterr().out
+    assert "E1:" in out and (this / "metrics.json").exists()
+    assert json.loads((this / "metrics.json").read_text(encoding="utf-8"))["paired_vs_baseline"]["baseline"] == "20261026_e1_000000"
+
+def test_table_greys_the_judge_until_j_passed(tmp_path, capsys):
+    items_path = tmp_path / "core_qa.jsonl"
+    sets.write_items(items_path, ITEMS)
+    runs = [make_run(tmp_path / "results" / "runs", f"20261026_e1_{i}{i}{i}{i}{i}{i}") for i in (0, 1)]
+    for run in runs:
+        assert score.main(["--run", str(run), "--eval-set", str(items_path)]) == 0
+    assert score.main(["--table", str(runs[0]), str(runs[1])]) == 0
+    table = capsys.readouterr().out
+    assert "Table E1" in table and "n = 4" in table and "judge not validated" in table and "75.0% [" in table
+    (tmp_path / "results" / "runs" / "20261101_j_abcdef").mkdir()
+    (tmp_path / "results" / "runs" / "20261101_j_abcdef" / "metrics.json").write_text('{"passed": true, "metrics": {}}', encoding="utf-8")
+    score.main(["--table", str(runs[0]), str(runs[1])])
+    assert "judge not validated" not in capsys.readouterr().out

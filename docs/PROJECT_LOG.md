@@ -14,9 +14,10 @@ What we have done, what we will do, and why we chose each thing over the alterna
 - 24 Oct, evening: starter code for the three teammate folders. Search: the chunker (`data/sources.yaml`; sections from bookmarks, numbered or capital headings; the four sources cut: 690 IFRC pieces of 400 tokens) and meaning search with a saved index; BM25, fusion and re-ranking left as marked gaps with tests. Tools: `run_tool` with argument checks against the tool table, `emergency_contacts` and `search_manuals` finished, five stubs with reference tests from the published formulas. App: the Streamlit screen on a stand-in assistant whose demo steps are IFRC's own words. Drive source PDFs renamed by their data-card IDs.
 
 - 25 Oct: the eval harness design (`docs/superpowers/specs/2026-10-24-eval-harness-design.md`), reviewed and approved; the decisions it fixes are rows 35 to 44 below and the comment blocks in `configs/eval_e6.yaml`, `eval_e7.yaml` and `eval_j.yaml`.
+- 25 Oct: eval harness, step 1 of 5 (scoring). `python -m ota.eval.build_sets` builds the sets from the sheet's CSV exports; `python -m ota.eval.score --run <run folder>` turns a run folder into `metrics.json` (rates and means with 95% intervals, the paired difference against a baseline, the failure causes, the pre-registered verdict) and `--table` prints the results table. A run folder scored by hand shows up in the console in its own format; `src/ota/eval/README.md` has a two-command try-out on a committed example.
 
 **In progress**
-- The eval harness, step 1 of 5: statistics, the per-answer checks, the set builder from the sheet's CSV exports, and the scorer that writes `metrics.json`. Then the assistant loop and the generation job (step 2), the real sets and the judge (step 3), B0 and B1 answers and the judge-check sheets (step 4, Sat 31), J, robustness and E3 (step 5).
+- The eval harness, step 2 of 5: the assistant loop and the generation job (`--generate-only` on the cluster). Then the real sets and the judge (step 3), B0 and B1 answers and the judge-check sheets (step 4, Sat 31), J, robustness and E3 (step 5).
 
 **Next, in order (Joshua)**
 

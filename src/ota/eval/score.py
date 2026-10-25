@@ -10,13 +10,17 @@ into ``outputs.jsonl``.
 
 It only assembles: the checks live in ``ota.eval.checks`` and the statistics in
 ``ota.eval.stats``. Later steps add the paired comparison against a baseline,
-pooling over runs, the verdict, the results table and the command line.
+pooling over runs and the verdict. It is also the command line:
+``python -m ota.eval.score --run <run folder> ...`` scores one run and
+``--table <run folders>`` prints the results table (``ota.eval.table``).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +32,8 @@ from ota import runs
 from ota.agent.prompt import LABELS
 from ota.eval import checks, sets, stats
 from ota.eval.checks import ItemScores
+from ota.eval.table import JUDGE_KEYS, TABLE_COLUMNS, judge_validated, render_table  # noqa: F401  (also reachable as score.X)
+from ota.guardrails.unsafe import read_never_say
 
 SCHEMA = "ota.metrics/v1"
 SEED = 42
@@ -366,18 +372,20 @@ def pool_escalation(scores: list[ItemScores], pool_scores: list[ItemScores],
 
 def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
                   eval_config: dict | None = None, baseline: Run | None = None,
-                  pool: Run | None = None, pool_items: list[dict] | None = None) -> tuple[dict, list[str]]:
+                  pool: Run | None = None, pool_items: list[dict] | None = None,
+                  scored: tuple[list[ItemScores], list[str]] | None = None) -> tuple[dict, list[str]]:
     """The ``metrics.json`` dict for a run, and its warnings (also inside the dict).
 
     ``eval_config`` (the margins and targets of ``configs/eval_<exp>.yaml``) is
     used by ``verdict``, not here. With ``baseline``, the baseline's outputs are
     scored on the same items and the paired difference is added. With ``pool``
     (a second run, scored on ``pool_items``), ``escalation_recall`` covers the
-    red-flag items of both runs.
+    red-flag items of both runs. ``scored`` is the result of ``score_items`` for this
+    run when the caller already has it, so the answers are not checked twice.
     """
     if pool is not None and pool_items is None:
         raise ScoreError("pool needs pool_items, the items the pool run answered")
-    scores, missing = score_items(items, run, never_say)
+    scores, missing = scored if scored is not None else score_items(items, run, never_say)
     kind_counts = Counter({**sets.DEFAULTS, **item}["kind"] for item in items if item["id"] in run.outputs)
     warnings = _warnings(run, missing, scores)
     config = run.config
@@ -535,3 +543,84 @@ def verdict(metrics: dict, eval_config: dict) -> str:
         return f"{head}, but {' and '.join(reasons)}: do not keep."
 
     return f"{experiment}: {', '.join(inside + outside)}: " + ("not non-inferior." if outside else "non-inferior.")
+
+
+# --------------------------------------------------------------------- the command line
+DEFAULT_NEVER_SAY = Path("data/eval/never_say.jsonl")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m ota.eval.score",
+                                     description="Score a run folder into metrics.json, or print the results table.")
+    parser.add_argument("--run", type=Path, help="the run folder to score")
+    parser.add_argument("--baseline", type=Path, help="the baseline's run folder, for the paired comparison")
+    parser.add_argument("--pool", type=Path, help="a second run whose red-flag items are pooled into escalation recall")
+    parser.add_argument("--pool-set", type=Path, help="the eval set the pool run answered (default: its config's eval_set_path)")
+    parser.add_argument("--eval-set", type=Path, help="the eval set (default: the run config's eval_set_path)")
+    parser.add_argument("--eval-config", type=Path, help="configs/eval_<exp>.yaml, for the verdict")
+    parser.add_argument("--never-say", type=Path, help=f"the never-say patterns (default: {DEFAULT_NEVER_SAY} if it exists)")
+    parser.add_argument("--table", type=Path, nargs="+", metavar="DIR", help="print the results table for these run folders")
+    return parser
+
+
+def _set_path(explicit: Path | None, run: Run) -> Path:
+    path = explicit or (Path(run.config["eval_set_path"]) if run.config.get("eval_set_path") else None)
+    if path is None:
+        raise ScoreError(f"{run.run_dir}: no eval set given and config.yaml has no eval_set_path")
+    return path
+
+
+def _print_table(folders: list[Path]) -> int:
+    files = []
+    for folder in folders:
+        if not (folder / runs.METRICS).is_file():
+            raise ScoreError(f"{folder}: metrics.json is missing; score the run first")
+        files.append(folder / runs.METRICS)
+    print(render_table(files, judge_ok=judge_validated(folders[0].resolve().parent)))
+    return 0
+
+
+def _score_run(args: argparse.Namespace) -> int:
+    run = load_run(args.run)
+    items = sets.read_items(_set_path(args.eval_set, run))
+    never_say_path = args.never_say or (DEFAULT_NEVER_SAY if DEFAULT_NEVER_SAY.is_file() else None)
+    never_say = read_never_say(never_say_path) if never_say_path else []
+    baseline = load_run(args.baseline) if args.baseline else None
+    pool = load_run(args.pool) if args.pool else None
+    pool_items = sets.read_items(_set_path(args.pool_set, pool)) if pool else None
+    eval_config = None
+    if args.eval_config:
+        try:
+            eval_config = yaml.safe_load(args.eval_config.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as err:
+            raise ScoreError(f"{args.eval_config}: can't read the eval config ({err})") from None
+        if not isinstance(eval_config, dict):
+            raise ScoreError(f"{args.eval_config}: the eval config must hold a mapping")
+
+    scored = score_items(items, run, never_say)
+    metrics, warnings = build_metrics(run, items, never_say=never_say, eval_config=eval_config, baseline=baseline,
+                                      pool=pool, pool_items=pool_items, scored=scored)
+    update_outputs(run, scored[0])
+    path = write(run, metrics)
+    print(f"Wrote {path} ({metrics['n']} items scored).")
+    for warning in warnings:
+        print(f"Warning: {warning}")
+    print(verdict(metrics, eval_config) if eval_config is not None else "No --eval-config given, so no verdict was computed.")
+    return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command; returns 0, or 2 (with a plain sentence on stderr) when a file is missing or wrong."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if bool(args.run) == bool(args.table):
+        parser.error("give either --run DIR or --table DIR [DIR ...]")
+    try:
+        return _print_table(args.table) if args.table else _score_run(args)
+    except (ScoreError, sets.SetError, OSError, ValueError) as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
