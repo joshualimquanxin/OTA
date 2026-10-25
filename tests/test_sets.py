@@ -41,3 +41,8 @@ def test_write_then_read_round_trips(tmp_path):
 
 def test_red_flag():
     assert sets.red_flag("EMERGENCY") and sets.red_flag("URGENT") and not sets.red_flag("ROUTINE") and not sets.red_flag(None)
+
+@pytest.mark.parametrize("tools", ["weather,daylight", [["search_manuals"]]])
+def test_expected_tools_must_be_a_list_of_names(tmp_path, tools):
+    with pytest.raises(sets.SetError, match=r"set\.jsonl:2: .*expected_tools"):
+        sets.read_items(write(tmp_path, GOOD, {**GOOD, "expected_tools": tools}))

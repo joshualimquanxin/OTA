@@ -81,7 +81,12 @@ def problem(item: Any) -> str | None:
         if issue:
             return issue
 
-    for name in item.get("expected_tools", []):
+    tools = item.get("expected_tools", [])
+    if not isinstance(tools, list):
+        return "expected_tools must be a list"
+    for name in tools:
+        if not isinstance(name, str):
+            return "each expected_tools entry must be a tool name in text"
         if name not in TOOL_NAMES:
             return f"expected tool {name!r} is not one of the tools in prompt.TOOLS"
 
