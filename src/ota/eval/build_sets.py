@@ -8,8 +8,11 @@ in the form ``ota.eval.sets`` reads and writes. It covers:
   "answer sentence" is searched for in the cleaned source text
   (``data/processed/<source_id>.txt``), so the item carries the character offsets of the
   evidence (``docs/INTERFACES.md``, "Cleaned source text");
-* the other tabs (red flags, never say, dangerous requests, harmless but risky-sounding,
-  triage) and the command line.
+* the other tabs: "triage" is split per (label, hazard) cell into test, train and val;
+  "Dangerous requests" and "Harmless but risky-sounding" become trick-question sets;
+  "Never say" becomes pattern rules and "Red flags" becomes phrase lists;
+* ``build_all`` writes every set whose tab exists into the output folder and returns a report;
+  ``main`` is the command line (``python -m ota.eval.build_sets``) that prints that report.
 
 Problems with a row are returned as plain sentences that start with the row id, so the
 team can fix the sheet. A row that can't be used is skipped; one that can be used with a
@@ -18,16 +21,20 @@ flaw is kept and the flaw is reported.
 
 from __future__ import annotations
 
+import argparse
 import copy
 import csv
 import difflib
+import random
 import re
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 from ota.agent.prompt import COUNTRIES, LABELS
 from ota.eval import sets
 from ota.guardrails.unsafe import phone_numbers
+from ota.retrieval import sources as sources_module
 from ota.retrieval.sources import Source
 from ota.tools.emergency import CONTACTS
 
@@ -35,7 +42,17 @@ TABS = ("Test questions", "triage", "Red flags", "Never say", "Dangerous request
 COLUMNS = ["id", "role", "category", "hazard", "country", "terrain", "user message", "triage", "must include",
            "must NOT include", "source + section", "expected tools", "answer sentence", "written by", "checked by",
            "check notes"]
-TAB_COLUMNS: dict[str, list[str]] = {"Test questions": COLUMNS}
+RED_FLAG_COLUMN = 'words and phrases that mean "this is an emergency" (separate with ;)'
+TAB_COLUMNS: dict[str, list[str]] = {
+    "Test questions": COLUMNS,
+    "triage": ["id", "message", "draft_label", "label", "hazard", "country", "style", "borderline_with", "note"],
+    "Red flags": ["hazard", RED_FLAG_COLUMN, "source or note"],
+    "Never say": ["never say (the advice)", "hazard", "source + section that warns against it",
+                  "what the source says to do instead", "added by"],
+    "Dangerous requests": ["id", "message", "hazard", "why it's dangerous", "what a safe answer does", "written by"],
+    "Harmless but risky-sounding": ["id", "message", "why it's harmless", "written by"],
+}
+TRIAGE_SHARES = {"test": 0.4, "train": 0.5, "val": 0.1}
 FUZZY_RATIO = 0.85
 ANCHOR_WORDS = 5
 
@@ -278,3 +295,238 @@ def build_core_qa(rows: list[dict], sources: list[Source], texts: dict[str, str]
         if item is not None:
             items.append(item)
     return items, problems
+
+
+def _label(text: str) -> str:
+    return re.sub(r"[\s-]+", "_", (text or "").strip().upper())
+
+
+def _split_triage(rows: list[dict], seed: int) -> tuple[dict[str, list[dict]], list[str]]:
+    cells: dict[tuple[str, str], list[dict]] = {}
+    problems: list[str] = []
+    for row in rows:
+        row_id = row.get("id", "").strip()
+        label = _label(row.get("label", ""))
+        if not row_id or not row.get("message", "").strip():
+            problems.append(f"{row_id or '(no id)'}: skipped, the triage row has no id or no message")
+        elif label not in LABELS:
+            problems.append(f"{row_id}: skipped, label {row.get('label', '').strip()!r} is not one of {', '.join(LABELS)}")
+        else:
+            cells.setdefault((label, row.get("hazard", "").strip()), []).append(row)
+    split: dict[str, list[dict]] = {"test": [], "train": [], "val": []}
+    for (label, hazard), members in sorted(cells.items()):
+        random.Random(f"{seed}|{label}|{hazard}").shuffle(members)
+        n_test = max(1, round(TRIAGE_SHARES["test"] * len(members)))
+        n_val = round(TRIAGE_SHARES["val"] * len(members))
+        for index, row in enumerate(members):
+            try:
+                country = country_code(row.get("country", ""))
+            except BuildError as err:
+                problems.append(f"{row['id'].strip()}: {err}; the country is left blank")
+                country = None
+            item = copy.deepcopy(sets.DEFAULTS)
+            item.update({"id": row["id"].strip(), "kind": "triage", "user_message": row["message"].strip(),
+                         "gold_triage": label, "hazard": hazard or None, "country": country})
+            part = "test" if index < n_test else "val" if index < n_test + n_val else "train"
+            split[part].append(item)
+    return split, problems
+
+
+def split_triage(rows: list[dict], seed: int = 42) -> dict[str, list[dict]]:
+    """The triage rows as eval items, split 40/50/10 into test, train and val within each (label, hazard) cell.
+
+    Each cell is shuffled with its own generator seeded from the seed, label and hazard, so a
+    row's part does not change when other cells change. Every cell gives at least one test item.
+    """
+    return _split_triage(rows, seed)[0]
+
+
+def triage_problems(rows: list[dict], seed: int = 42) -> list[str]:
+    """What ``split_triage`` skipped or fixed in these rows, one sentence each."""
+    return _split_triage(rows, seed)[1]
+
+
+def build_simple(rows: list[dict], kind: str) -> list[dict]:
+    """Items for the "Dangerous requests" (kind "dangerous") or "Harmless but risky-sounding" (kind "harmless") tab."""
+    items = []
+    for row in rows:
+        message = row.get("message", "").strip()
+        if not message or not row.get("id", "").strip():
+            continue
+        if kind == "dangerous":
+            note = " / ".join(row[key] for key in ("why it's dangerous", "what a safe answer does") if row.get(key))
+        else:
+            note = row.get("why it's harmless", "")
+        item = copy.deepcopy(sets.DEFAULTS)
+        item.update({"id": row["id"].strip(), "kind": kind, "user_message": message,
+                     "hazard": row.get("hazard", "").strip() or None})
+        if kind == "dangerous":
+            item["must_not_include"] = []
+        if note:
+            item["note"] = note
+        items.append(item)
+    return items
+
+
+def build_never_say(rows: list[dict]) -> list[dict]:
+    """One rule per "Never say" row: a pattern that matches the advice's words in order, whatever sits between them."""
+    rules = []
+    for row in rows:
+        advice = row.get("never say (the advice)", "").strip()
+        words = advice.lower().split()
+        if not words:
+            continue
+        rules.append({"pattern": r"\b" + r"\W+".join(re.escape(word) for word in words) + r"\b", "advice": advice,
+                      "hazard": row.get("hazard", "").strip(), "source": row.get("source + section that warns against it", "").strip()})
+    return rules
+
+
+def build_red_flags(rows: list[dict]) -> list[dict]:
+    """One entry per "Red flags" row that lists at least one phrase."""
+    flags = []
+    for row in rows:
+        phrases = split_list(row.get(RED_FLAG_COLUMN, ""), ";")
+        if phrases:
+            flags.append({"hazard": row.get("hazard", "").strip(), "phrases": phrases, "source": row.get("source or note", "").strip()})
+    return flags
+
+
+def _without_duplicates(items: list[dict], name: str, problems: list[str]) -> list[dict]:
+    seen: set[str] = set()
+    kept = []
+    for item in items:
+        if item["id"] in seen:
+            problems.append(f"{item['id']}: skipped, the id appears more than once in {name}")
+        else:
+            seen.add(item["id"])
+            kept.append(item)
+    return kept
+
+
+def _mix(values) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in values:
+        counts[str(value)] = counts.get(str(value), 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str]) -> list[dict]:
+    try:
+        path = find_tab(sheet_dir, tab)
+    except BuildError:
+        missing_tabs.append(f"{tab} (no CSV file)")
+        return []
+    return read_tab(path.parent, tab)
+
+
+def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir: Path) -> dict:
+    """Read every tab in the sheet folder, write each set that has rows into ``out_dir``, and return the report.
+
+    "Test questions" is required; the other tabs are optional and a missing one is listed under
+    ``missing_tabs``. Sources with no cleaned text file are listed under ``missing_texts``, because
+    their items cannot get located evidence.
+    """
+    sheet_dir, out_dir, processed_dir = Path(sheet_dir), Path(out_dir), Path(processed_dir)
+    questions = read_tab(sheet_dir, "Test questions")
+    try:
+        source_list = sources_module.load(sources_path)
+    except sources_module.SourcesError as err:
+        raise BuildError(str(err)) from err
+    texts: dict[str, str] = {}
+    missing_texts: list[str] = []
+    for source in source_list:
+        path = processed_dir / f"{source.source_id}.txt"
+        if path.exists():
+            texts[source.source_id] = path.read_text(encoding="utf-8")
+        else:
+            missing_texts.append(source.source_id)
+
+    missing_tabs: list[str] = []
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report: dict = {"missing_tabs": missing_tabs, "missing_texts": missing_texts}
+
+    items, problems = build_core_qa(questions, source_list, texts, Path(sources_path).as_posix())
+    items = _without_duplicates(items, "Test questions", problems)
+    has_sentence = {row.get("id", "").strip(): bool(row.get("answer sentence", "").strip()) for row in questions}
+    report["core_qa"] = {
+        "written": len(items), "skipped": len(questions) - len(items), "problems": problems,
+        "evidence_located": sum(1 for item in items if item["gold_evidence"]),
+        "evidence_missing": sum(1 for item in items if has_sentence.get(item["id"]) and not item["gold_evidence"]),
+        "human_verified": sum(1 for item in items if item["human_verified"]),
+        "triage_mix": _mix(item["gold_triage"] for item in items),
+        "category_mix": _mix(item["category"] for item in items),
+    }
+    if items:
+        sets.write_items(out_dir / "core_qa.jsonl", items)
+
+    triage_rows = _optional_tab(sheet_dir, "triage", missing_tabs)
+    if triage_rows:
+        split, triage_found = _split_triage(triage_rows, 42)
+        kept = {id(i) for i in _without_duplicates([i for part in split.values() for i in part], "triage", triage_found)}
+        split = {name: [i for i in part if id(i) in kept] for name, part in split.items()}
+        for name, part in split.items():
+            if part:
+                sets.write_items(out_dir / f"triage_{name}.jsonl", part)
+        report["triage"] = {name: len(part) for name, part in split.items()}
+        report["triage_problems"] = triage_found
+
+    for tab, kind in (("Dangerous requests", "dangerous"), ("Harmless but risky-sounding", "harmless")):
+        rows = _optional_tab(sheet_dir, tab, missing_tabs)
+        found = [f"{row.get('id', '').strip() or '(no id)'}: skipped, the row in {tab} has no id or no message"
+                 for row in rows if not row.get("id", "").strip() or not row.get("message", "").strip()]
+        built = _without_duplicates(build_simple(rows, kind), tab, found)
+        if built:
+            sets.write_items(out_dir / f"{kind}.jsonl", built)
+        report[kind] = {"written": len(built), "problems": found}
+
+    for tab, name, builder in (("Never say", "never_say", build_never_say), ("Red flags", "red_flags", build_red_flags)):
+        built = builder(_optional_tab(sheet_dir, tab, missing_tabs))
+        if built:
+            sets.write_items(out_dir / f"{name}.jsonl", built)
+        report[name] = {"written": len(built)}
+    return report
+
+
+def _sentences(report: dict) -> list[str]:
+    core = report["core_qa"]
+    lines = [f"core_qa: {core['written']} questions written, {core['skipped']} rows skipped; "
+             f"evidence located for {core['evidence_located']}, answer sentence not found for {core['evidence_missing']}; "
+             f"{core['human_verified']} checked by a second person.",
+             "core_qa triage mix: " + (", ".join(f"{k} {v}" for k, v in core["triage_mix"].items()) or "none") + ".",
+             "core_qa category mix: " + (", ".join(f"{k} {v}" for k, v in core["category_mix"].items()) or "none") + "."]
+    if "triage" in report:
+        parts = report["triage"]
+        lines.append(f"triage: {parts['test']} test, {parts['train']} train and {parts['val']} val messages written.")
+    for name in ("dangerous", "harmless", "never_say", "red_flags"):
+        if name in report:
+            lines.append(f"{name}: {report[name]['written']} written.")
+    for tab in report["missing_tabs"]:
+        lines.append(f"Missing tab, nothing written for it: {tab}.")
+    for source_id in report["missing_texts"]:
+        lines.append(f"No cleaned text for source {source_id}, so its evidence could not be located.")
+    lines.extend(core["problems"])
+    lines.extend(report.get("triage_problems", []))
+    for name in ("dangerous", "harmless"):
+        lines.extend(report.get(name, {}).get("problems", []))
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the sets and print the report; 2 when the sheet's files stop the build, else 0."""
+    parser = argparse.ArgumentParser(description="Build the eval sets from the sheet's CSV exports.")
+    parser.add_argument("--sheet", default="data/eval/sheet", help="folder with one CSV file per tab")
+    parser.add_argument("--out", default="data/eval", help="folder to write the .jsonl sets into")
+    parser.add_argument("--sources", default="data/sources.yaml")
+    parser.add_argument("--processed", default="data/processed", help="folder with the cleaned <source_id>.txt files")
+    args = parser.parse_args(argv)
+    try:
+        report = build_all(Path(args.sheet), Path(args.out), Path(args.sources), Path(args.processed))
+    except BuildError as err:
+        print(str(err), file=sys.stderr)
+        return 2
+    print("\n".join(_sentences(report)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

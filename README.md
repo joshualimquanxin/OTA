@@ -69,6 +69,7 @@ python -m ota.training.draft_triage --config configs/triage_drafts.yaml   # the 
 python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 5   # SFT conversations, trial run (needs the pieces)
 python -m ota.retrieval.chunk --raw "G:\My Drive\IS469 G2T1 OTA\sources"   # cut the sources into pieces, data/processed/
 python -m ota.retrieval.search "snake bit my ankle" --country MY            # search the pieces
+python -m ota.eval.build_sets --sheet data/eval/sheet   # the eval sets from the sheet's CSV exports (File > Download > CSV, one tab at a time)
 python -m ota.tools emergency_contacts country_code=NP                     # run one tool
 streamlit run src/ota/app/ui.py                                            # the app screen (run from the repo root)
 ```
