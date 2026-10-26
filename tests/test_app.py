@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from ota.agent import prompt
-from ota.app import demo, render
+from ota.app import demo, places, render
 
 REPO = Path(__file__).resolve().parents[1]
 EMERGENCY = "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."
@@ -91,6 +91,14 @@ def test_the_example_card_follows_the_template_and_takes_the_local_number():
     assert set(demo.EXAMPLE_CARD) == {"title", "use_when", "do_now", "do_not", "call", "source"}
     text = render.card_markdown(demo.EXAMPLE_CARD, number="999")
     assert "Snakebite" in text and "999" in text and "Do NOT" in text and "IFRC" in text
+    assert not render.card_markdown(demo.EXAMPLE_CARD, "999", heading=False).startswith("### ")
+
+
+def test_a_country_with_one_number_has_no_also_line():
+    from ota.tools.emergency import emergency_contacts
+
+    assert render.numbers_markdown(emergency_contacts("MY")).splitlines()[:2] == [
+        "### Call 999 (police, ambulance and fire)", "Malaysia"]
 
 
 # --------------------------------------------------------------------- the screen
@@ -139,3 +147,157 @@ def test_the_clock_reaches_the_trip_details_line():
 
     line = prompt.trip_line(with_clock({"country": "JP"}, now=datetime(2026, 7, 3, 9, 0)))
     assert line == "Trip details: Japan (JP), date 2026-07-03, local time 09:00."
+
+
+# --------------------------------------------------------------------- T3: the five items (Nixon)
+def _app():
+    from streamlit.testing.v1 import AppTest
+
+    return AppTest.from_file(str(REPO / "src" / "ota" / "app" / "ui.py"), default_timeout=60).run()
+
+
+def test_the_trip_form_leaves_out_empty_fields():
+    from ota.app.profile import from_form
+
+    form = {"country": "NP", "region": " ", "terrain": "alpine trail", "altitude_m": 3000, "group_size": None,
+            "lat": 28.4, "lon": 83.8}
+    assert from_form(form) == {"country": "NP", "terrain": "alpine trail", "altitude_m": 3000, "lat": 28.4, "lon": 83.8}
+    assert from_form({"country": "", "region": "", "lat": None, "lon": None}) == {}  # no Trip details line
+
+
+def test_the_trip_form_sends_lat_and_lon_together_or_not_at_all():
+    from ota.app.profile import from_form
+
+    assert from_form({"country": "NP", "lat": 28.4, "lon": None}) == {"country": "NP"}
+    assert from_form({"lat": 0.0, "lon": 0.0}) == {"lat": 0.0, "lon": 0.0}  # zero is a place, not an empty field
+
+
+def test_the_filled_in_form_reaches_the_assistant(monkeypatch):
+    from ota.agent import prompt as prompt_module
+
+    seen = []
+    monkeypatch.setattr(demo.DemoAssistant, "answer", lambda self, text, profile=None: seen.append(profile) or
+                        demo.DemoAssistant._answer("ROUTINE", ["x"], [], [], evacuate=None))
+    app = _app()
+    app.selectbox(key="country").set_value("NP").run()
+    app.selectbox(key="place").set_value("Ghorepani / Poon Hill")
+    app.selectbox(key="terrain").set_value("alpine trail")
+    for key, value in (("altitude_m", 3000), ("group_size", 4)):
+        app.number_input(key=key).set_value(value)
+    app.text_input(key="time").set_value("7:30")
+    app.run()
+    app.chat_input[0].set_value("blister on my heel").run()
+    assert not app.exception
+    line = prompt_module.trip_line(seen[-1])
+    assert line.startswith("Trip details: Nepal (NP), Ghorepani / Poon Hill, alpine trail at about 3,000 m, "
+                           "lat 28.40 lon 83.70, group of 4, date ")
+    assert line.endswith(", local time 07:30.")  # the typed time wins over the laptop's clock
+
+
+def test_somewhere_else_takes_typed_coordinates(monkeypatch):
+    seen = []
+    monkeypatch.setattr(demo.DemoAssistant, "answer", lambda self, text, profile=None: seen.append(profile) or
+                        demo.DemoAssistant._answer("ROUTINE", ["x"], [], [], evacuate=None))
+    app = _app()
+    app.selectbox(key="country").set_value("NP").run()
+    app.selectbox(key="place").set_value(places.OTHER).run()
+    app.text_input(key="region").set_value("Mardi Himal")
+    app.number_input(key="lat").set_value(28.45)
+    app.run()
+    assert app.warning and "both latitude and longitude" in app.warning[0].value
+    app.number_input(key="lon").set_value(83.9).run()
+    assert not app.warning
+    app.chat_input[0].set_value("blister").run()
+    assert {k: seen[-1][k] for k in ("region", "lat", "lon")} == {"region": "Mardi Himal", "lat": 28.45, "lon": 83.9}
+
+
+def test_changing_country_clears_the_place():
+    app = _app()
+    app.selectbox(key="country").set_value("JP").run()
+    app.selectbox(key="place").set_value("Kamikochi").run()
+    app.selectbox(key="country").set_value("MY").run()
+    assert not app.exception
+    assert app.selectbox(key="place").value is None
+    assert "Kinabalu Park" in app.selectbox(key="place").options
+
+
+@pytest.mark.parametrize("typed, kept", [("16:05", "16:05"), ("7:30", "07:30"), ("07.30", "07:30"),
+                                         ("25:00", None), ("4pm", None), ("", None)])
+def test_a_typed_time_is_kept_only_when_it_is_a_time(typed, kept):
+    from ota.app.profile import from_form
+
+    assert from_form({"time": typed}).get("time") == kept
+
+
+# Rough boxes around each country: a place outside its box has a typo in its coordinates.
+BOXES = {"NP": (26.3, 30.5, 80.0, 88.3), "MY": (0.8, 7.5, 99.6, 119.3), "JP": (24.0, 45.6, 122.9, 146.0)}
+
+
+@pytest.mark.parametrize("country", sorted(places.PLACES))
+def test_every_place_is_inside_its_country(country):
+    south, north, west, east = BOXES[country]
+    for name, (lat, lon) in places.PLACES[country].items():
+        assert south <= lat <= north and west <= lon <= east, name
+
+
+def test_the_emergency_button_shows_the_cards_with_the_trip_countrys_number():
+    app = _app()
+    assert [b.label for b in app.button] == ["🚨 Emergency"]
+    app.selectbox(key="country").set_value("NP").run()
+    app.button[0].click().run()
+    assert not app.exception
+    numbers = app.error[0].value
+    assert numbers.startswith("### Call 102 (ambulance)\n")  # the number to call first, in large type
+    assert "police **100**" in numbers and "tourist police **1144**" in numbers and "fire **101**" in numbers
+    assert "Snakebite" in [e.label for e in app.expander]
+    card = next(m.value for m in app.markdown if m.value.startswith("*Use when:*"))  # the title isn't repeated
+    assert "**Call:** 102 (ambulance)" in card and "Do NOT" in card
+    app.button[0].click().run()  # Close
+    assert [b.label for b in app.button] == ["🚨 Emergency"]
+
+
+def test_without_a_country_the_cards_say_to_call_the_local_number():
+    app = _app()
+    app.button[0].click().run()
+    assert "local emergency number" in app.error[0].value
+    assert any("**Call:** your local emergency number" in m.value for m in app.markdown)
+
+
+def test_the_screen_says_it_is_offline():
+    app = _app()
+    assert any("badge[" in m.value and "no network" in m.value for m in app.markdown)
+
+
+def test_sources_show_title_and_section_instead_of_the_chunk_id():
+    pieces = {"ifrc2025_s05_c03": {"title": "IFRC Guidelines 2025", "section": "Snakebites: First aid steps"}}
+    text = render.answer_markdown({**ANSWER, "citations": ["ifrc2025_s05_c03", "ifrc2025_s05_c03", "who_x"]}, pieces)
+    assert "- IFRC Guidelines 2025, Snakebites: First aid steps" in text
+    assert "ifrc2025_s05_c03" not in text
+    assert "- who_x" in text  # not a known piece: shown as it is
+    assert text.count("Snakebites") == 1  # cited twice, listed once
+
+
+def test_the_source_lookup_reads_the_pieces_file(tmp_path):
+    import json
+
+    from ota.app import sources
+
+    path = tmp_path / "chunks_400.jsonl"
+    piece = {"chunk_id": "c1", "source_id": "ifrc2025", "title": "T", "section": "Burns: Steps", "char_start": 0,
+             "char_end": 9, "country": None, "text": "…"}
+    path.write_text(json.dumps(piece) + "\n", encoding="utf-8")
+    assert sources.lookup(["c1", "c2"], path) == {"c1": {"title": "T", "section": "Burns: Steps"}}
+    assert sources.lookup(["c1"], tmp_path / "missing.jsonl") == {}  # no pieces on this laptop: bare ids
+
+
+def test_the_casualty_report_is_plain_lines_with_the_sms_first():
+    report = {"time_of_incident": "14:05", "mechanism": "fall 3 m", "injuries_or_illness": "broken lower leg",
+              "signs": {"conscious": "alert", "breathing": "unknown", "notes": ""}, "treatment_given": ["splint"],
+              "location": {"description": "below the pass", "lat": 28.4, "lon": 83.8}, "group_size": 4, "needs": ""}
+    text = render.report_text({"report": report, "text": "14:05 fall 3 m; broken lower leg"})
+    assert text.splitlines()[0] == "14:05 fall 3 m; broken lower leg"
+    assert "Signs: conscious alert, breathing unknown" in text
+    assert "Location: below the pass (GPS 28.40000, 83.80000)" in text
+    assert "Needs" not in text and "{" not in text
+    shown = render.answer_markdown({**ANSWER, "casualty_report": report})
+    assert "```\nTime: 14:05\n" in shown  # in a code block: Streamlit gives it a copy button
