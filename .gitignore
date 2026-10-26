@@ -57,3 +57,7 @@ data/eval/judge_check/
 
 # the scorer writes this into the hands-on example run (src/ota/eval/README.md)
 tests/fixtures/eval_run_example/metrics.json
+
+# drafted test questions (imported into the shared sheet, then checked there) and Claude's saved replies
+data/eval/drafts/
+data/draft_cache/

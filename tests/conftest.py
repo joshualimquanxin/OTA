@@ -111,3 +111,31 @@ class FakeGroq:
         message = SimpleNamespace(content=json.dumps(self.reply(request)))
         return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)],
                                usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
+
+
+class FakeAnthropic:
+    """Stands in for ``anthropic.Anthropic``. Each request to ``beta.messages.create`` is
+    answered with ``reply(request)`` sent back as JSON text, after an empty thinking block;
+    a reply of None is a declined request (stop reason "refusal", no content). Every request
+    is kept in ``requests``."""
+
+    def __init__(self, reply, served_by=None):
+        from types import SimpleNamespace
+
+        self.reply, self.served_by = reply, served_by
+        self.requests: list[dict] = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **request):
+        import json
+        from types import SimpleNamespace
+
+        self.requests.append(request)
+        answer = self.reply(request)
+        usage = SimpleNamespace(input_tokens=3000, output_tokens=1500, cache_creation_input_tokens=0,
+                                cache_read_input_tokens=0)
+        model = self.served_by or request["model"]
+        if answer is None:
+            return SimpleNamespace(content=[], stop_reason="refusal", model=model, usage=usage)
+        content = [SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(answer))]
+        return SimpleNamespace(content=content, stop_reason="end_turn", model=model, usage=usage)

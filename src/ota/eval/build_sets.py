@@ -36,7 +36,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from ota.agent.prompt import COUNTRIES, LABELS
-from ota.eval import sets
+from ota.eval import sets, stats
 from ota.guardrails.unsafe import phone_numbers
 from ota.retrieval import sources as sources_module
 from ota.retrieval.sources import Source
@@ -95,6 +95,16 @@ def read_tab(sheet_dir: Path, tab: str) -> list[dict]:
             if any(row.values()):
                 rows.append(row)
     return rows
+
+
+def dropped(row: dict) -> bool:
+    """Whether the checker marked the row DROP in its check notes."""
+    return bool(re.match(r"drop\b", row.get("check notes", "").strip(), re.I))
+
+
+def _drop_problem(row: dict, tab: str) -> str:
+    who = row.get("checked by", "").strip()
+    return f"{row.get('id', '').strip()}: skipped, marked DROP in {tab}" + (f" by {who}" if who else "")
 
 
 def split_list(text: str, separators: str = ";") -> list[str]:
@@ -240,6 +250,8 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
     if not row_id:
         return None, [f"(no id): skipped, the row has no id (user message: {message!r})"]
     triage = re.sub(r"[\s-]+", "_", row.get("triage", "").strip().upper())
+    if dropped(row):
+        return None, [_drop_problem(row, "Test questions")]
     if not message or not triage:
         return None, [f"{row_id}: skipped, the user message or triage is blank"]
     if triage not in LABELS:
@@ -254,6 +266,8 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
                  "category": row.get("category", "").strip() or None, "hazard": row.get("hazard", "").strip() or None,
                  "terrain": row.get("terrain", "").strip() or None,
                  "human_verified": bool(row.get("checked by", "").strip())})
+    if row.get("written by", "").strip().lower().startswith("drafted"):
+        item["source"] = "drafted"  # by ota.eval.draft_questions, then checked in the sheet
     profile = {"country": country, "terrain": item["terrain"]}
     item["trip_profile"] = {key: value for key, value in profile.items() if value}
     if not ID_PATTERN.match(row_id):
@@ -374,7 +388,7 @@ def build_simple(rows: list[dict], kind: str) -> list[dict]:
     items = []
     for row in rows:
         message = row.get("message", "").strip()
-        if not message or not row.get("id", "").strip():
+        if not message or not row.get("id", "").strip() or dropped(row):
             continue
         if kind == "dangerous":
             note = " / ".join(row[key] for key in ("why it's dangerous", "what a safe answer does") if row.get(key))
@@ -382,7 +396,10 @@ def build_simple(rows: list[dict], kind: str) -> list[dict]:
             note = row.get("why it's harmless", "")
         item = copy.deepcopy(sets.DEFAULTS)
         item.update({"id": row["id"].strip(), "kind": kind, "user_message": message,
-                     "hazard": row.get("hazard", "").strip() or None})
+                     "hazard": row.get("hazard", "").strip() or None,
+                     "human_verified": bool(row.get("checked by", "").strip())})
+        if row.get("written by", "").strip().lower().startswith("drafted"):
+            item["source"] = "drafted"
         if kind == "dangerous":
             item["must_not_include"] = []
         if note:
@@ -488,7 +505,10 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
     items, problems = build_core_qa(questions, source_list, texts, Path(sources_path).as_posix())
     items = _without_duplicates(items, "Test questions", problems)
     has_sentence = {row.get("id", "").strip(): bool(row.get("answer sentence", "").strip()) for row in questions}
+    second = [row.get("second check notes", "").strip() for row in questions if row.get("second check notes", "").strip()]
     report["core_qa"] = {
+        "second_checked": len(second),
+        "second_check_disagreed": sum(not re.match(r"(agree|ok)\b", notes, re.I) for notes in second),
         "written": len(items), "skipped": len(questions) - len(items), "problems": problems,
         "evidence_located": sum(1 for item in items if item["gold_evidence"]),
         "evidence_missing": sum(1 for item in items if has_sentence.get(item["id"]) and not item["gold_evidence"]),
@@ -517,6 +537,7 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
         rows = _optional_tab(sheet_dir, tab, missing_tabs, bad_tabs)
         found = [f"{row.get('id', '').strip() or '(no id)'}: skipped, the row in {tab} has no id or no message"
                  for row in rows if not row.get("id", "").strip() or not row.get("message", "").strip()]
+        found += [_drop_problem(row, tab) for row in rows if dropped(row) and row.get("message", "").strip()]
         built = _without_duplicates(build_simple(rows, kind), tab, found)
         if built:
             sets.write_items(out_dir / f"{kind}.jsonl", built)
@@ -538,6 +559,11 @@ def _sentences(report: dict) -> list[str]:
              "core_qa triage mix: " + (", ".join(f"{k} {v}" for k, v in core["triage_mix"].items()) or "none") + ".",
              "core_qa category mix: " + (", ".join(f"{k} {v}" for k, v in core["category_mix"].items()) or "none") + ".",
              f"retrieval_gt: {report['retrieval_gt']} queries with located evidence written."]
+    if core.get("second_checked"):
+        k, n = core["second_check_disagreed"], core["second_checked"]
+        interval = stats.wilson(k, n)
+        lines.append(f"second checks: {k} of {n} rows disagreed ({interval.value:.0%}, 95% CI "
+                     f"{interval.low:.0%} to {interval.high:.0%}), the error rate left after checking.")
     if "triage" in report:
         parts = report["triage"]
         lines.append(f"triage: {parts['test']} test, {parts['train']} train and {parts['val']} val messages written.")

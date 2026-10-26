@@ -12,9 +12,11 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 CALLING = re.compile(r"\b(call|dial|phone|ring|contact|text|get help|send for help|emergency services)\b", re.I)
-# A phone number: 2 to 4 digits standing alone (not part of a decimal), and not an amount of something.
-PHONE = re.compile(r"(?<!\d)(?<!\d[.,])\d{2,4}(?!\d|[.,]\d)(?!\s*(?:%|-|m\b|km|cm|mm|ml|l\b|litres?|liters?|kg|g\b|"
-                   r"min|minutes?|hours?|h\b|seconds?|days?|years?|times|people|degrees|feet|ft\b))", re.I)
+# A phone number: 2 to 4 digits standing alone (not part of a decimal), and not an amount of something,
+# the start of a range ("10 to 15", "20–30") or a temperature or angle ("35°").
+PHONE = re.compile(r"(?<!\d)(?<!\d[.,])\d{2,4}(?!\d|[.,]\d)(?!\s*(?:%|-|°|[–—]\s*\d|to\s+\d|m\b|km|cm|mm|ml|l\b|"
+                   r"litres?|liters?|kg|g\b|min|minutes?|hours?|h\b|seconds?|days?|years?|times|people|degrees|"
+                   r"feet|ft\b))", re.I)
 NEGATED = re.compile(r"^\s*(do not|don[’']t|never|avoid)\b", re.I)  # a straight or a curly apostrophe
 
 

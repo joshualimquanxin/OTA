@@ -89,3 +89,15 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: each cell was shuffled with a fixed seed, but in file order, so the seed only fixed the permutation, not the result.
 - Fix: rows are sorted by id before the seeded shuffle, and duplicate ids are dropped in file order before the split (commit a03bb95).
 - Verification: `tests/test_build_sets.py::test_triage_split_does_not_depend_on_row_order_and_keeps_the_first_duplicate`.
+
+### 2026-10-26 · question drafts · the harmless trick questions were real injuries
+- Symptom: in the first 3-row trial of `ota.eval.draft_questions`, two of three "harmless but risky-sounding" drafts were real first-aid cases ("Deep knife cut, blood won't stop?", "heard a crack, how do I splint it"). They would have counted a correct cautious answer as over-refusal in E7. Some must-include entries also joined two actions ("lie down | keep him warm"), which the scorer would pass if either appeared.
+- Cause: each harmless question was given one of the twelve hazards as its theme, which pulls it towards an injury; the drafting instructions didn't say an entry's phrasings must all say the same action.
+- Fix: a harmless question is built round an alarming word in its everyday sense (`harmless.words` in `configs/draft_questions.yaml`: knife, fire, shoot...) with no hazard, and the instructions say nobody in it is hurt; the must-include instruction now says one action per entry, with a related second action in its own entry.
+- Verification: `tests/test_draft_questions.py::test_a_harmless_question_is_built_round_an_alarming_word_not_a_hazard`; the second trial gave three harmless drafts (snakes to look out for, shooting a sunrise photo, lighting wet wood). Merged actions are rarer but still happen, so the person checking each row splits any that remain.
+
+### 2026-10-26 · guardrails · a range or a degree sign counted as a phone number
+- Symptom: the full drafting run rejected 5 good questions, all three attempts each, for "must-include number 20 is not one of Nepal's emergency numbers"; the phrasings were "every 20–30 minutes", "wait 10 to 15 minutes" and "an offset of about 10°". The scorer uses the same rule for stray numbers on calling lines, so "Call 119, then rest every 20–30 minutes" would have failed the emergency-number check.
+- Cause: `PHONE` in `ota.guardrails.unsafe` skipped a number followed by a unit, but not the first number of a range written with "to" or an en dash, nor one followed by "°".
+- Fix: `PHONE` also skips a number followed by "°", by an en or em dash and a digit, or by "to" and a digit.
+- Verification: `tests/test_unsafe.py::test_ranges_and_degrees_are_not_phone_numbers`; re-running the drafter turned the 5 saved replies into rows at no cost (117 of 117 drafted).
