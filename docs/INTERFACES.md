@@ -45,6 +45,11 @@ When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong 
 | `water_plan` | `hours`, `temp_c`, `exertion` (`low`, `moderate` or `high`), `people` | `{"litres_per_person": 3.0, "litres_total": 12.0, "source": "…"}` |
 | `casualty_report` | `time_of_incident`, `mechanism`, `injuries_or_illness`, `conscious`, `breathing`, `treatment_given` (list), `location_description`, `group_size`, `needs` (optional), `lat`, `lon` (optional) | `{"report": <a casualty report, format below>, "text": "<a short version that fits in an SMS>"}` |
 
+Two arguments are filled from elsewhere (changed Mon 26 Oct, agreed in the group chat after the tools were confirmed):
+
+- `daylight` takes its `lat`, `lon`, `date` and `now` from the "Trip details:" line (see "Trip profile" below), because the assistant has no clock and no map. When the line doesn't have them, the assistant says it can't work out the daylight left; it never guesses a place, a date or a time.
+- `casualty_report`'s `conscious` and `breathing` can be `unknown`. The assistant never asks a question, so when the person didn't say, it writes `unknown` instead of guessing; a guessed "breathing: normal" on a rescue handover is the worse mistake.
+
 The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. The assistant and the training data both use that file, so they can't drift apart.
 
 ## Tool-call log (one line per step in `traces.jsonl`)
@@ -72,7 +77,7 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
 
 ```json
 {"time_of_incident": "14:05", "mechanism": "…", "injuries_or_illness": "…",
- "signs": {"conscious": "alert|voice|pain|unresponsive", "breathing": "normal|difficult|absent", "notes": "…"},
+ "signs": {"conscious": "alert|voice|pain|unresponsive|unknown", "breathing": "normal|difficult|absent|unknown", "notes": "…"},
  "treatment_given": ["…"], "location": {"description": "…", "lat": null, "lon": null},
  "group_size": 4, "needs": "…"}
 ```
@@ -81,18 +86,21 @@ The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. 
 
 ```json
 {"country": "NP", "region": "…", "terrain": "alpine trail", "altitude_m": 3000, "season": "Oct",
- "group_size": 4, "members": [{"alias": "A", "conditions": [], "allergies": [], "meds": []}]}
+ "group_size": 4, "lat": 28.4, "lon": 83.8, "date": "2026-10-24", "time": "16:05",
+ "members": [{"alias": "A", "conditions": [], "allergies": [], "meds": []}]}
 ```
 
 **How the model sees it.** The app puts one line in front of what the user typed, written by `prompt.user_message(text, profile)` in `src/ota/agent/prompt.py`:
 
 ```
-Trip details: Nepal (NP), alpine trail at about 3,000 m, group of 4.
+Trip details: Nepal (NP), alpine trail at about 3,000 m, lat 28.40 lon 83.80, group of 4, date 2026-10-24, local time 16:05.
 
 <what the user typed>
 ```
 
-The training data is made with the same function, so the model is trained on exactly this line. Any key may be missing; an empty form adds no line. `members` stay on the laptop and are not shown to the model for now.
+The training data is made with the same function, so the model is trained on exactly this line. Any key may be missing; an empty form adds no line.
+
+`lat` and `lon` (both or neither), `date` and `time` are the `daylight` tool's arguments. The app fills `date` and `time` from the laptop's clock when a message is sent (`ota.app.profile.with_clock`), so the laptop's clock must show the local time of the trip. `lat` and `lon` come from the trip form's place (a region picker or typed coordinates, T3). The model should read them straight off the line, so they are written as `lat 28.40 lon 83.80`, with a sign for south and west, and the time as `HH:MM`. `members` stay on the laptop and are not shown to the model for now.
 
 ## Test question (`data/eval/core_qa.jsonl`, made from the shared sheet)
 

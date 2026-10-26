@@ -12,6 +12,7 @@ from __future__ import annotations
 import streamlit as st
 
 from ota.app import render
+from ota.app.profile import with_clock
 from ota.app.demo import DemoAssistant as Assistant  # Joshua swaps this for the real assistant (one line)
 from ota.tools.emergency import CONTACTS
 
@@ -48,7 +49,7 @@ def main() -> None:
         st.session_state.messages.append({"role": "user", "content": text})
         with st.chat_message("user"):
             st.markdown(text)
-        answer = Assistant().answer(text, profile)
+        answer = Assistant().answer(text, with_clock(profile))  # the laptop's date and time go in the Trip details line
         shown = render.answer_markdown(answer)
         # T3 (Nixon): list the sources under each answer (title and section, not the bare id),
         # and the casualty report's copy button (a code block already has one).

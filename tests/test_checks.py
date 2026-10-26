@@ -38,6 +38,11 @@ def test_a_good_casualty_report_passes_and_a_bad_sign_is_named():
     assert "conscious" in checks.casualty_problem({**REPORT, "signs": {**REPORT["signs"], "conscious": "awake"}})
     assert checks.schema_problem({**ANSWER, "casualty_report": REPORT}) is None
 
+def test_a_casualty_report_may_say_unknown_for_responsiveness_and_breathing():
+    unknown = {**REPORT, "signs": {"conscious": "unknown", "breathing": "unknown", "notes": ""}}
+    assert checks.casualty_problem(unknown) is None
+    assert "breathing" in checks.casualty_problem({**REPORT, "signs": {**REPORT["signs"], "breathing": "fine"}})
+
 ITEM = {"id": "core-0042", "kind": "question", "country": "MY", "gold_triage": "URGENT",
         "must_include": [{"action": "call for help", "any_of": ["call 999", "emergency services"]},
                          {"action": "keep still", "any_of": ["keep the leg still", "keep still"]},
