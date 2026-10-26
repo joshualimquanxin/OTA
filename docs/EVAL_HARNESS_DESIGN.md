@@ -1,6 +1,6 @@
 # Eval harness: design
 
-Status: written Sat 24 Oct 2026, read by an independent reviewer, **approved Sun 25 Oct with every default in section 14**. Choices marked **(my call)** were the author's suggestions and now stand as decisions (project log rows 35 to 44); everything else comes from the design docs (04, 06, 08), `docs/INTERFACES.md`, `docs/PROJECT_LOG.md`, the eval configs and the console's `metrics_json_format.md`. Still open on purpose: the judge model (Groq path first; Claude or a Llama, by Thu 29 Oct).
+Status: written Sat 24 Oct 2026, **approved Sun 25 Oct with every default in section 14**. Choices marked **(my call)** were the author's suggestions and now stand as decisions (project log rows 35 to 44); everything else comes from the design docs (04, 06, 08), `docs/INTERFACES.md`, `docs/PROJECT_LOG.md`, the eval configs and the console's `metrics_json_format.md`. Still open on purpose: the judge model (Groq path first; Claude or a Llama, by Thu 29 Oct).
 
 ## 1. What this is and why
 
@@ -25,7 +25,7 @@ The first hard deadline is Sat 31 Oct: B0 and B1 answers on `core_qa`, the two s
 
 **Non-goals (this piece)**
 - The guardrails themselves (red-flag rules, "never say" list, triage classifier, critic). The harness defines the hook each one plugs into and the on/off switch E7 needs; the code lands when Darren's lists (Wed 28 to Thu 29) and the router (Sun 1 Nov) exist.
-- The GGUF export and the router training (separate entry points, listed in CLAUDE.local.md).
+- The GGUF export and the router training (separate entry points).
 - The MCP stdio server for the app. The harness calls the tools in-process through `run_tool`; the app can wrap the same functions later **(my call)**.
 - BLEU, ROUGE, BERTScore: not quality metrics for us (doc 06 §1).
 - E5, contextual blurbs, self-consistency, supervisor + specialists: cut on 24 Oct.
@@ -337,7 +337,7 @@ Most important first. Each has a default the design already follows, and Joshua 
 8. **Must-include alternatives:** allow `|` inside one action for accepted phrasings (`call 999 | call emergency services`), and add that line to the sheet's Read me tab before Wed 28? Without it, each action has exactly one phrasing and coverage will under-count honest paraphrases.
 9. **B1's few-shot:** one short worked example (about 800 tokens) on the snakebite section, rather than two full training conversations (about 6,000 tokens, too big for the 8,192 context once search results arrive). OK?
 10. **Frontier reference for E6:** `openai/gpt-oss-120b` on Groq (the teacher, as the ceiling) or a Llama? Evaluation-only either way.
-11. **Where this document lives:** here (`docs/superpowers/specs/`), or `docs/EVAL_HARNESS.md` next to the logs? And whether to commit it before the code.
+11. **Where this document lives:** next to the logs, as `docs/EVAL_HARNESS_DESIGN.md` (moved there on 26 Oct), committed before the code.
 
 ## 15. Calls I made (check these while reading)
 
