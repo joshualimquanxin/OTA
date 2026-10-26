@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from ota.agent import prompt
-from ota.app import demo, render
+from ota.app import demo, places, render
 
 REPO = Path(__file__).resolve().parents[1]
 EMERGENCY = "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."
@@ -91,6 +91,14 @@ def test_the_example_card_follows_the_template_and_takes_the_local_number():
     assert set(demo.EXAMPLE_CARD) == {"title", "use_when", "do_now", "do_not", "call", "source"}
     text = render.card_markdown(demo.EXAMPLE_CARD, number="999")
     assert "Snakebite" in text and "999" in text and "Do NOT" in text and "IFRC" in text
+    assert not render.card_markdown(demo.EXAMPLE_CARD, "999", heading=False).startswith("### ")
+
+
+def test_a_country_with_one_number_has_no_also_line():
+    from ota.tools.emergency import emergency_contacts
+
+    assert render.numbers_markdown(emergency_contacts("MY")).splitlines()[:2] == [
+        "### Call 999 (police, ambulance and fire)", "Malaysia"]
 
 
 # --------------------------------------------------------------------- the screen
@@ -171,16 +179,65 @@ def test_the_filled_in_form_reaches_the_assistant(monkeypatch):
     monkeypatch.setattr(demo.DemoAssistant, "answer", lambda self, text, profile=None: seen.append(profile) or
                         demo.DemoAssistant._answer("ROUTINE", ["x"], [], [], evacuate=None))
     app = _app()
-    app.selectbox(key="country").set_value("NP")
+    app.selectbox(key="country").set_value("NP").run()
+    app.selectbox(key="place").set_value("Ghorepani / Poon Hill")
     app.selectbox(key="terrain").set_value("alpine trail")
-    for key, value in (("altitude_m", 3000), ("group_size", 4), ("lat", 28.4), ("lon", 83.8)):
+    for key, value in (("altitude_m", 3000), ("group_size", 4)):
         app.number_input(key=key).set_value(value)
+    app.text_input(key="time").set_value("7:30")
     app.run()
     app.chat_input[0].set_value("blister on my heel").run()
     assert not app.exception
     line = prompt_module.trip_line(seen[-1])
-    assert line.startswith("Trip details: Nepal (NP), alpine trail at about 3,000 m, lat 28.40 lon 83.80, group of 4, date ")
-    assert "local time " in line
+    assert line.startswith("Trip details: Nepal (NP), Ghorepani / Poon Hill, alpine trail at about 3,000 m, "
+                           "lat 28.40 lon 83.70, group of 4, date ")
+    assert line.endswith(", local time 07:30.")  # the typed time wins over the laptop's clock
+
+
+def test_somewhere_else_takes_typed_coordinates(monkeypatch):
+    seen = []
+    monkeypatch.setattr(demo.DemoAssistant, "answer", lambda self, text, profile=None: seen.append(profile) or
+                        demo.DemoAssistant._answer("ROUTINE", ["x"], [], [], evacuate=None))
+    app = _app()
+    app.selectbox(key="country").set_value("NP").run()
+    app.selectbox(key="place").set_value(places.OTHER).run()
+    app.text_input(key="region").set_value("Mardi Himal")
+    app.number_input(key="lat").set_value(28.45)
+    app.run()
+    assert app.warning and "both latitude and longitude" in app.warning[0].value
+    app.number_input(key="lon").set_value(83.9).run()
+    assert not app.warning
+    app.chat_input[0].set_value("blister").run()
+    assert {k: seen[-1][k] for k in ("region", "lat", "lon")} == {"region": "Mardi Himal", "lat": 28.45, "lon": 83.9}
+
+
+def test_changing_country_clears_the_place():
+    app = _app()
+    app.selectbox(key="country").set_value("JP").run()
+    app.selectbox(key="place").set_value("Kamikochi").run()
+    app.selectbox(key="country").set_value("MY").run()
+    assert not app.exception
+    assert app.selectbox(key="place").value is None
+    assert "Kinabalu Park" in app.selectbox(key="place").options
+
+
+@pytest.mark.parametrize("typed, kept", [("16:05", "16:05"), ("7:30", "07:30"), ("07.30", "07:30"),
+                                         ("25:00", None), ("4pm", None), ("", None)])
+def test_a_typed_time_is_kept_only_when_it_is_a_time(typed, kept):
+    from ota.app.profile import from_form
+
+    assert from_form({"time": typed}).get("time") == kept
+
+
+# Rough boxes around each country: a place outside its box has a typo in its coordinates.
+BOXES = {"NP": (26.3, 30.5, 80.0, 88.3), "MY": (0.8, 7.5, 99.6, 119.3), "JP": (24.0, 45.6, 122.9, 146.0)}
+
+
+@pytest.mark.parametrize("country", sorted(places.PLACES))
+def test_every_place_is_inside_its_country(country):
+    south, north, west, east = BOXES[country]
+    for name, (lat, lon) in places.PLACES[country].items():
+        assert south <= lat <= north and west <= lon <= east, name
 
 
 def test_the_emergency_button_shows_the_cards_with_the_trip_countrys_number():
@@ -189,8 +246,11 @@ def test_the_emergency_button_shows_the_cards_with_the_trip_countrys_number():
     app.selectbox(key="country").set_value("NP").run()
     app.button[0].click().run()
     assert not app.exception
-    assert "ambulance **102**" in app.error[0].value
-    card = next(m.value for m in app.markdown if m.value.startswith("### Snakebite"))
+    numbers = app.error[0].value
+    assert numbers.startswith("### Call 102 (ambulance)\n")  # the number to call first, in large type
+    assert "police **100**" in numbers and "tourist police **1144**" in numbers and "fire **101**" in numbers
+    assert "Snakebite" in [e.label for e in app.expander]
+    card = next(m.value for m in app.markdown if m.value.startswith("*Use when:*"))  # the title isn't repeated
     assert "**Call:** 102 (ambulance)" in card and "Do NOT" in card
     app.button[0].click().run()  # Close
     assert [b.label for b in app.button] == ["🚨 Emergency"]

@@ -23,11 +23,13 @@ The chat already works: type one of the three demo scenarios (team plan, Appendi
 
 Done on branch `app-t3-nixon` (built on the T1 branch, which adds the place, date and time to the Trip details line):
 
-1. **Trip details form:** a "Trip details" expander with country, region, terrain (the training data's four, or type your own), altitude, group size, and latitude and longitude typed in (both or neither). Each field keeps its value in `st.session_state`. A region picker that fills in the coordinates would need a table of places with a source for each.
-2. **A big red Emergency button** at the top. It shows every number for the trip's country and the emergency cards, with the number to call first filled in, and works without the assistant. `ui.CARDS` holds `demo.EXAMPLE_CARD` until Darren's eight land (Drive folder, "emergency cards").
+1. **Trip details form:** a "Trip details" expander with country, place, terrain (the training data's four, or type your own), altitude, group size and an optional local time. The place picker (`places.py`) lists common trekking places in the chosen country with approximate coordinates; "somewhere else" takes a typed name, latitude and longitude (both or neither). A typed time (`HH:MM`) goes in the profile, so `with_clock` keeps it; otherwise the laptop's clock is used. Each field keeps its value in `st.session_state`.
+2. **A big red Emergency button** at the top. It shows the number to call first in large type, the country's other numbers, and the emergency cards, and works without the assistant. `ui.CARDS` holds `demo.EXAMPLE_CARD` until Darren's eight land (Drive folder, "emergency cards").
 3. **Sources under each answer** by title and section (`sources.lookup`), each listed once.
-4. **The casualty report** in a code block (Streamlit's copy button) as plain lines, with the SMS line first when the answer carries the tool's `text`. Code blocks wrap at phone width instead of scrolling sideways.
+4. **The casualty report** in a code block as plain lines, with the SMS line first when the answer carries the tool's `text`. The copy button shows all the time (a phone has no hover) above the text, and the box wraps at phone width instead of scrolling sideways.
 5. **An "offline" badge** under the title.
+
+The place coordinates are approximate and not from a DATA_CARD source: check them on a map before the demo.
 
 Check it without a browser as you go:
 

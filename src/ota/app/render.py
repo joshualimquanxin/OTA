@@ -15,7 +15,8 @@ def answer_markdown(answer: dict, sources: dict[str, dict] | None = None) -> str
     if answer["warnings"]:
         lines += ["", "**Warnings**"] + [f"- {warning}" for warning in answer["warnings"]]
     if answer.get("casualty_report"):
-        lines += ["", "**Casualty report** (copy it from the box)", "```", report_text(answer["casualty_report"]), "```"]
+        lines += ["", "**Casualty report** (the button at the box's top right copies it)",
+                  "```", report_text(answer["casualty_report"]), "```"]
     if answer["citations"]:
         lines += ["", "**Sources**"] + [f"- {source_name(cited, sources or {})}" for cited in dict.fromkeys(answer["citations"])]
     return "\n".join(lines)
@@ -66,16 +67,23 @@ def call_number(contacts: dict) -> str | None:
 
 
 def numbers_markdown(contacts: dict) -> str:
-    """Every emergency number for the trip's country, with where it was checked; or what to do without a country."""
+    """The number to call first in large type, then the country's other numbers and where they were checked;
+    or what to do without a country."""
     if "error" in contacts:
-        return "**Call your local emergency number.** Choose the country in Trip details to see its numbers."
-    numbers = " · ".join(f"{n['service']} **{n['number']}**" for n in contacts["numbers"])
-    return f"**{contacts['country']}:** {numbers}  \n*Checked {contacts['checked']}: {contacts['source']}*"
+        return "### Call your local emergency number\nChoose the country in Trip details to see its numbers."
+    first = call_number(contacts)
+    others = " · ".join(f"{n['service']} **{n['number']}**" for n in contacts["numbers"]
+                        if f"{n['number']} ({n['service']})" != first)
+    lines = [f"### Call {first}"]
+    lines += [f"{contacts['country']}, also: {others}"] if others else [contacts["country"]]
+    return "\n".join([*lines, "", f"*Checked {contacts['checked']}: {contacts['source']}*"])
 
 
-def card_markdown(card: dict, number: str | None) -> str:
-    """An emergency card in the Appendix B3 layout, with the local emergency number filled in."""
-    lines = [f"### {card['title']}", f"*Use when:* {card['use_when']}", "", "**Do now**"]
+def card_markdown(card: dict, number: str | None, heading: bool = True) -> str:
+    """An emergency card in the Appendix B3 layout, with the local emergency number filled in. Without
+    ``heading`` the title is left off, for a card shown under its title already."""
+    lines = [f"### {card['title']}"] if heading else []
+    lines += [f"*Use when:* {card['use_when']}", "", "**Do now**"]
     lines += [f"{n}. {step}" for n, step in enumerate(card["do_now"], 1)]
     lines += ["", "**Do NOT**"] + [f"- {item}" for item in card["do_not"]]
     lines += ["", f"**Call:** {number or 'your local emergency number'}", "", f"*Source:* {card['source']}"]
