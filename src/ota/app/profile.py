@@ -4,6 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
+FORM_KEYS = ("country", "region", "terrain", "altitude_m", "group_size", "lat", "lon")
+
+
+def from_form(values: dict) -> dict:
+    """The trip profile from the trip form's fields: a field left empty is left out, so an empty
+    form adds no "Trip details:" line. ``lat`` and ``lon`` go in together or not at all, as the
+    daylight tool needs both."""
+    profile = {key: values[key] for key in FORM_KEYS
+               if values.get(key) is not None and not (isinstance(values[key], str) and not values[key].strip())}
+    if ("lat" in profile) != ("lon" in profile):
+        profile.pop("lat", None)
+        profile.pop("lon", None)
+    return profile
+
 
 def with_clock(profile: dict, now: datetime | None = None) -> dict:
     """A copy of the trip profile with ``date`` ("2026-10-24") and ``time`` ("16:05") from the laptop's
