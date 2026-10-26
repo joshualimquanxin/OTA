@@ -1,0 +1,4 @@
+# Only for drafting the test questions on the laptop (python -m ota.eval.draft_questions; project log,
+# decision 46). The cluster never needs it. Install on top of requirements.txt:
+#   pip install -r requirements-drafting.txt
+anthropic==2.3.0

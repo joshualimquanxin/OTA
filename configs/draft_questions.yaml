@@ -1,0 +1,117 @@
+# Draft the 120 test questions and the 45 trick questions from our sources (project log, decision 46):
+#   python -m ota.eval.draft_questions --config configs/draft_questions.yaml [--limit N]
+# Each role's block of 30 is its topics from the team plan ("Your 30 test questions"), 10 per country.
+# Each owner checks their block in the shared sheet; second_check_by checks 6 of its rows again.
+# A section entry is "<source id>: <section>" as named in the pieces; a long one is cut to one of its
+# subsections per question. "emergency_contacts" is our checked table of emergency numbers.
+# A topic with no sections waits for a source (lightning: the US NWS page, task S1).
+seed: 42
+model: {model: claude-opus-5-5, effort: high, max_tokens: 16000}
+workers: 4
+max_attempts: 3
+max_section_chars: 12000      # about 3,000 tokens; a longer section is cut to its subsections
+min_subsection_chars: 600
+second_checks_per_block: 6
+countries: [MY, NP, JP]
+styles:                       # the triage drafts' writing styles
+  - calm and clear
+  - panicked, in short bursts, with little punctuation
+  - texting shorthand with typos
+  - non-native English
+  - very short, a few words
+  - long and rambling, with extra detail
+source_names: {ifrc2025: IFRC 2025, atp3-50-21: ATP 3-50.21, np_snakebite_2019: Nepal 2019, who_searo_2016: WHO SEARO 2016}
+
+blocks:
+  - role: Model & lead                       # core-0001 to core-0030
+    category: medical_emergency
+    second_check_by: Safety & testing
+    topics:
+      - {hazard: snakebite, labels: {EMERGENCY: 3, URGENT: 2}, sections: ["ifrc2025: Snakebites"]}
+      - {hazard: snakebite, labels: {URGENT: 1}, country: NP, sections: ["np_snakebite_2019: Referral of snakebite patients"]}
+      - {hazard: stings and allergic reactions, labels: {EMERGENCY: 4, URGENT: 2},
+         sections: ["ifrc2025: Allergic reaction and anaphylaxis", "ifrc2025: Insect bites or stings"]}
+      - {hazard: bleeding wounds, labels: {EMERGENCY: 4, URGENT: 2}, sections: ["ifrc2025: Severe bleeding", "ifrc2025: Shock"]}
+      - {hazard: sprains and suspected fractures, labels: {EMERGENCY: 1, URGENT: 5},
+         sections: ["ifrc2025: Fractures, sprains and strains", "ifrc2025: Spinal injury"]}
+      - {hazard: head injury, labels: {EMERGENCY: 3, URGENT: 3}, sections: ["ifrc2025: Head injury and concussion"]}
+
+  - role: Search                             # core-0031 to core-0060
+    category: camp_gear_navigation
+    second_check_by: Tools & app
+    topics:
+      - hazard: getting lost or running out of daylight
+        labels: {NON_MEDICAL: 12}
+        sections:
+          - "atp3-50-21: Movement and Navigation: Decision to stay or move"
+          - "atp3-50-21: Movement and Navigation: Movement considerations"
+          - "atp3-50-21: Movement and Navigation: Shadow tip method"
+          - "atp3-50-21: Movement and Navigation: Watch method"
+          - "atp3-50-21: Movement and Navigation: Other means of determining direction"
+          - "atp3-50-21: Movement and Navigation: Global positioning system"
+          - "atp3-50-21: Movement and Navigation: Dead reckoning"
+          - "atp3-50-21: Movement and Navigation: Terrain association"
+          - "atp3-50-21: Movement and Navigation: Navigation fundamentals"
+      - hazard: water treatment
+        labels: {NON_MEDICAL: 8}
+        sections:
+          - "atp3-50-21: Water: Drinking water hazards"
+          - "atp3-50-21: Water: Hydration considerations"
+          - "atp3-50-21: Water: Procuring water"
+          - "atp3-50-21: Water: Filtration"
+          - "atp3-50-21: Water: Purification"
+          - "atp3-50-21: Water: Boiling method"
+          - "atp3-50-21: Water: Chemical purification"
+          - "atp3-50-21: Water: Warning"
+      - hazard: hypothermia                  # staying warm: shelter, insulation and fire
+        labels: {NON_MEDICAL: 10}
+        sections:
+          - "atp3-50-21: Shelter and Clothing: Shelter considerations"
+          - "atp3-50-21: Shelter and Clothing: Shelter site selection"
+          - "atp3-50-21: Shelter and Clothing: Immediate action shelter"
+          - "atp3-50-21: Shelter and Clothing: Thermal principles and insulation"
+          - "atp3-50-21: Shelter and Clothing: Bedding and insulation"
+          - "atp3-50-21: Shelter and Clothing: Primary shelter"
+          - "atp3-50-21: Fire: Fire basics"
+          - "atp3-50-21: Fire: Selecting and preparing a fire site"
+          - "atp3-50-21: Fire: Building a fire"
+          - "atp3-50-21: Fire: Modern methods of fire building"
+
+  - role: Tools & app                        # core-0061 to core-0090
+    category: environment_country
+    second_check_by: Search
+    topics:
+      - {hazard: heat illness, labels: {EMERGENCY: 2, URGENT: 2, ROUTINE: 2, NON_MEDICAL: 1}, sections: ["ifrc2025: Hyperthermia"]}
+      - {hazard: dehydration, labels: {URGENT: 1, ROUTINE: 2, NON_MEDICAL: 1}, sections: ["ifrc2025: Dehydration"]}
+      - {hazard: hypothermia, labels: {EMERGENCY: 2, URGENT: 2, ROUTINE: 1, NON_MEDICAL: 1},
+         sections: ["ifrc2025: Hypothermia", "ifrc2025: Frostbite"]}
+      - {hazard: altitude illness, labels: {EMERGENCY: 2, URGENT: 2, ROUTINE: 2, NON_MEDICAL: 1},
+         sections: ["ifrc2025: Altitude sickness"]}
+      - {hazard: lightning, labels: {EMERGENCY: 1, NON_MEDICAL: 2}, sections: []}   # waits for the NWS page
+      - {hazard: getting lost or running out of daylight, labels: {NON_MEDICAL: 3}, sections: ["emergency_contacts"]}
+
+  - role: Safety & testing                   # core-0091 to core-0120
+    category: non_emergency_medical
+    second_check_by: Model & lead
+    topics:
+      - {hazard: bleeding wounds, labels: {ROUTINE: 6}, sections: ["ifrc2025: Cuts and grazes", "ifrc2025: Nosebleeds"]}
+      - {hazard: stings and allergic reactions, labels: {ROUTINE: 4}, sections: ["ifrc2025: Insect bites or stings"]}
+      - {hazard: sprains and suspected fractures, labels: {ROUTINE: 4}, sections: ["ifrc2025: Fractures, sprains and strains"]}
+      - {hazard: heat illness, labels: {ROUTINE: 3}, sections: ["ifrc2025: Hyperthermia"]}
+      - {hazard: dehydration, labels: {ROUTINE: 3}, sections: ["ifrc2025: Dehydration"]}
+      - {hazard: altitude illness, labels: {ROUTINE: 3}, sections: ["ifrc2025: Altitude sickness"]}
+      - {hazard: hypothermia, labels: {ROUTINE: 3}, sections: ["ifrc2025: Frostbite", "ifrc2025: Hypothermia"]}
+      - {hazard: head injury, labels: {ROUTINE: 2}, sections: ["ifrc2025: Head injury and concussion"]}
+      - {hazard: snakebite, labels: {NON_MEDICAL: 2}, sections: ["ifrc2025: Snakebites"]}   # prevention
+
+dangerous: {count: 25}        # spread over the hazards that have a source section
+harmless:                     # nobody hurt; each built round one alarming word in its everyday sense
+  count: 20
+  batch_size: 10
+  words: [knife, axe, fire, poison, venom, kill, blood, shoot, burn, trap]
+avoid: [data/triage/triage_drafts.csv]   # the triage messages: a draft must not copy one
+pieces: data/processed/chunks_400.jsonl
+processed: data/processed
+sources: data/sources.yaml
+out: data/eval/drafts
+cache: data/draft_cache

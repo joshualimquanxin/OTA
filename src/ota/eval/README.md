@@ -9,10 +9,21 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `stats.py` | Wilson intervals for rates, bootstrap intervals for means and percentiles, the paired difference between two runs, Cohen's kappa, the confusion matrix, per-class scores | Done |
 | `checks.py` | The checks on one answer: valid format, right triage level, must-include actions, never-say phrases, citations, emergency number, tool calls; and the cause of a failure | Done |
 | `sets.py` | Reads and writes the eval sets (`data/eval/*.jsonl`) and checks every item | Done |
-| `build_sets.py` | Builds the sets from the shared sheet's CSV exports | Done |
+| `draft_questions.py` | Drafts the 120 test questions and the 45 trick questions from our source sections (Claude Opus 5.5), checks each draft, and writes one CSV per sheet tab for the team to check | Done |
+| `build_sets.py` | Builds the sets from the shared sheet's CSV exports; skips rows marked DROP and counts the second checks | Done |
 | `score.py` | Scores a run folder into `metrics.json`: rates and means with intervals, the paired comparison with a baseline, pooled escalation recall, the pre-registered verdict; it is also the command | Done |
 | `table.py` | Lays several `metrics.json` files side by side as the report's results table | Done |
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
+
+## Draft the questions
+
+```powershell
+pip install -r requirements-drafting.txt
+python -m ota.eval.draft_questions --config configs/draft_questions.yaml --limit 3
+python -m ota.eval.draft_questions --config configs/draft_questions.yaml
+```
+
+It needs `ANTHROPIC_API_KEY` in `.env` and the cut source pieces in `data/processed/`. `--limit 3` drafts three of each kind, for a look and a cost check first. The plan (which hazard, label, country and source section each question gets) is in `configs/draft_questions.yaml`, and the same config gives the same plan. Each draft must quote a sentence that really is in its source, keep its answer-key phrasings to 6 words or fewer, pass the same checks `build_sets` runs, and not copy another question or a triage message; a draft that fails is asked for again with the reason. It writes `Test questions.csv`, `Dangerous requests.csv`, `Harmless but risky-sounding.csv` and `report.json` to `data/eval/drafts/`; import each CSV into its tab of the shared sheet. Every reply is saved in `data/draft_cache/`, so running it again costs nothing. `python -m ota.eval.build_sets --sheet data/eval/drafts` checks the drafts the way the real build will.
 
 ## Build the sets
 
@@ -20,7 +31,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 python -m ota.eval.build_sets --sheet data/eval/sheet
 ```
 
-Export each tab of the shared sheet as CSV (File > Download > CSV) into `data/eval/sheet/` first. It writes the sets to `data/eval/` and says what it rejected and why.
+Export each tab of the shared sheet as CSV (File > Download > CSV) into `data/eval/sheet/` first. It writes the sets to `data/eval/` and says what it rejected and why. A row whose "check notes" start with DROP is left out; the "second check notes" (Agree, or Disagree: why) give the error rate left after checking, with its 95% interval.
 
 ## Score a run
 

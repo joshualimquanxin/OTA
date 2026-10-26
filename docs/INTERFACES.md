@@ -107,7 +107,7 @@ The training data is made with the same function, so the model is trained on exa
  "source": "handwritten", "human_verified": false}
 ```
 
-`trip_profile` is built from the sheet's country and terrain columns. `gold_evidence` comes from the sheet's "answer sentence" column: a script finds the sentence in the cleaned source text and records its position. `human_verified` becomes true once the "checked by" column is filled.
+`trip_profile` is built from the sheet's country and terrain columns. `gold_evidence` comes from the sheet's "answer sentence" column: a script finds the sentence in the cleaned source text and records its position. `human_verified` becomes true once the "checked by" column is filled. `source` is `drafted` for a row whose "written by" starts with "drafted" (made by `ota.eval.draft_questions`), else `handwritten`. A row whose "check notes" start with DROP is left out.
 
 Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today or an evacuation), `ROUTINE` (a health question, no rush), `NON_MEDICAL` (gear, planning, navigation).
 
