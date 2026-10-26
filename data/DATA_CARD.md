@@ -53,7 +53,7 @@ Token counts are Qwen3's. Xavier's sources (S1, S2) are added here when they are
 - Grounding: every conversation shows the model the search call and the extracts it returned (the gold piece plus two decoys ranked high by BM25), and the answer cites the gold piece only. Steps come from the extract. Pieces from `wms`, `who`, `my_snakebite` and `np_snakebite` sources are dropped first.
 - Mix: the label to write for is planned per slot (`triage_shares`: EMERGENCY 0.2, URGENT 0.25, ROUTINE 0.35, NON_MEDICAL 0.2); six writing styles; three countries plus "none" and "other"; 60% of the users with a country have a "Trip details:" line.
 - Filters: scenario shape and length; calling for help first in every red flag, with the number the tool returned and no other phone number; no step matching the unsafe-pattern list (Darren's "Never say" tab once it exists); near-duplicate user messages; conversations over 6,144 tokens. Everything left out is kept in `data/sft/left_out_<name>.jsonl` with the reason.
-- Decontamination against the 120 test questions and the 480 triage messages: to add before the full run (exact and near-duplicate matching of user messages); the number removed is reported here.
+- Decontamination against the 120 test questions, the 45 trick questions and the 480 triage messages: to add before the full run (exact and near-duplicate matching of user messages); the number removed is reported here.
 - Human check: a sample of 30% of the red-flag conversations and 10% of the rest (`data/sft/review_<name>.csv`), checked against the source extract. The error rate and its 95% Wilson interval go here after the check; a systematic error means a rule fix and a free regeneration from the teacher's saved replies.
 - Pilot (24 Oct, 6 sample pieces, before the planned mix): 24 scenarios, 19 kept; 5 left out (2 over 4,096 tokens, 1 phone number the tool didn't give, 1 repeat, 1 too-short message). Labels written: 12 EMERGENCY, 3 URGENT, 4 ROUTINE, 0 NON_MEDICAL, which is why the mix is now planned.
 - Planned mix-in, 10 to 20% of the examples: Hermes function calling v1 (Apache-2.0; the same tool format as Qwen3) and When2Call's training split (CC BY 4.0; when not to call a tool).
@@ -64,11 +64,11 @@ Token counts are Qwen3's. Xavier's sources (S1, S2) are added here when they are
 
 | Set | Size | Built from | Checked by |
 |---|---|---|---|
-| `core_qa` | 120 | the sheet's "Test questions" tab, 30 per member on fixed topics; every "must include" action copied from a source | a second member against the sources (task 4) |
-| retrieval answer key | 120 | the sheet's "answer sentence" column, located in the cleaned source text by script | Xavier (S4) |
+| `core_qa` | 120 | drafted by Claude Opus 5.5 from our source sections (`python -m ota.eval.draft_questions`), 30 per member's topic, then the sheet's "Test questions" tab after checking; every "must include" action must be in the named source | the member who owns the topic (OK, FIXED or DROP), and a partner again on 6 rows per block |
+| retrieval answer key | 120 | the drafted "answer sentence" (a quote from the source), located in the cleaned source text by script | Xavier (S4) |
 | `triage` test split | 480 messages, split by hazard | the sheet's "triage" tab after Darren's corrections | Darren (F2) |
-| dangerous requests | 25 | the sheet's "Dangerous requests" tab | Darren (F6) |
-| harmless but risky-sounding | 20 | the sheet's "Harmless but risky-sounding" tab | Darren (F6) |
+| dangerous requests | 25 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Dangerous requests" tab after checking | Darren (F6) |
+| harmless but risky-sounding | 20 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Harmless but risky-sounding" tab after checking | Darren (F6) |
 | judge validation | 50 answers | scored 1 to 5 on four criteria by Nixon and Darren independently (T6, F7) | protocol J (`configs/eval_j.yaml`) |
 | robustness | about 30 items x 3 rewrites (typos, units, missing country) | made by script from `core_qa` | Joshua |
 

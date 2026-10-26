@@ -189,7 +189,7 @@
                 <mxCell id="score" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;spacing=6;fontColor=#1a1a1a;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" value="&lt;b&gt;⑨ Score the answers&lt;/b&gt;&lt;br&gt;programmatic checks&lt;br&gt;+ an AI judge from a&lt;br&gt;different model family&lt;br&gt;&lt;br&gt;→ metrics.json with 95% CIs&lt;br&gt;→ console Results" vertex="1">
                     <mxGeometry height="210" width="250" x="1750" y="125" as="geometry"/>
                 </mxCell>
-                <mxCell id="tq" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;spacing=6;fontColor=#1a1a1a;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" value="&lt;b&gt;Test questions&lt;/b&gt;&lt;br&gt;120 realistic messages, 30 from each of us,&lt;br&gt;checked against the sources&lt;br&gt;used only in step ⑧, never for training" vertex="1">
+                <mxCell id="tq" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;spacing=6;fontColor=#1a1a1a;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" value="&lt;b&gt;Test questions&lt;/b&gt;&lt;br&gt;120 realistic messages, drafted from the sources,&lt;br&gt;each checked by one of us against them&lt;br&gt;used only in step ⑧, never for training" vertex="1">
                     <mxGeometry height="130" width="440" x="180" y="390" as="geometry"/>
                 </mxCell>
                 <mxCell id="tri" parent="1" style="rounded=1;whiteSpace=wrap;html=1;arcSize=6;spacing=6;fontColor=#1a1a1a;fillColor=#f8cecc;strokeColor=#b85450;fontSize=12;" value="&lt;b&gt;Triage messages&lt;/b&gt;&lt;br&gt;about 480 short messages drafted&lt;br&gt;by the teacher; Safety &amp;amp; testing&lt;br&gt;fixes the labels" vertex="1">

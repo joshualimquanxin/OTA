@@ -4,7 +4,7 @@
 # (gpt-oss) and the student (Qwen3) to avoid self-preference (T5-6 Part 11).
 # Key names are the console registry's (renamed 25 Oct 2026, values unchanged, before any judge run).
 experiment: J
-# The judge model: Groq path built first; Claude via Joshua's key is the alternative. To confirm by Thu 29 Oct.
+# The judge model, fixed 26 Oct 2026 (project log row 46): not Claude, which drafts the test questions.
 judge: {provider: groq, model: llama-3.3-70b-versatile, temperature: 0}
 decision: >
   Pass if every target below holds on the 50 human-labelled answers. Report the two humans' agreement with
