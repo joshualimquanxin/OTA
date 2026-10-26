@@ -37,3 +37,10 @@ def test_a_curly_apostrophe_is_still_a_warning():
 def test_an_age_is_not_a_phone_number():
     assert unsafe.phone_numbers("Call 999 now; if the child is under 12 years old say so.") == ["999"]
     assert unsafe.phone_numbers("Call 102 for a 70 year old.") == ["102"]
+
+def test_ranges_and_degrees_are_not_phone_numbers():
+    assert unsafe.phone_numbers("wait 10 to 15 minutes") == []
+    assert unsafe.phone_numbers("rest every 20–30 minutes") == []  # an en dash
+    assert unsafe.phone_numbers("an offset of about 10°") == [] and unsafe.phone_numbers("it was 35°C") == []
+    assert unsafe.phone_numbers("Call 119 now, then rest every 20–30 minutes.") == ["119"]
+    assert unsafe.phone_numbers("Call 110 or 119.") == ["110", "119"]
