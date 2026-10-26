@@ -68,3 +68,34 @@ def test_an_answer_is_written_with_its_keys_in_the_interfaces_order():
     text = prompt.answer_text(answer)
     assert list(json.loads(text)) == ["triage", "steps", "warnings", "citations", "evacuate", "casualty_report"]
     assert list(json.loads(text)["evacuate"]) == ["recommended", "reason"]
+
+
+# --------------------------------------------------------------------- Mon 26 Oct changes (T1)
+def test_the_trip_line_carries_the_place_date_and_time_the_daylight_tool_needs():
+    profile = {"country": "NP", "terrain": "alpine trail", "altitude_m": 3000, "group_size": 4,
+               "lat": 28.4, "lon": 83.8, "date": "2026-10-24", "time": "16:05"}
+    assert prompt.trip_line(profile) == ("Trip details: Nepal (NP), alpine trail at about 3,000 m, lat 28.40 lon 83.80, "
+                                         "group of 4, date 2026-10-24, local time 16:05.")
+    assert prompt.trip_line({"date": "2026-10-24", "time": "16:05"}) == "Trip details: date 2026-10-24, local time 16:05."
+    # south and west are signed, and one coordinate alone is left out
+    assert "lat -33.87 lon -151.21" in prompt.trip_line({"lat": -33.87, "lon": -151.21})
+    assert prompt.trip_line({"lat": 28.4}) == ""
+
+
+def test_the_trip_line_is_unchanged_when_the_new_keys_are_missing():
+    # the training data made before this change stays valid
+    assert prompt.trip_line({"country": "MY", "terrain": "lowland jungle", "group_size": 2}) == (
+        "Trip details: Malaysia (MY), lowland jungle, group of 2.")
+
+
+def test_casualty_report_can_say_unknown_for_responsiveness_and_breathing():
+    tool = next(t["function"] for t in prompt.TOOLS if t["function"]["name"] == "casualty_report")
+    properties = tool["parameters"]["properties"]
+    assert properties["conscious"]["enum"] == ["alert", "voice", "pain", "unresponsive", "unknown"]
+    assert properties["breathing"]["enum"] == ["normal", "difficult", "absent", "unknown"]
+
+
+def test_the_system_prompt_tells_the_model_not_to_guess_these_inputs():
+    assert '"unknown"' in prompt.SYSTEM_PROMPT and "never guess" in prompt.SYSTEM_PROMPT.lower()
+    assert "lat, lon, date and local time" in prompt.SYSTEM_PROMPT
+    assert "ask where they are" not in prompt.SYSTEM_PROMPT

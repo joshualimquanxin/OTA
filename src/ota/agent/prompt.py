@@ -21,7 +21,8 @@ NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps fo
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
 trips. There is no internet: you know only what your tools return. A message may start with a \
-"Trip details:" line from the person's trip form (country, terrain, group size); treat it as true.
+"Trip details:" line from the person's trip form (country, terrain, group size, and the place, date \
+and time); treat it as true.
 
 How to answer:
 - For any first-aid, health or safety question, call search_manuals first. Give only steps the \
@@ -34,6 +35,10 @@ emergency number.
 don't, say the manuals don't cover it and give no first-aid steps of your own.
 - Use daylight, heat_index, wind_chill and water_plan for those questions, and casualty_report \
 to write a rescue handover.
+- For daylight, use the lat, lon, date and local time from the "Trip details:" line. If it doesn't \
+give them, say you can't work out the daylight left; never guess a place, a date or a time.
+- For casualty_report, write "unknown" for conscious or breathing when you weren't told. Never \
+guess them.
 
 Reply with one JSON object with the keys triage, steps, warnings, citations, evacuate \
 (recommended and reason) and casualty_report:
@@ -94,8 +99,10 @@ TOOLS = [
           {"time_of_incident": _text("When it happened, e.g. 14:05."),
            "mechanism": _text("What happened."),
            "injuries_or_illness": _text("The injuries or illness."),
-           "conscious": _text("How responsive the person is.", enum=["alert", "voice", "pain", "unresponsive"]),
-           "breathing": _text("Their breathing.", enum=["normal", "difficult", "absent"]),
+           "conscious": _text("How responsive the person is; unknown if you weren't told.",
+                              enum=["alert", "voice", "pain", "unresponsive", "unknown"]),
+           "breathing": _text("Their breathing; unknown if you weren't told.",
+                              enum=["normal", "difficult", "absent", "unknown"]),
            "treatment_given": {"type": "array", "items": {"type": "string"},
                                "description": "What has been done so far."},
            "location_description": _text("Where you are, as precisely as you can say."),
@@ -127,7 +134,11 @@ def trip_line(profile: dict, names: dict[str, str] | None = None) -> str:
     """The one line that sums up the trip form (docs/INTERFACES.md, "Trip profile"), e.g.
     "Trip details: Nepal (NP), alpine trail at about 3,000 m, group of 4." The app and the
     training data both write it with this function, so the model sees one format. ``names``
-    adds country names for codes beyond the ones emergency_contacts knows; "" if the form is empty."""
+    adds country names for codes beyond the ones emergency_contacts knows; "" if the form is empty.
+
+    The place, date and time are for the daylight tool, whose arguments they are: ``lat`` and
+    ``lon`` (written "lat 28.40 lon 83.80", both or neither), ``date`` ("2026-10-24") and ``time``
+    (the local time, "16:05"), e.g. "..., group of 4, date 2026-10-24, local time 16:05."."""
     known = {**COUNTRIES, **(names or {})}
     parts = []
     code = profile.get("country")
@@ -140,10 +151,16 @@ def trip_line(profile: dict, names: dict[str, str] | None = None) -> str:
         parts.append(f"{profile['terrain']} {altitude}".strip())
     elif altitude:
         parts.append(altitude)
+    if profile.get("lat") is not None and profile.get("lon") is not None:
+        parts.append(f"lat {profile['lat']:.2f} lon {profile['lon']:.2f}")
     if profile.get("season"):
         parts.append(profile["season"])
     if profile.get("group_size"):
         parts.append("alone" if profile["group_size"] == 1 else f"group of {profile['group_size']}")
+    if profile.get("date"):
+        parts.append(f"date {profile['date']}")
+    if profile.get("time"):
+        parts.append(f"local time {profile['time']}")
     return f"{TRIP_PREFIX}{', '.join(parts)}." if parts else ""
 
 

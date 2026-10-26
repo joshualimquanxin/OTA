@@ -108,3 +108,34 @@ def test_the_app_answers_a_message_without_a_browser():
     assert not app.exception
     shown = "\n".join(element.value for element in app.markdown)
     assert "1. " in shown and "Do NOT" in shown and "999" in shown
+
+
+# --------------------------------------------------------------------- the laptop's clock goes in the trip profile (Mon 26 Oct)
+def test_with_clock_adds_the_date_and_time_without_changing_the_form():
+    from datetime import datetime
+
+    from ota.app.profile import with_clock
+
+    form = {"country": "NP", "group_size": 4}
+    result = with_clock(form, now=datetime(2026, 10, 24, 16, 5, 59))
+    assert result == {"country": "NP", "group_size": 4, "date": "2026-10-24", "time": "16:05"}
+    assert form == {"country": "NP", "group_size": 4}  # the form itself is not changed
+
+
+def test_with_clock_keeps_a_date_or_time_the_person_typed():
+    from datetime import datetime
+
+    from ota.app.profile import with_clock
+
+    result = with_clock({"time": "18:30"}, now=datetime(2026, 10, 24, 16, 5))
+    assert result == {"date": "2026-10-24", "time": "18:30"}
+
+
+def test_the_clock_reaches_the_trip_details_line():
+    from datetime import datetime
+
+    from ota.agent import prompt
+    from ota.app.profile import with_clock
+
+    line = prompt.trip_line(with_clock({"country": "JP"}, now=datetime(2026, 7, 3, 9, 0)))
+    assert line == "Trip details: Japan (JP), date 2026-07-03, local time 09:00."

@@ -18,8 +18,8 @@ from ota.guardrails import unsafe
 from ota.tools.emergency import CONTACTS
 from ota.training.dedupe import normal
 
-CONSCIOUS = ("alert", "voice", "pain", "unresponsive")
-BREATHING = ("normal", "difficult", "absent")
+CONSCIOUS = ("alert", "voice", "pain", "unresponsive", "unknown")
+BREATHING = ("normal", "difficult", "absent", "unknown")
 CASUALTY_KEYS = (
     "time_of_incident", "mechanism", "injuries_or_illness", "signs",
     "treatment_given", "location", "group_size", "needs",
