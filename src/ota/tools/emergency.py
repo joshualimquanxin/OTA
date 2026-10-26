@@ -6,7 +6,11 @@ checked in ``checked``. Notes from the check on 24 Oct 2026:
 - Malaysia 999: the UK FCDO health advice for Malaysia says "Call 999 and ask for an ambulance".
 - Nepal: the Government of Canada travel advice lists police 100, medical assistance 102 and
   firefighters 101; 1144 is the Nepal Tourist Police hotline (Nepal Tourism Board; the Canada
-  page gives the Kathmandu office's landline instead), still to confirm on a Nepal government page.
+  page gives the Kathmandu office's landline instead). Confirmed on 26 Oct 2026 on two Nepal
+  government pages, each saying "Dial 1144 (Toll Free, Hot line) for Tourist Police" and "Dial 100
+  for Police assistance": Nepal Police, https://nepalpolice.gov.np/tourist-police, and the
+  Department of Tourism, https://www.tourismdepartment.gov.np/pages/tourist-police/. Neither page
+  lists 101 or 102, so those two still rest on the Government of Canada page (``source`` below).
 - Japan: FCDO health advice says "Dial 119 and ask for an ambulance"; the Japan National Tourism
   Organization's emergencies page gives 110 for the police.
 """

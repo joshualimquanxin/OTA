@@ -128,12 +128,10 @@ def test_the_command_prints_the_tool_result(capsys):
 
 # --------------------------------------------------------------------- T2 (Nixon): the five tools to write
 # Reference values from the published formulas and tables, not from our code. The tests call the
-# functions directly (run_tool would turn the stub's NotImplementedError into an error message).
-# Each test fails until its tool is written. When one passes, delete its xfail line.
-T2 = dict(strict=True, raises=NotImplementedError)
+# functions directly.
+# All five tools are written, so the xfail markers are gone.
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): heat_index", **T2)
 def test_heat_index_hot_and_humid_is_danger():
     # 33 °C = 91.4 °F at 80% humidity: the NWS equation gives 118.7 °F = 48.1 °C, in the "danger" band.
     result = weather.heat_index(33, 80)
@@ -141,27 +139,23 @@ def test_heat_index_hot_and_humid_is_danger():
     assert result["source"] == "US NWS"
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): heat_index", **T2)
 @pytest.mark.parametrize("temp_c, rh, risk", [(30, 50, "caution"), (33, 50, "extreme caution"),
                                               (35, 60, "danger"), (40, 70, "extreme danger")])
 def test_heat_index_risk_bands_follow_the_nws_chart(temp_c, rh, risk):
     assert weather.heat_index(temp_c, rh)["risk"] == risk
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): wind_chill", **T2)
 def test_wind_chill_cold_and_windy():
     # -5 °C with a 30 km/h wind: the NWS equation gives 8.6 °F = -13.0 °C.
     result = weather.wind_chill(-5, 30)
     assert abs(result["wind_chill_c"] - (-13.0)) <= 0.3 and result["source"] == "US NWS"
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): wind_chill", **T2)
 @pytest.mark.parametrize("temp_c, wind_kmh", [(15, 30), (-5, 3)], ids=["too warm", "too calm"])
 def test_wind_chill_outside_the_formula_is_an_error(temp_c, wind_kmh):
     assert "error" in weather.wind_chill(temp_c, wind_kmh)
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): daylight", **T2)
 def test_daylight_left_in_kathmandu():
     # Kathmandu, 24 Oct 2026: sunset 17:26 local time (sunrise-sunset.org gives 11:41:43 UTC; Nepal is UTC+5:45).
     result = daylight.daylight(27.7172, 85.3240, "2026-10-24", "16:05")
@@ -169,13 +163,11 @@ def test_daylight_left_in_kathmandu():
     assert abs(result["daylight_left_h"] - 1.35) <= 0.1
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): daylight", **T2)
 def test_after_sunset_there_is_no_daylight_left():
     result = daylight.daylight(27.7172, 85.3240, "2026-10-24", "18:30")
     assert result["daylight_left_h"] == 0
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): water_plan", **T2)
 def test_water_plan_adds_up_and_cites_its_guideline():
     result = water.water_plan(6, 30, "moderate", 4)
     assert result["litres_total"] == pytest.approx(result["litres_per_person"] * 4)
@@ -184,7 +176,6 @@ def test_water_plan_adds_up_and_cites_its_guideline():
     assert longer["litres_per_person"] >= result["litres_per_person"]
 
 
-@pytest.mark.xfail(reason="T2 (Nixon): casualty_report", **T2)
 def test_casualty_report_fills_the_handover_form_and_a_short_text():
     result = casualty.casualty_report(
         time_of_incident="14:05", mechanism="fall of about 3 m onto rocks", injuries_or_illness="suspected broken lower leg",
@@ -195,3 +186,110 @@ def test_casualty_report_fills_the_handover_form_and_a_short_text():
     assert report["signs"] == {"conscious": "voice", "breathing": "normal", "notes": ""} or report["signs"]["conscious"] == "voice"
     assert report["location"] == {"description": "Annapurna trail, 2 h above Ghorepani", "lat": None, "lon": None}
     assert len(result["text"]) <= 160 and "14:05" in result["text"] and "fall" in result["text"]
+
+
+# --------------------------------------------------------------------- T2 (Nixon): edge cases of my own
+def test_heat_index_below_80_f_is_none_and_uses_the_simple_formula():
+    result = weather.heat_index(20, 50)
+    assert result["risk"] == "none" and result["heat_index_c"] < 21
+
+
+def test_heat_index_rejects_impossible_humidity():
+    assert "error" in weather.heat_index(33, 150) and "error" in weather.heat_index(33, -5)
+
+
+def test_heat_index_nws_dry_and_humid_adjustments_stay_continuous():
+    # the two adjustments must not make the result jump: compare just inside and outside their ranges
+    assert abs(weather.heat_index(35, 12.9)["heat_index_c"] - weather.heat_index(35, 13.1)["heat_index_c"]) < 0.5
+    assert abs(weather.heat_index(30, 84.9)["heat_index_c"] - weather.heat_index(30, 85.1)["heat_index_c"]) < 0.5
+
+
+def test_wind_chill_limits_are_inclusive_at_10_c_and_4_8_kmh():
+    assert "wind_chill_c" in weather.wind_chill(10, 4.8)
+    assert "10 °C" in weather.wind_chill(10.5, 20)["error"] and "4.8" in weather.wind_chill(0, 4)["error"]
+
+
+@pytest.mark.parametrize("args", [(95, 85.3, "2026-10-24", "16:05"), (27.7, 185, "2026-10-24", "16:05"),
+                                  (27.7, 85.3, "24 Oct 2026", "16:05"), (27.7, 85.3, "2026-02-30", "16:05"),
+                                  (27.7, 85.3, "2026-10-24", "4pm"), (27.7, 85.3, "2026-10-24", "25:00")])
+def test_daylight_bad_input_is_an_error_with_a_hint(args):
+    assert "error" in daylight.daylight(*args)
+
+
+def test_daylight_uses_the_places_own_time_zone():
+    # Kathmandu is UTC+5:45, Tokyo UTC+9, Kuala Lumpur UTC+8: the same 16:05 means a different amount of light left
+    kathmandu = daylight.daylight(27.7172, 85.3240, "2026-10-24", "16:05")
+    tokyo = daylight.daylight(35.6762, 139.6503, "2026-10-24", "16:05")
+    kl = daylight.daylight(3.139, 101.6869, "2026-10-24", "16:05")
+    # loose windows, not reference values: what matters is that each sunset is in that place's own clock time
+    assert "16:40" <= tokyo["sunset"] <= "17:10"
+    assert "18:55" <= kl["sunset"] <= "19:20" and kl["daylight_left_h"] > 2.5
+    assert kathmandu["daylight_left_h"] < kl["daylight_left_h"]
+
+
+def test_water_plan_is_in_half_litres_and_rounds_up():
+    result = water.water_plan(1, 30, "low", 1)
+    assert result["litres_per_person"] == 1.0  # 0.71 L rounded up to the next 0.5
+    for hours in (1, 3, 6, 10):
+        for exertion in ("low", "moderate", "high"):
+            for temp in (5, 20, 35):
+                value = water.water_plan(hours, temp, exertion, 3)
+                assert value["litres_per_person"] * 2 == int(value["litres_per_person"] * 2)
+                assert value["litres_total"] == value["litres_per_person"] * 3
+
+
+def test_water_plan_hot_needs_more_than_cool_and_harder_needs_more_than_easier():
+    assert water.water_plan(6, 33, "moderate", 1)["litres_per_person"] > water.water_plan(6, 15, "moderate", 1)["litres_per_person"]
+    assert water.water_plan(6, 30, "high", 1)["litres_per_person"] >= water.water_plan(6, 30, "low", 1)["litres_per_person"]
+
+
+@pytest.mark.parametrize("args", [(0, 30, "low", 2), (-1, 30, "low", 2), (6, 30, "extreme", 2), (6, 30, "low", 0), (6, 30, "low", 2.5)])
+def test_water_plan_bad_input_is_an_error(args):
+    assert "error" in water.water_plan(*args)
+
+
+def _report(**changes):
+    args = dict(time_of_incident="14:05", mechanism="fall of about 3 m onto rocks", injuries_or_illness="suspected broken lower leg",
+                conscious="voice", breathing="normal", treatment_given=["splinted the leg"], location_description="Annapurna trail",
+                group_size=4)
+    return casualty.casualty_report(**{**args, **changes})
+
+
+def test_casualty_report_sms_never_goes_over_160_characters_and_keeps_the_gps():
+    long = "x " * 200
+    result = _report(mechanism=long, injuries_or_illness=long, location_description=long, needs=long, lat=28.39, lon=83.77)
+    assert len(result["text"]) <= 160 and "GPS 28.39000,83.77000" in result["text"]
+    assert result["report"]["mechanism"] == long  # the full report is never shortened, only the SMS
+
+
+def test_casualty_report_sms_says_not_breathing_plainly_and_orders_the_fields():
+    text = _report(breathing="absent", conscious="unresponsive", needs="helicopter")["text"]
+    assert "NOT breathing" in text and "unresponsive" in text
+    assert text.index("14:05") < text.index("fall") < text.index("broken") < text.index("breathing") < text.index("group of 4") < text.index("needs helicopter")
+
+
+def test_casualty_report_can_say_unknown_instead_of_guessing():
+    result = _report(conscious="unknown", breathing="unknown")
+    assert result["report"]["signs"] == {"conscious": "unknown", "breathing": "unknown", "notes": ""}
+    assert "breathing unknown" in result["text"]
+
+
+@pytest.mark.parametrize("changes", [dict(conscious="awake"), dict(breathing="fine"), dict(group_size=0), dict(treatment_given="splint"),
+                                     dict(lat=28.0), dict(lat=100.0, lon=10.0)])
+def test_casualty_report_bad_input_is_an_error(changes):
+    assert "error" in _report(**changes)
+
+
+def test_all_five_tools_work_through_run_tool_the_way_the_assistant_calls_them():
+    calls = {
+        "heat_index": {"temp_c": 33, "rh": 80},
+        "wind_chill": {"temp_c": -5, "wind_kmh": 30},
+        "daylight": {"lat": 27.7172, "lon": 85.324, "date": "2026-10-24", "now": "16:05"},
+        "water_plan": {"hours": 6, "temp_c": 30, "exertion": "moderate", "people": 4},
+        "casualty_report": dict(time_of_incident="14:05", mechanism="fall", injuries_or_illness="leg", conscious="alert",
+                                breathing="normal", treatment_given=[], location_description="trail", group_size=2),
+    }
+    for name, arguments in calls.items():
+        result = tools.run_tool(name, arguments)
+        assert "error" not in result, (name, result)
+        json.dumps(result)  # the model reads it as JSON
