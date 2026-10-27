@@ -101,3 +101,15 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: `PHONE` in `ota.guardrails.unsafe` skipped a number followed by a unit, but not the first number of a range written with "to" or an en dash, nor one followed by "°".
 - Fix: `PHONE` also skips a number followed by "°", by an en or em dash and a digit, or by "to" and a digit.
 - Verification: `tests/test_unsafe.py::test_ranges_and_degrees_are_not_phone_numbers`; re-running the drafter turned the 5 saved replies into rows at no cost (117 of 117 drafted).
+
+### 2026-10-28 · teacher · OpenRouter answered every request with 401 "User not found"
+- Symptom: with the new OpenRouter key in `.env`, reading the key's details and the credit balance worked ($10 credited), but every chat request, for any model, came back 401 "User not found".
+- Cause: the key was a provisioning (management) key (`is_provisioning_key: true` in `GET /api/v1/key`): it can manage keys and read the balance but can't run models.
+- Fix: an ordinary API key from openrouter.ai/settings/keys, with a $9.97 spending limit, in `.env` as `OPEN_ROUTER_KEY`; when OpenRouter rejects a key, the teacher now says it must be that kind and not a provisioning key.
+- Verification: a one-request test was answered by Groq through OpenRouter (`provider: Groq`, $0.00015); `tests/test_teacher.py::test_a_provisioning_key_is_explained`.
+
+### 2026-10-28 · SFT data · the teacher copied the trip-details line into the user's message
+- Symptom: in the first 14-piece trial, 46 of the 47 conversations with a "Trip details:" line had it twice: the line the code puts in front of the message, then the same line at the start of the message the teacher wrote.
+- Cause: the teacher is shown each slot's `trip_details` so its message doesn't contradict them, and it wrote them into the message; nothing told it not to, and no rule checked.
+- Fix: the teacher's instructions say the app adds that line, so not to write it; a copy of the line at the start of a message is removed, and a message that still has "trip details" in it is left out.
+- Verification: `tests/test_make_sft_data.py::test_a_trip_details_line_the_teacher_copied_into_the_message_comes_once` and `::test_a_message_that_still_has_trip_details_in_it_is_left_out`; the second trial had 0 of 44.
