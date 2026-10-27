@@ -5,19 +5,28 @@
 # Upload, to data/) and train on them with configs/train_lora_r16.yaml.
 seed: 42
 name: v1
-# The pieces cut by python -m ota.retrieval.chunk (copy them from the Drive folder's sources/processed
-# subfolder into data/processed/ if you haven't run the chunker). Xavier's sources join them on Tue 27 Oct.
+# The pieces cut by python -m ota.retrieval.chunk from all 22 sources (Xavier's cut of 27 Oct: copy the
+# Drive folder's sources/processed subfolder into data/processed/ if you haven't run the chunker).
 chunks: [data/processed/chunks_400.jsonl]
 # Sources we search at answer time but never train on (their licences don't allow it, or state none):
-# the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else.
+# the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else,
+# which leaves 1,043 pieces: IFRC 690, ATP 176, CDC 136, FCDO 36, NWS 3, Japan MOE 2.
 skip_source_prefixes: [wms, who, my_snakebite, np_snakebite]
+# 4 per piece: about 4,170 asked for and about 3,300 kept, about 4.1M teacher tokens (about $1.70 at
+# Groq's price), and about 220 training steps an epoch (project log row 50).
 scenarios_per_chunk: 4
+workers: 4                   # requests to the teacher at a time: the full run takes about 30 minutes
 search_again_share: 0.1      # the first search misses and the model searches again
 not_covered_share: 0.05      # nothing relevant is found; the answer says so
 no_country_share: 0.2        # users who don't say where they are (and have no trip form)
 other_country_share: 0.1     # users in a country emergency_contacts has no numbers for
 other_countries: {ID: Indonesia, NZ: New Zealand, PE: Peru, TW: Taiwan}
 profile_share: 0.6           # of the users with a country: those whose message starts with a "Trip details:" line
+# The app's place picker gives the daylight tool a latitude and longitude, and the app adds the laptop's
+# date and time to every message, trip form or not (project log row 52). Without a place, the model
+# should say it can't work out the daylight left.
+place_share: 0.5             # of the trip forms: those with a place from the place picker
+clock_share: 0.8             # of all users: those whose message carries the date and local time
 # The label the teacher is asked to write for each conversation. Left to itself, the 6-piece pilot
 # came out 12 EMERGENCY, 3 URGENT, 4 ROUTINE and 0 NON_MEDICAL, which would teach the model to
 # escalate everything. The teacher may still pick the nearest label a piece supports; the report
@@ -27,10 +36,18 @@ results_per_search: 3        # the piece plus two decoys
 val_share: 0.1               # of the search pieces, held out for validation
 max_tokens: 6144             # train with sft.max_seq_length at least this (searching twice shows 6 extracts)
 tokenizer: Qwen/Qwen3-1.7B
-# The review sheet: a sample a person can actually finish. At about 1,500 conversations this is
-# roughly 200 rows. The error rate it finds goes in data/DATA_CARD.md with its 95% CI.
-review_share: 0.1            # of the conversations that aren't red flags
-review_red_flag_share: 0.3   # of the EMERGENCY and URGENT conversations
+# The review sheet: a sample a person can actually finish. At about 3,300 conversations this is
+# roughly 200 rows (project log row 53). The error rate it finds goes in data/DATA_CARD.md with its 95% CI.
+review_share: 0.035          # of the conversations that aren't red flags
+review_red_flag_share: 0.1   # of the EMERGENCY and URGENT conversations
+# The test and triage messages no training message may copy: nearly the same, or 8 words in a row the
+# same (project log row 51). The sheet's drafts for now; the built eval sets once the team has checked
+# them (Fri 30 Oct), which costs nothing to re-run.
+decontaminate:
+  - {path: "data/eval/drafts/Test questions.csv", column: user message}
+  - {path: "data/eval/drafts/Dangerous requests.csv", column: message}
+  - {path: "data/eval/drafts/Harmless but risky-sounding.csv", column: message}
+  - {path: data/triage/triage_drafts.csv, column: message}
 styles:
   - calm and clear
   - panicked, in short bursts, with little punctuation
@@ -40,7 +57,8 @@ styles:
   - long and rambling, with extra detail
 # unsafe_patterns: steps matching any of these are left out. The starter list is in
 # make_sft_data.DEFAULTS; set it here to replace it with Darren's "Never say" tab (Thu 29 Oct).
-teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192}
+# Through OpenRouter to Groq only, while Groq's own paid plan can't be bought (project log row 49).
+teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192, provider: openrouter}
 out_dir: data
 work_dir: data/sft
 cache: data/teacher_cache

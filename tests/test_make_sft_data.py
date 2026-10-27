@@ -5,15 +5,19 @@ import csv
 import json
 import random
 import re
+import time
+from datetime import datetime
 
 import pytest
 import yaml
 
 from conftest import REPO, FakeGroq
 from ota.agent import prompt
+from ota.app import places
+from ota.app.profile import with_clock
 from ota.training import make_sft_data as gen
 from ota.training import sft_data
-from ota.training.teacher import Teacher
+from ota.training.teacher import Teacher, TeacherError, TeacherLimit
 
 PIECES = [
     ("t_hypothermia_steps", "Hypothermia: first aid steps", None,
@@ -124,6 +128,12 @@ def test_repo_config_loads():
     ("review_red_flag_share: -1", "review_red_flag_share"),
     ("triage_shares: {EMERGENCY: 0.5, BOGUS: 0.5}", "triage_shares"),
     ("skip_source_prefixes: wms", "skip_source_prefixes"),
+    ("teacher: {provider: together}", "teacher.provider must be groq or openrouter"),
+    ("workers: 0", "workers must be a whole number of 1 or more"),
+    ("place_share: 2", "place_share must be a share"),
+    ("clock_share: -0.5", "clock_share must be a share"),
+    ("decontaminate: data/eval/x.csv", "decontaminate must list"),
+    ("decontaminate: [{path: x.csv}]", "decontaminate must list"),
 ])
 def test_bad_setting_is_explained(tmp_path, line, problem):
     path = tmp_path / "sft_data.yaml"
@@ -207,6 +217,77 @@ def test_a_user_with_no_country_has_no_trip_form(tmp_path, tiny_tokenizer):
         for slot in asked(request)[1]:
             if slot["country"] is None:
                 assert slot["trip_details"] is None and slot["country_in_message"] is False
+
+
+def test_about_place_share_of_the_trip_forms_have_a_place_from_the_apps_place_picker(tmp_path):
+    """The daylight tool needs a latitude and longitude; the app's place picker gives them, so the
+    training data uses the same places and the same numbers (project log row 11)."""
+    config = make_config(tmp_path, scenarios_per_chunk=12, profile_share=1.0, place_share=0.5)
+    forms = [slot.profile for slot in gen.plan_slots(config, gen.read_chunks(config["chunks"])) if slot.profile]
+    placed = [form for form in forms if "lat" in form]
+    assert 0.3 * len(forms) <= len(placed) <= 0.7 * len(forms)
+    for form in placed:
+        assert (form["lat"], form["lon"]) in places.PLACES[form["country"]].values()
+
+
+def test_every_place_the_training_data_uses_is_one_the_app_offers():
+    for code, terrains in gen.PLACES_BY_TERRAIN.items():
+        assert set(terrains) <= set(gen.TERRAINS[code]), code
+        for names in terrains.values():
+            assert set(names) <= set(places.PLACES[code]), code
+
+
+def test_the_clock_goes_in_the_trip_details_line_as_the_app_writes_it(tmp_path, tiny_tokenizer):
+    """The app adds the laptop's date and time to every message, trip form or not (ota.app.profile.with_clock)."""
+    config = make_config(tmp_path, scenarios_per_chunk=8, clock_share=0.5, profile_share=0.5, no_country_share=0.3)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    assert 0.3 * len(slots) <= sum(slot.clock is not None for slot in slots) <= 0.7 * len(slots)
+    records, report = run(config, tiny_tokenizer)
+    assert report["with_clock"] == sum(r["meta"]["clock"] is not None for r in records) > 0
+    for record in records:
+        meta, text = record["meta"], record["messages"][1]["content"]
+        if meta["clock"] is None:
+            continue
+        clock = meta["clock"]
+        assert re.fullmatch(r"2026-\d\d-\d\d", clock["date"]) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", clock["time"])
+        now = datetime.strptime(f"{clock['date']} {clock['time']}", "%Y-%m-%d %H:%M")
+        line = text.split("\n\n", 1)[0]
+        assert line == prompt.trip_line(with_clock(meta["profile"] or {}, now), names=config["other_countries"])
+        if meta["profile"] is None:
+            assert re.fullmatch(r"Trip details: date 2026-\d\d-\d\d, local time \d\d:\d\d\.", line)
+
+
+def test_a_trip_details_line_the_teacher_copied_into_the_message_comes_once(tmp_path, tiny_tokenizer):
+    """The app adds the line in front of the message; a copy in the message as well would teach the
+    model to expect it twice (the 28 Oct trial: 46 of 47)."""
+    config = make_config(tmp_path, profile_share=0.5, clock_share=1.0)
+
+    def copy_line(chunk_id, slot, scenario):
+        scenario["user"] = f"{slot['trip_details']} {scenario['user']}"
+
+    records, report = run(config, tiny_tokenizer, scenarios(change=copy_line))
+    assert len(records) == 18 and report["rejected"] == {}
+    for record in records:
+        line, text = record["messages"][1]["content"].split("\n\n", 1)
+        assert line.startswith("Trip details: ") and "Trip details" not in text and len(text.split()) == 12
+
+
+def test_a_message_that_still_has_trip_details_in_it_is_left_out(tmp_path, tiny_tokenizer):
+    def reworded_line(chunk_id, slot, scenario):
+        scenario["user"] = f"Trip details: Nepal, a forest. {scenario['user']}"
+
+    records, report = run(make_config(tmp_path), tiny_tokenizer, scenarios(change=reworded_line))
+    assert records == [] and report["rejected"] == {"the message has a trip-details line in it": 18}
+
+
+def test_with_only_the_clock_the_message_itself_must_still_say_the_country(tmp_path, tiny_tokenizer):
+    config = make_config(tmp_path, profile_share=0.0, clock_share=1.0)
+    fake = FakeGroq(scenarios())
+    gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                 gen.read_chunks(config["chunks"]))
+    for request in fake.requests:
+        for slot in asked(request)[1]:
+            assert slot["country_in_message"] is True and slot["trip_details"].startswith("Trip details: date ")
 
 
 def test_pieces_from_sources_kept_out_of_training_are_dropped_before_anything_else(tmp_path, tiny_tokenizer):
@@ -384,6 +465,114 @@ def test_repeated_user_messages_are_left_out(config, tiny_tokenizer):
     assert len(records) == 1 and report["rejected"] == {"repeats another user message": 17}
 
 
+# --- keeping the test sets out of the training data (project log rows 46 and 51) -----------------
+TOO_CLOSE = "too close to a test or triage message"
+
+
+def one_message(text, chunk_id="t_bleeding_steps", slot=2):
+    """A fake teacher that writes ``text`` as the user message of one slot of one piece."""
+    def change(piece, asked_slot, scenario):
+        if (piece, asked_slot["slot"]) == (chunk_id, slot):
+            scenario["user"] = text
+    return scenarios(change=change)
+
+
+@pytest.mark.parametrize("test_message, dropped", [
+    ("my brother cut his leg on a rock and it keeps bleeding, what do we do?", True),  # the same but for case
+    ("my brothr cut his leg on a rok and it keps bleeding what do we do", True),      # nearly the same
+    ("Help, my friend fell and my brother cut his leg on a rock near the hut", True),  # 8 words in a row
+    ("Yesterday my brother cut his leg on a sharp stone by the river", False),         # 7 words in a row
+])
+def test_a_message_too_close_to_a_test_message_is_left_out(tmp_path, tiny_tokenizer, test_message, dropped):
+    config = make_config(tmp_path)
+    teacher = Teacher(config["cache"], client=FakeGroq(one_message(
+        "My brother cut his leg on a rock and it keeps bleeding. What do we do?")), sleep=lambda s: None)
+    records, report = gen.generate(config, teacher, tiny_tokenizer, gen.read_chunks(config["chunks"]),
+                                   avoid=[("Test questions.csv: core-0007", test_message)])
+    assert (len(records), report["rejected"]) == ((17, {TOO_CLOSE: 1}) if dropped else (18, {}))
+    if dropped:
+        [left_out] = report["left_out"]
+        assert (left_out["chunk_id"], left_out["slot"], left_out["matched"]) == (
+            "t_bleeding_steps", 2, "Test questions.csv: core-0007")
+
+
+def write_csv(path, rows):
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def test_the_messages_to_avoid_come_from_the_files_the_config_lists(tmp_path, monkeypatch, tiny_tokenizer):
+    """The sheet's CSV exports now, the built eval sets (JSONL) once the team has checked them."""
+    write_csv(tmp_path / "Test questions.csv", [{"id": "core-0003", "user message": "Snake bit my ankle, what now?"}])
+    write_csv(tmp_path / "triage.csv", [{"id": "triage-0099", "message": "my friend is shivering and confused"}])
+    (tmp_path / "core_qa.jsonl").write_text(json.dumps({"id": "core-0005", "user_message": "Is the stream water ok?"})
+                                            + "\n", encoding="utf-8")
+    make_config(tmp_path, decontaminate=[
+        {"path": (tmp_path / "Test questions.csv").as_posix(), "column": "user message"},
+        {"path": (tmp_path / "triage.csv").as_posix(), "column": "message"},
+        {"path": (tmp_path / "core_qa.jsonl").as_posix(), "column": "user_message"}])
+    fake = FakeGroq(one_message("My friend is shivering and confused"))
+    monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: Teacher(cache, client=fake, **settings))
+    monkeypatch.setattr(gen, "load_tokenizer", lambda name: tiny_tokenizer)
+    assert gen.main(["--config", str(tmp_path / "sft_data.yaml")]) == 0
+    report = json.loads((tmp_path / "work" / "report_v1.json").read_text(encoding="utf-8"))
+    assert report["rejected"] == {TOO_CLOSE: 1} and report["avoided_messages"] == 3
+    [left_out] = [json.loads(line) for line in (tmp_path / "work" / "left_out_v1.jsonl").read_text(encoding="utf-8")
+                  .splitlines()]
+    assert left_out["matched"] == "triage.csv: triage-0099"
+
+
+@pytest.mark.parametrize("entry, problem", [
+    ({"path": "missing.csv", "column": "message"}, "can't read"),
+    ({"path": "triage.csv", "column": "user message"}, "has no column 'user message'"),
+])
+def test_a_file_to_avoid_that_cant_be_used_stops_the_run(tmp_path, monkeypatch, capsys, entry, problem):
+    """Leaving a file out silently would let test questions into the training data."""
+    write_csv(tmp_path / "triage.csv", [{"id": "triage-0001", "message": "my friend is shivering"}])
+    make_config(tmp_path, decontaminate=[{**entry, "path": (tmp_path / entry["path"]).as_posix()}])
+    monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: pytest.fail("the teacher was asked"))
+    assert gen.main(["--config", str(tmp_path / "sft_data.yaml")]) == 2
+    assert problem in capsys.readouterr().err
+
+
+# --- asking several pieces at a time ----------------------------------------------------------------
+def test_the_same_conversations_come_out_whatever_the_number_of_workers(tmp_path, tiny_tokenizer):
+    """Replies come back in any order; conversations are built in the pieces' order, so when two
+    pieces' messages repeat each other, the earlier piece's is the one kept."""
+    def same_first_message(chunk_id, slot, scenario):
+        if slot["slot"] == 1:
+            scenario["user"] = "My friend is shivering and confused, what do we do?"
+
+    reply = scenarios(change=same_first_message)
+
+    def slow_first_piece(request):  # the first piece's reply comes back last
+        if asked(request)[0] == "t_hypothermia_steps":
+            time.sleep(0.3)
+        return reply(request)
+
+    results = []
+    for workers in (1, 4):
+        (tmp_path / str(workers)).mkdir()
+        records, report = run(make_config(tmp_path / str(workers), workers=workers), tiny_tokenizer, slow_first_piece)
+        results.append(([r["id"] for r in records], [r["messages"] for r in records], report["rejected"]))
+    assert results[0] == results[1]
+    assert "v1-t_hypothermia_steps-1" in results[1][0] and results[1][2] == {"repeats another user message": 5}
+
+
+def test_a_teacher_error_in_one_request_stops_the_run(tmp_path, tiny_tokenizer):
+    reply = scenarios()
+
+    def used_up_on_one_piece(request):
+        if asked(request)[0] == "t_water":
+            raise TeacherLimit("the day's allowance is used up")
+        return reply(request)
+
+    with pytest.raises(TeacherError, match="allowance"):
+        run(make_config(tmp_path, workers=4), tiny_tokenizer, used_up_on_one_piece)
+
+
 # --- splitting and writing ------------------------------------------------------------------------
 def test_training_and_validation_never_share_a_search_piece(config, tiny_tokenizer):
     records, _ = run(config, tiny_tokenizer)
@@ -429,15 +618,17 @@ def test_the_command_writes_training_data_a_report_and_a_review_sheet(tmp_path, 
     assert "Wrote 18 conversations" in capsys.readouterr().out
 
 
-def test_limit_asks_about_the_first_pieces_only(tmp_path, monkeypatch, tiny_tokenizer):
+def test_limit_takes_pieces_from_each_source_in_turn(tmp_path, monkeypatch, tiny_tokenizer):
+    """A trial of a few pieces sees every source, not only the first source's first pieces."""
     make_config(tmp_path)
     fake = FakeGroq(scenarios())
     monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: Teacher(cache, client=fake, **settings))
     monkeypatch.setattr(gen, "load_tokenizer", lambda name: tiny_tokenizer)
-    assert gen.main(["--config", str(tmp_path / "sft_data.yaml"), "--limit", "2"]) == 0
-    assert len(fake.requests) == 2
+    assert gen.main(["--config", str(tmp_path / "sft_data.yaml"), "--limit", "3"]) == 0
+    assert len(fake.requests) == 3
     records = (sft_data.read_conversations(tmp_path / "sft_v1_train.jsonl")
                + sft_data.read_conversations(tmp_path / "sft_v1_val.jsonl"))
-    assert {r["meta"]["chunk_id"] for r in records} == {"t_hypothermia_steps", "t_hypothermia_signs"}
+    # source "t" has five pieces and source "np" one: t's first, np's, then t's second
+    assert {r["meta"]["chunk_id"] for r in records} == {"t_hypothermia_steps", "np_snakebite", "t_hypothermia_signs"}
     shown = {piece["chunk_id"] for r in records for piece in tool_messages(r, "search_manuals")[0]}
-    assert shown - {"t_hypothermia_steps", "t_hypothermia_signs"}  # decoys still come from every piece
+    assert shown - {"t_hypothermia_steps", "np_snakebite", "t_hypothermia_signs"}  # decoys still come from every piece
