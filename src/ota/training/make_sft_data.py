@@ -13,9 +13,12 @@ warnings, taken only from the piece. Planning the labels keeps the data from bei
 mostly emergencies, which would teach the model to escalate everything.
 
 A user who filled in the trip form has a "Trip details:" line in front of their message,
-written by ota.agent.prompt so the app writes exactly the same line at answer time.
-Pieces from sources we search but don't train on (``skip_source_prefixes``, e.g. the WMS
-guidelines) are dropped before anything else, so they appear neither as answers nor as decoys.
+written by ota.agent.prompt so the app writes exactly the same line at answer time. Some
+forms have a place from the app's place picker (its latitude and longitude, for the daylight
+tool), and most messages carry the date and local time, which the app adds to every message,
+form or not. Pieces from sources we search but don't train on (``skip_source_prefixes``, e.g.
+the WMS guidelines) are dropped before anything else, so they appear neither as answers nor as
+decoys.
 
 The code, not the teacher, builds each conversation, in the format train_sft reads
 (sft_data). The model sees the system prompt and tools from ota.agent.prompt, calls
@@ -34,13 +37,17 @@ help with a number it returned. A user with no country is told to call their loc
 emergency number; a country without numbers gets the tool's error.
 
 Scenarios that break a rule (shape, calling for help first, phone numbers, unsafe
-advice, repeats, length) are left out and counted. Training and validation split by
-search piece, so validation measures pieces the model never trained on. A review sheet
-lists a share of the red-flag conversations and a share of the rest for a person to
-check; the error rate found goes in the data card.
+advice, repeats, length) are left out and counted, and so are user messages too close
+to a test or triage message (``decontaminate``): nearly the same, or sharing a run of
+RUN_WORDS words. Training and validation split by search piece, so validation measures
+pieces the model never trained on. A review sheet lists a share of the red-flag
+conversations and a share of the rest for a person to check; the error rate found goes
+in the data card.
 
-The teacher's replies are saved (ota.training.teacher), so changing the system prompt,
-the tools or this assembly and running again costs nothing.
+The teacher is asked about ``workers`` pieces at a time; the conversations are built in
+the pieces' order afterwards, so the result doesn't depend on which reply came back first.
+Its replies are saved (ota.training.teacher), so changing the system prompt, the tools or
+this assembly and running again costs nothing.
 """
 
 from __future__ import annotations
@@ -53,19 +60,22 @@ import random
 import re
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
 from ota.agent.prompt import NOT_COVERED  # one sentence for training and the scorer
+from ota.app.places import PLACES  # the trip form's place picker: the same places and numbers as the app
 from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
 from ota.training import sft_data
-from ota.training.dedupe import Seen, normal
-from ota.training.teacher import DEFAULT_MODEL, Teacher, TeacherBadReply, TeacherError, plain
+from ota.training.dedupe import Seen, normal, same
+from ota.training.teacher import DEFAULT_MODEL, PROVIDERS, Teacher, TeacherBadReply, TeacherError, plain
 
 RECIPES = ("answer", "search_again", "not_covered")
 RED_FLAGS = ("EMERGENCY", "URGENT")
@@ -82,6 +92,23 @@ TERRAINS = {
 # Terrains that come with an altitude in the trip-details line: the range in metres.
 ALTITUDES = {"alpine trail": (2500, 4500), "high mountain pass": (3500, 5400), "alpine ridge": (2000, 3000),
              "volcanic highland": (1200, 2400)}
+# The places of the app's place picker (ota.app.places) that fit each terrain, for the trip forms
+# that have a place. A terrain with none here (or a country the picker doesn't know) gets no place.
+PLACES_BY_TERRAIN = {
+    "MY": {"tropical rainforest trail": ["Kinabalu Park", "Taman Negara (Kuala Tahan)", "Gunung Tahan",
+                                         "Cameron Highlands", "Gunung Mulu National Park"],
+           "lowland jungle": ["Taman Negara (Kuala Tahan)", "Gunung Mulu National Park"],
+           "limestone hills": ["Gunung Mulu National Park"],
+           "mangrove and coastal trail": ["Penang National Park"]},
+    "NP": {"alpine trail": ["Namche Bazaar", "Annapurna Base Camp", "Langtang (Kyanjin Gompa)", "Ghorepani / Poon Hill"],
+           "high mountain pass": ["Thorong La (Annapurna Circuit)", "Everest Base Camp"],
+           "river valley trail": ["Pokhara"],
+           "forested foothills": ["Ghorepani / Poon Hill", "Kathmandu", "Pokhara"]},
+    "JP": {"forested mountain trail": ["Mount Takao", "Kumano Kodo (Hongu)", "Yakushima (Jomon Sugi)", "Kamikochi"],
+           "volcanic highland": ["Mount Fuji (Yoshida 5th station)", "Daisetsuzan (Asahidake)"],
+           "alpine ridge": ["Daisetsuzan (Asahidake)"]},
+}
+RUN_WORDS = 8  # a training message sharing this many words in a row with a test message is too close to it
 
 DEFAULTS: dict[str, Any] = {
     "seed": 42,
@@ -95,6 +122,11 @@ DEFAULTS: dict[str, Any] = {
     "other_country_share": 0.1,  # users in a country emergency_contacts has no numbers for
     "other_countries": {"ID": "Indonesia", "NZ": "New Zealand", "PE": "Peru", "TW": "Taiwan"},
     "profile_share": 0.6,  # of the users with a country: those who filled in the trip form ("Trip details:" line)
+    "place_share": 0.0,  # of the trip forms: those with a place from the app's place picker (its lat and lon)
+    "clock_share": 0.0,  # of all users: those whose message carries the date and local time, as the app adds
+    # The test and triage messages the training data must not copy: [{path: <.csv or .jsonl>, column: <name>}].
+    "decontaminate": [],
+    "workers": 4,  # requests to the teacher at a time
     # The label the teacher is asked to write for, by share. It may write the nearest label the piece
     # supports instead, so the report shows what was asked for and what was written.
     "triage_shares": {"EMERGENCY": 0.2, "URGENT": 0.25, "ROUTINE": 0.35, "NON_MEDICAL": 0.2},
@@ -118,7 +150,7 @@ DEFAULTS: dict[str, Any] = {
         r"\bbutter\b[^.]{0,40}\bburn",
     ],
     "teacher": {"model": DEFAULT_MODEL, "reasoning_effort": "medium", "temperature": 1.0,
-                "max_completion_tokens": 8192},
+                "max_completion_tokens": 8192, "provider": "groq"},
     "out_dir": "data",
     "work_dir": "data/sft",
     "cache": "data/teacher_cache",
@@ -131,8 +163,9 @@ list of slots. For each slot, write a scenario:
 
 - user: what a person on a trek might type to OTA, about a situation this extract covers, in the \
 slot's style. Vary who is hurt, what happened, ages, places and how far they are from help. \
-Where they are: if the slot has trip_details, they filled in a trip form that says so, and the \
-message may name the place or not, but must not contradict it. If country_in_message is true, \
+Where and when: if the slot has trip_details, the app adds that line in front of the message (from \
+the trip form, and the date and local time), so don't write it in user; the message may name the \
+place or not, but must not contradict it. If country_in_message is true, \
 the message must make the country clear, by naming the country or a well-known place in it. If \
 the country is null, name no place, region or country.
 - triage: the slot's triage is the label to write for. EMERGENCY: a life is in danger now. \
@@ -199,6 +232,7 @@ class Slot:
     recipe: str  # answer, search_again or not_covered
     wanted: str = "ROUTINE"  # the triage label the teacher is asked to write for
     profile: dict | None = None  # the trip form (country, terrain, group size...), or None if it wasn't filled in
+    clock: dict | None = None  # the date and local time the app adds ({"date", "time"}), or None
 
 
 # --------------------------------------------------------------------- the config
@@ -215,13 +249,13 @@ def load_config(path: str | Path) -> dict:
     for name in ("seed",):
         if not settings.whole(config[name], 0):
             fail(f"{name} must be a whole number")
-    for name in ("scenarios_per_chunk", "results_per_search", "max_tokens"):
+    for name in ("scenarios_per_chunk", "results_per_search", "max_tokens", "workers"):
         if not settings.whole(config[name], 1):
             fail(f"{name} must be a whole number of 1 or more")
     if config["results_per_search"] < 2:
         fail("results_per_search must be 2 or more: the piece plus at least one decoy")
     for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
-                 "review_share", "review_red_flag_share", "profile_share"):
+                 "review_share", "review_red_flag_share", "profile_share", "place_share", "clock_share"):
         if not settings.share(config[name]):
             fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
     for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
@@ -252,7 +286,15 @@ def load_config(path: str | Path) -> dict:
             re.compile(pattern)
         except (re.error, TypeError) as err:
             fail(f"unsafe_patterns has one that isn't a valid regular expression ({pattern!r}: {err})")
+    avoid = config["decontaminate"]
+    if not isinstance(avoid, list) or not all(
+            isinstance(entry, dict) and set(entry) == {"path", "column"}
+            and all(isinstance(entry[key], str) and entry[key] for key in entry) for entry in avoid):
+        fail("decontaminate must list the files of test and triage messages to keep out of the training data, "
+             "each as {path: data/triage/triage_drafts.csv, column: message}")
     teacher = config["teacher"]
+    if teacher["provider"] not in PROVIDERS:
+        fail("teacher.provider must be groq or openrouter")
     if teacher["reasoning_effort"] not in ("low", "medium", "high"):
         fail("teacher.reasoning_effort must be low, medium or high")
     if not settings.whole(teacher["max_completion_tokens"], 256):
@@ -287,6 +329,44 @@ def read_chunks(paths: list[str]) -> list[dict]:
     return chunks
 
 
+def read_avoid(entries: list[dict]) -> list[tuple[str, str]]:
+    """The messages in the files ``decontaminate`` lists, as (label, text): a column of a CSV file
+    (a sheet tab's export) or a field of a JSONL file (a built eval set). A file that can't be
+    read, or lacks the column, is an error: leaving it out would let its messages into training."""
+    messages = []
+    for entry in entries:
+        path, column = Path(entry["path"]), entry["column"]
+        try:
+            if path.suffix == ".jsonl":
+                rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+                columns = list(rows[0]) if rows else []
+            else:
+                with path.open(encoding="utf-8-sig", newline="") as handle:
+                    reader = csv.DictReader(handle)
+                    rows, columns = list(reader), list(reader.fieldnames or [])
+        except OSError as err:
+            raise ConfigError(f"decontaminate: can't read {path.as_posix()}: {err.strerror}") from None
+        except ValueError:
+            raise ConfigError(f"decontaminate: {path.as_posix()} has a line that isn't valid JSON") from None
+        if column not in columns:
+            raise ConfigError(f"decontaminate: {path.as_posix()} has no column '{column}' "
+                              f"(its columns: {', '.join(columns) or 'none'})")
+        messages += [(f"{path.name}: {row.get('id') or number}", row[column])
+                     for number, row in enumerate(rows, 1) if isinstance(row.get(column), str) and row[column].strip()]
+    return messages
+
+
+def in_turn(chunks: list[dict], limit: int) -> list[dict]:
+    """``limit`` pieces taken from each source in turn, each source's in their own order, so a
+    trial run sees every source."""
+    queues = {}
+    for chunk in chunks:
+        queues.setdefault(chunk["source_id"], []).append(chunk)
+    rounds = max((len(queue) for queue in queues.values()), default=0)
+    picked = [queue[round_] for round_ in range(rounds) for queue in queues.values() if round_ < len(queue)]
+    return picked[:limit]
+
+
 def drop_sources(chunks: list[dict], prefixes: list[str]) -> tuple[list[dict], list[dict]]:
     """The pieces to make training data from, and the ones kept out because their source_id
     starts with one of ``prefixes``: sources we search at answer time but don't train on
@@ -298,10 +378,24 @@ def drop_sources(chunks: list[dict], prefixes: list[str]) -> tuple[list[dict], l
 
 
 # --------------------------------------------------------------------- the plan
+def _place(profile: dict, rng: random.Random) -> None:
+    """Adds a place from the app's place picker that fits the form's terrain, if there is one."""
+    names = PLACES_BY_TERRAIN.get(profile["country"], {}).get(profile["terrain"])
+    if names:
+        profile["lat"], profile["lon"] = PLACES[profile["country"]][rng.choice(names)]
+
+
+def _clock(rng: random.Random) -> dict:
+    """A date in 2026 and a local time between 06:00 and 20:59, as the app writes them."""
+    day, minute = rng.randrange(365), rng.randrange(6 * 60, 21 * 60)
+    date = (datetime(2026, 1, 1) + timedelta(days=day)).strftime("%Y-%m-%d")
+    return {"date": date, "time": f"{minute // 60:02d}:{minute % 60:02d}"}
+
+
 def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     """The conversations to make from each piece, the same every time for the same config.
     A piece written for one country only gets users in that country. Only a user with a
-    country can have filled in the trip form."""
+    country can have filled in the trip form; anyone's message can carry the app's clock."""
     known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
     styles = config["styles"]
     labels = [label for label in prompt.LABELS if label in config["triage_shares"]]
@@ -309,6 +403,7 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     slots = []
     for chunk in chunks:
         rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}")
+        when = random.Random(f"{config['seed']}|{chunk['chunk_id']}|place and clock")  # leaves rng's draws as they were
         turn, offset = rng.randrange(len(known)), rng.randrange(len(styles))
         for number in range(1, config["scenarios_per_chunk"] + 1):
             if chunk["country"]:
@@ -332,8 +427,11 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
                 if terrain in ALTITUDES:
                     low, high = ALTITUDES[terrain]
                     profile["altitude_m"] = rng.randrange(low, high, 100)
+                if when.random() < config["place_share"]:
+                    _place(profile, when)
+            clock = _clock(when) if when.random() < config["clock_share"] else None
             slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe,
-                              wanted, profile))
+                              wanted, profile, clock))
     return slots
 
 
@@ -344,9 +442,15 @@ def _country_name(code: str | None, config: dict) -> str | None:
     return entry["country"] if entry else config["other_countries"].get(code, code)
 
 
+def _trip(slot: Slot) -> dict | None:
+    """What the app sends with the message: the trip form and the clock, or None for neither."""
+    return {**(slot.profile or {}), **(slot.clock or {})} or None
+
+
 def _trip_line(slot: Slot, config: dict) -> str | None:
-    """The "Trip details:" line of a slot whose user filled in the trip form, else None."""
-    return prompt.trip_line(slot.profile, names=config["other_countries"]) if slot.profile else None
+    """The "Trip details:" line in front of the slot's message, else None."""
+    trip = _trip(slot)
+    return prompt.trip_line(trip, names=config["other_countries"]) if trip else None
 
 
 def _allowed_numbers(code: str | None) -> list[str]:
@@ -411,6 +515,8 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
     """Why a scenario can't be used, or None."""
     if not 3 <= _words(scenario["user"]) <= 150:
         return "the user message is too short or long"
+    if "trip details" in scenario["user"].lower():  # the app adds the line; the person never types it
+        return "the message has a trip-details line in it"
     if not 1 <= _words(scenario["query"]) <= 15:
         return "the search query is missing or too long"
     if slot.recipe == "search_again" and (not 1 <= _words(scenario["first_query"]) <= 15
@@ -435,6 +541,36 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
     if any(matches_unsafe(step, unsafe) for step in steps):
         return "a step matches an unsafe pattern"
     return None
+
+
+class Overlap:
+    """The test and triage messages the training data must not copy (project log rows 46 and 51).
+    A message is too close to one if it is nearly the same (the rule for repeats) or shares a
+    run of RUN_WORDS words with it."""
+
+    def __init__(self, messages: list[tuple[str, str]]) -> None:
+        self._messages = [(label, normal(text)) for label, text in messages]
+        self._runs: dict[tuple[str, ...], str] = {}
+        for label, text in self._messages:
+            for run in self._each_run(text):
+                self._runs.setdefault(run, label)
+
+    @staticmethod
+    def _each_run(text: str) -> list[tuple[str, ...]]:
+        words = text.split()
+        return [tuple(words[start:start + RUN_WORDS]) for start in range(len(words) - RUN_WORDS + 1)]
+
+    def match(self, text: str) -> str | None:
+        """The label of a message ``text`` is too close to, or None."""
+        text = normal(text)
+        for run in self._each_run(text):
+            if run in self._runs:
+                return self._runs[run]
+        for label, other in self._messages:
+            # nearly the same needs nearly the same length, which is quick to check first
+            if min(len(text), len(other)) >= 0.8 * max(len(text), len(other)) and same(text, other):
+                return label
+        return None
 
 
 # --------------------------------------------------------------------- building conversations
@@ -469,6 +605,14 @@ class Searcher:
         return decoys
 
 
+def _without_trip_line(scenario: dict, line: str | None) -> dict:
+    """The scenario without the trip-details line, if the teacher copied it into the message: the
+    app adds the line in front of the message, so it would be there twice."""
+    if line and scenario["user"].startswith(line):
+        return {**scenario, "user": scenario["user"][len(line):].strip()}
+    return scenario
+
+
 def _search_call(query: str, code: str | None) -> dict:
     return prompt.tool_call("search_manuals", {"query": query, "country": code} if code else {"query": query})
 
@@ -480,7 +624,7 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     first_query = scenario["first_query"] if slot.recipe == "search_again" else scenario["query"]
     calls = [prompt.tool_call("emergency_contacts", {"country_code": code})] if red_flag and code else []
     calls.append(_search_call(first_query, code))
-    user = prompt.user_message(scenario["user"], slot.profile, names=config["other_countries"])
+    user = prompt.user_message(scenario["user"], _trip(slot), names=config["other_countries"])
     messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": user},
                 {"role": "assistant", "content": "", "tool_calls": calls}]
     if red_flag and code:
@@ -504,7 +648,7 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     messages.append({"role": "assistant", "content": prompt.answer_text(answer)})
     return {"id": f"{config['name']}-{chunk['chunk_id']}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
             "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
-                     "country_code": code, "profile": slot.profile, "triage": scenario["triage"],
+                     "country_code": code, "profile": slot.profile, "clock": slot.clock, "triage": scenario["triage"],
                      "wanted": slot.wanted, "style": slot.style}}
 
 
@@ -516,20 +660,53 @@ def longest_turn(tokenizer: Any, record: dict) -> int:
     return max(count(prompt_text) + count(target) for prompt_text, target in sft_data.render_turns(tokenizer, record))
 
 
+def _ask_all(teacher: Teacher, chunks: list[dict], slots: list[Slot], config: dict,
+             progress: Callable[[str], None] | None) -> dict[str, dict[int, dict]]:
+    """The teacher's scenarios for every piece, by chunk_id, asked ``workers`` pieces at a time.
+    A TeacherError in any request stops the rest (what came back is saved) and is raised."""
+    own = {chunk["chunk_id"]: [] for chunk in chunks}
+    for slot in slots:
+        own[slot.chunk_id].append(slot)
+    replies = {}
+    with ThreadPoolExecutor(max_workers=config["workers"]) as workers:
+        asking = {workers.submit(_ask, teacher, chunk, own[chunk["chunk_id"]], config): chunk["chunk_id"]
+                  for chunk in chunks}
+        try:
+            for done in as_completed(asking):
+                replies[asking[done]] = done.result()
+                if progress and (len(replies) % 25 == 0 or len(replies) == len(chunks)):
+                    progress(f"  asked about {len(replies)} of {len(chunks)} pieces")
+        except BaseException:
+            for waiting in asking:
+                waiting.cancel()
+            raise
+    return replies
+
+
 def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
-             progress: Callable[[str], None] | None = None, pool: list[dict] | None = None) -> tuple[list[dict], dict]:
+             progress: Callable[[str], None] | None = None, pool: list[dict] | None = None,
+             avoid: list[tuple[str, str]] | None = None) -> tuple[list[dict], dict]:
     """Every conversation made from ``chunks`` that passes the checks, and a report of what
-    was made and left out. Decoys come from ``pool`` (all the pieces), or ``chunks``."""
+    was made and left out. Decoys come from ``pool`` (all the pieces), or ``chunks``.
+    ``avoid`` is the (label, text) test and triage messages no user message may copy."""
     slots = plan_slots(config, chunks)
     unsafe = [re.compile(pattern, re.I) for pattern in config["unsafe_patterns"]]
     searcher = Searcher(pool or chunks, config["results_per_search"])
+    overlap = Overlap(avoid or [])
+    replies = _ask_all(teacher, chunks, slots, config, progress)
     records, rejected, left_out, seen = [], Counter(), [], Seen()
-    for chunk in chunks:
+    for chunk in chunks:  # in the pieces' order, whichever reply came back first
         own = [slot for slot in slots if slot.chunk_id == chunk["chunk_id"]]
-        scenarios, kept = _ask(teacher, chunk, own, config), 0
+        scenarios, kept = replies[chunk["chunk_id"]], 0
         for slot in own:
-            scenario = scenarios.get(slot.number)
+            scenario, matched = scenarios.get(slot.number), None
+            if scenario is not None:
+                scenario = _without_trip_line(scenario, _trip_line(slot, config))
             reason = "the teacher left it out" if scenario is None else scenario_problem(scenario, slot, unsafe)
+            if reason is None:
+                matched = overlap.match(scenario["user"])
+                if matched:
+                    reason = "too close to a test or triage message"
             if reason is None and seen.repeats(scenario["user"]):
                 reason = "repeats another user message"
             if reason is None:
@@ -544,7 +721,7 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
             if reason:
                 rejected[reason] += 1
                 left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
-                                 "scenario": scenario})
+                                 **({"matched": matched} if matched else {}), "scenario": scenario})
                 continue
             records.append(record)
             kept += 1
@@ -557,7 +734,9 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
         "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
         "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
         "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
-        "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),
+        "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),  # a filled-in trip form
+        "with_place": sum("lat" in (r["meta"]["profile"] or {}) for r in records),
+        "with_clock": sum(r["meta"]["clock"] is not None for r in records),
         "longest_tokens": max((r["meta"]["tokens"] for r in records), default=0),
         "left_out": left_out,  # each scenario left out, with why
     }
@@ -613,14 +792,16 @@ def load_tokenizer(name: str):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Make SFT training conversations with the teacher.")
     parser.add_argument("--config", default="configs/sft_data.yaml", help="a YAML file in configs/")
-    parser.add_argument("--limit", type=int, help="only the first N search pieces, for a trial run")
+    parser.add_argument("--limit", type=int,
+                        help="only N search pieces, taken from each source in turn, for a trial run")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
     try:
         config = load_config(args.config)
         pool, kept_out = drop_sources(read_chunks(config["chunks"]), config["skip_source_prefixes"])
-        chunks = pool[: args.limit]
+        chunks = pool if args.limit is None else in_turn(pool, args.limit)
+        avoid = read_avoid(config["decontaminate"])
     except ConfigError as err:
         print(f"Can't make data: {err}", file=sys.stderr)
         return 2
@@ -630,11 +811,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Keeping {len(kept_out)} pieces out of the training data, from sources we search but don't train on: "
               f"{', '.join(sources)}")
     print(f"Making SFT conversations \"{config['name']}\" from {len(chunks)} search pieces, "
-          f"{config['scenarios_per_chunk']} each: one request to the teacher per piece.")
+          f"{config['scenarios_per_chunk']} each: one request to the teacher per piece, {config['workers']} at a time. "
+          f"No user message may be too close to any of {len(avoid)} test and triage messages.")
     teacher = Teacher(config["cache"], **config["teacher"])
     try:
         tokenizer = load_tokenizer(config["tokenizer"])
-        records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool)
+        records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool, avoid=avoid)
     except TeacherError as err:
         print(f"Stopped: {err}", file=sys.stderr)
         print(teacher.summary())
@@ -653,10 +835,11 @@ def main(argv: list[str] | None = None) -> int:
         writer.writeheader()
         writer.writerows(rows)
     usage = teacher.usage
-    report.update(train=len(train), val=len(val), pieces_kept_out_of_training=len(kept_out), teacher={
-        "model": teacher.model, "requests": usage.calls, "from_saved_replies": usage.cached,
-        "prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens,
-        "paid_plan_cost_usd": usage.cost(teacher.model)})
+    report.update(train=len(train), val=len(val), pieces_kept_out_of_training=len(kept_out),
+                  avoided_messages=len(avoid), teacher={
+        "model": teacher.model, "provider": teacher.provider, "requests": usage.calls,
+        "from_saved_replies": usage.cached, "prompt_tokens": usage.prompt_tokens,
+        "completion_tokens": usage.completion_tokens, "paid_plan_cost_usd": usage.cost(teacher.model)})
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     def counts(table: dict) -> str:

@@ -66,7 +66,7 @@ What exists today:
 ```powershell
 pytest                                                                    # all tests
 python -m ota.training.draft_triage --config configs/triage_drafts.yaml   # the 480 triage drafts (needs GROQ_API_KEY in .env)
-python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 5   # SFT conversations, trial run (needs the pieces)
+python -m ota.training.make_sft_data --config configs/sft_data.yaml --limit 14  # SFT conversations, trial run: a piece from each source (needs the pieces, OPEN_ROUTER_KEY in .env and pip install -r requirements-drafting.txt)
 python -m ota.retrieval.chunk --raw "G:\My Drive\IS469 G2T1 OTA\sources"   # cut the sources into pieces, data/processed/
 python -m ota.retrieval.search "snake bit my ankle" --country MY            # search the pieces
 python -m ota.eval.build_sets --sheet data/eval/sheet   # the eval sets from the sheet's CSV exports (File > Download > CSV, one tab at a time)

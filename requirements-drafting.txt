@@ -1,4 +1,6 @@
-# Only for drafting the test questions on the laptop (python -m ota.eval.draft_questions; project log,
-# decision 46). The cluster never needs it. Install on top of requirements.txt:
+# Only for the laptop's online steps; the cluster never needs them. Install on top of requirements.txt:
 #   pip install -r requirements-drafting.txt
+# anthropic: drafting the test questions (python -m ota.eval.draft_questions; project log, decision 46).
+# openai: the SFT teacher through OpenRouter (teacher.provider: openrouter; project log, decision 49).
 anthropic==2.3.0
+openai==3.40.0
