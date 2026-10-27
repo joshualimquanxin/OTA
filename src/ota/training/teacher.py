@@ -14,7 +14,12 @@ schema, so they always parse. When Groq says to wait (HTTP 429) the teacher wait
 and tries again, unless the wait is long, which means the day's allowance is used
 up; then it stops and says to run the command again later.
 
-The API key comes from GROQ_API_KEY, or from the repo's .env file.
+Requests go to Groq's own API (``provider: groq``, key GROQ_API_KEY) or through
+OpenRouter (``provider: openrouter``, key OPEN_ROUTER_KEY), which sends them to
+Groq and nowhere else: the same model on the same servers, at Groq's paid price,
+while Groq's own paid plan can't be bought (project log row 49). The route isn't
+part of a saved reply's name, so replies saved from either are used by both. The
+key comes from the environment, or from the repo's .env file.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,11 +36,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 DEFAULT_MODEL = "openai/gpt-oss-120b"
-# US$ per million tokens in and out on Groq's paid plan (checked 24 Oct 2026). The free plan
-# costs nothing but allows about 200,000 tokens a day.
+# US$ per million tokens in and out on Groq's paid plan (checked 24 Oct 2026), which is also
+# what OpenRouter charges for its Groq route (checked 28 Oct 2026). Groq's free plan costs
+# nothing but allows about 200,000 tokens a day.
 PRICES = {"openai/gpt-oss-120b": (0.15, 0.60), "openai/gpt-oss-20b": (0.075, 0.30)}
 CONNECTION_TRIES = 4
 RATE_LIMIT_TRIES = 30
+PROVIDERS = {"groq": "Groq", "openrouter": "OpenRouter"}
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+# Groq only: no other provider may answer, and Groq must support every setting a request sends.
+OPENROUTER_ROUTE = {"provider": {"order": ["groq"], "allow_fallbacks": False, "require_parameters": True}}
 
 
 class TeacherError(RuntimeError):
@@ -50,14 +61,15 @@ class TeacherBadReply(TeacherError):
     again, with another seed, usually works; nothing is saved."""
 
 
-def _error_code(err) -> str | None:
-    body = err.body.get("error", err.body) if isinstance(err.body, dict) else None
-    return body.get("code") if isinstance(body, dict) else None
+def _failed_json(err) -> bool:
+    """Whether a refused request is Groq's json_validate_failed, sent as it is or passed on
+    inside OpenRouter's error."""
+    return "json_validate_failed" in str(err.body)
 
 
 @dataclass
 class Usage:
-    calls: int = 0  # requests sent to Groq
+    calls: int = 0  # requests sent to Groq (or through OpenRouter)
     cached: int = 0  # questions answered from saved replies instead
     prompt_tokens: int = 0
     completion_tokens: int = 0  # includes the teacher's reasoning
@@ -104,15 +116,21 @@ def _duration(seconds: float) -> str:
 
 
 class Teacher:
-    """Asks the teacher model for JSON, keeping every reply on disk."""
+    """Asks the teacher model for JSON, keeping every reply on disk. Safe to ask from several
+    threads at once."""
 
     def __init__(self, cache_dir: str | os.PathLike[str], *, model: str = DEFAULT_MODEL,
                  reasoning_effort: str = "medium", temperature: float = 1.0, max_completion_tokens: int = 4096,
-                 max_wait_s: float = 300.0, client=None, sleep: Callable[[float], None] = time.sleep) -> None:
+                 max_wait_s: float = 300.0, provider: str = "groq", client=None,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        if provider not in PROVIDERS:
+            raise TeacherError(f"the teacher's provider must be groq or openrouter, not {provider!r}")
         self.cache_dir = Path(cache_dir)
         self.model, self.reasoning_effort, self.temperature = model, reasoning_effort, temperature
         self.max_completion_tokens, self.max_wait_s = max_completion_tokens, max_wait_s
+        self.provider, self.service = provider, PROVIDERS[provider]
         self._client, self._sleep = client, sleep
+        self._lock = threading.Lock()
         self.usage = Usage()
 
     def ask_json(self, system: str, user: str, schema: dict, *, name: str, seed: int = 0) -> Any:
@@ -133,7 +151,8 @@ class Teacher:
         key = hashlib.sha256(json.dumps(shaping, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         path = self.cache_dir / f"{key}.json"
         if path.is_file():
-            self.usage.cached += 1
+            with self._lock:
+                self.usage.cached += 1
             return json.loads(path.read_text(encoding="utf-8"))["reply"]
 
         response = self._send(request)
@@ -146,7 +165,10 @@ class Teacher:
         saved = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "request": request, "reply": reply,
                  "usage": {"prompt_tokens": response.usage.prompt_tokens,
                            "completion_tokens": response.usage.completion_tokens}}
-        temporary = path.with_suffix(".tmp")
+        served_by = getattr(response, "provider", None)  # OpenRouter names the provider that answered
+        if served_by:
+            saved["served_by"] = served_by
+        temporary = path.with_suffix(f".{threading.get_ident()}.tmp")
         temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, path)  # a run stopped mid-write never leaves half a reply behind
         return reply
@@ -154,67 +176,94 @@ class Teacher:
     def summary(self) -> str:
         usage = self.usage
         cost = usage.cost(self.model)
-        price = f" On Groq's paid plan that would cost about ${cost:.2f}." if cost is not None else ""
-        return (f"Teacher ({self.model}): {usage.calls} requests to Groq and {usage.cached} answered from saved "
-                f"replies; {usage.prompt_tokens:,} tokens in, {usage.completion_tokens:,} out.{price}")
+        plan = "On Groq's paid plan" if self.provider == "groq" else "At Groq's price, which OpenRouter charges,"
+        price = f" {plan} that would cost about ${cost:.2f}." if cost is not None else ""
+        return (f"Teacher ({self.model}): {usage.calls} requests to {self.service} and {usage.cached} answered from "
+                f"saved replies; {usage.prompt_tokens:,} tokens in, {usage.completion_tokens:,} out.{price}")
 
     # ----------------------------------------------------------------- talking to Groq
     def _client_or_new(self):
-        if self._client is None:
-            import groq
-            from dotenv import find_dotenv, load_dotenv
+        with self._lock:
+            if self._client is None:
+                from dotenv import find_dotenv, load_dotenv
 
-            load_dotenv(find_dotenv(usecwd=True))  # the repo's .env, without overriding the environment
-            key = os.environ.get("GROQ_API_KEY", "").strip()
-            if not key:
-                raise TeacherError("no Groq API key: put GROQ_API_KEY=<your key> in the repo's .env file "
-                                   "(copy .env.example)")
-            self._client = groq.Groq(api_key=key, max_retries=0, timeout=180)
-        return self._client
+                load_dotenv(find_dotenv(usecwd=True))  # the repo's .env, without overriding the environment
+                name = "GROQ_API_KEY" if self.provider == "groq" else "OPEN_ROUTER_KEY"
+                key = os.environ.get(name, "").strip()
+                if not key:
+                    raise TeacherError(f"no {self.service} API key: put {name}=<your key> in the repo's .env file "
+                                       f"(copy .env.example)")
+                if self.provider == "groq":
+                    import groq
+
+                    self._client = groq.Groq(api_key=key, max_retries=0, timeout=180)
+                else:
+                    import openai
+
+                    self._client = openai.OpenAI(api_key=key, base_url=OPENROUTER_URL, max_retries=0, timeout=180)
+            return self._client
 
     def _send(self, request: dict):
-        import groq
+        if self.provider == "groq":
+            import groq as errors
+        else:
+            import openai as errors  # the same error types as Groq's package
 
         client = self._client_or_new()
+        route = {"extra_body": OPENROUTER_ROUTE} if self.provider == "openrouter" else {}
+        service = self.service
         connection_tries = rate_limit_tries = 0
         while True:
             try:
-                response = client.chat.completions.create(**request)
-                self.usage.calls += 1
-                self.usage.prompt_tokens += response.usage.prompt_tokens
-                self.usage.completion_tokens += response.usage.completion_tokens
+                response = client.chat.completions.create(**request, **route)
+                with self._lock:
+                    self.usage.calls += 1
+                    self.usage.prompt_tokens += response.usage.prompt_tokens
+                    self.usage.completion_tokens += response.usage.completion_tokens
                 return response
-            except groq.RateLimitError as err:
+            except errors.RateLimitError as err:
                 wait = _wait_from(err)
                 rate_limit_tries += 1
                 if wait > self.max_wait_s or rate_limit_tries >= RATE_LIMIT_TRIES:
-                    raise TeacherLimit(f"Groq's rate limit asks for a wait of {_duration(wait)}, which usually means "
-                                       f"today's allowance is used up. Everything so far is saved: run the same "
-                                       f"command again later and it carries on from here.") from None
-                print(f"Groq's rate limit: waiting {_duration(wait)}...", flush=True)
+                    why = ", which usually means today's allowance is used up" if self.provider == "groq" else ""
+                    raise TeacherLimit(f"{service}'s rate limit asks for a wait of {_duration(wait)}{why}. Everything "
+                                       f"so far is saved: run the same command again later and it carries on from "
+                                       f"here.") from None
+                print(f"{service}'s rate limit: waiting {_duration(wait)}...", flush=True)
                 self._sleep(wait + 1)
-                self.usage.waited_s += wait + 1
-            except groq.APIConnectionError as err:  # includes timeouts
+                with self._lock:
+                    self.usage.waited_s += wait + 1
+            except errors.APIConnectionError as err:  # includes timeouts
                 connection_tries += 1
                 if connection_tries >= CONNECTION_TRIES:
-                    raise TeacherError(f"couldn't reach Groq after {connection_tries} tries ({err}); "
+                    raise TeacherError(f"couldn't reach {service} after {connection_tries} tries ({err}); "
                                        f"check the internet connection and run again") from None
                 self._sleep(2.0**connection_tries)
-            except groq.InternalServerError as err:
+            except errors.InternalServerError as err:
                 connection_tries += 1
                 if connection_tries >= CONNECTION_TRIES:
-                    raise TeacherError(f"Groq kept failing ({err.status_code}); try again later") from None
+                    raise TeacherError(f"{service} kept failing ({err.status_code}); try again later") from None
                 self._sleep(2.0**connection_tries)
-            except groq.AuthenticationError:
+            except errors.AuthenticationError:
+                if self.provider == "openrouter":
+                    raise TeacherError("OpenRouter rejected the key; check OPEN_ROUTER_KEY in the repo's .env file. "
+                                       "It must be an API key from openrouter.ai/settings/keys, not a provisioning "
+                                       "(management) key, which can't run models") from None
                 raise TeacherError("Groq rejected the API key; check GROQ_API_KEY in the repo's .env file") from None
-            except groq.BadRequestError as err:
-                if _error_code(err) == "json_validate_failed":
+            except errors.BadRequestError as err:
+                if _failed_json(err):
                     raise TeacherBadReply(f"the teacher's reply didn't come out as JSON of the requested shape, "
                                           f"usually because it used up max_completion_tokens "
                                           f"({self.max_completion_tokens}) thinking") from None
-                raise TeacherError(f"Groq refused the request: {err}") from None
-            except groq.APIStatusError as err:
+                raise TeacherError(f"{service} refused the request: {err}") from None
+            except errors.APIStatusError as err:
+                if self.provider == "openrouter" and (err.status_code == 402 or (
+                        err.status_code == 403 and "limit" in str(err).lower())):
+                    raise TeacherError(f"OpenRouter says the credit is used up, or the key's spending limit is "
+                                       f"reached ({err.status_code}). Add credit at openrouter.ai/settings/credits "
+                                       f"or raise the key's limit at openrouter.ai/settings/keys. Everything so far is "
+                                       f"saved: run the same command again and it carries on from here.") from None
                 if err.status_code == 413:
-                    raise TeacherError("the request is bigger than Groq's per-minute token limit allows; ask for "
-                                       "less per request or lower max_completion_tokens") from None
-                raise TeacherError(f"Groq refused the request ({err.status_code}): {err}") from None
+                    raise TeacherError(f"the request is bigger than {service}'s per-minute token limit allows; ask "
+                                       f"for less per request or lower max_completion_tokens") from None
+                raise TeacherError(f"{service} refused the request ({err.status_code}): {err}") from None

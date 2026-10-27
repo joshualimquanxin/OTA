@@ -89,14 +89,15 @@ def cache_model(tmp_path, monkeypatch):
 
 
 class FakeGroq:
-    """Stands in for ``groq.Groq``. Each request first raises the next error queued in
-    ``errors``, if any; otherwise it is answered with ``reply(request)`` sent back as JSON.
-    Every request is kept in ``requests``."""
+    """Stands in for ``groq.Groq``, or ``openai.OpenAI`` pointed at OpenRouter. Each request
+    first raises the next error queued in ``errors``, if any; otherwise it is answered with
+    ``reply(request)`` sent back as JSON. ``served_by`` is the provider OpenRouter names in
+    its reply (Groq's own API names none). Every request is kept in ``requests``."""
 
-    def __init__(self, reply, finish_reason="stop"):
+    def __init__(self, reply, finish_reason="stop", served_by=None):
         from types import SimpleNamespace
 
-        self.reply, self.finish_reason = reply, finish_reason
+        self.reply, self.finish_reason, self.served_by = reply, finish_reason, served_by
         self.errors: list[Exception] = []
         self.requests: list[dict] = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
@@ -109,8 +110,11 @@ class FakeGroq:
         if self.errors:
             raise self.errors.pop(0)
         message = SimpleNamespace(content=json.dumps(self.reply(request)))
-        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)],
-                               usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
+        response = SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=self.finish_reason)],
+                                   usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=2000))
+        if self.served_by:
+            response.provider = self.served_by
+        return response
 
 
 class FakeAnthropic:

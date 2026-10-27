@@ -1,4 +1,6 @@
 """The teacher: saved replies, waiting out Groq's rate limits, and errors that say what to do."""
+import json
+
 import groq
 import httpx
 import pytest
@@ -9,6 +11,12 @@ from ota.training.teacher import Teacher, TeacherBadReply, TeacherError, Teacher
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}},
           "required": ["answer"], "additionalProperties": False}
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+
+@pytest.fixture
+def openai():
+    return pytest.importorskip("openai")  # laptop only (requirements-drafting.txt)
 
 
 def make_teacher(tmp_path, fake, **settings):
@@ -149,3 +157,95 @@ def test_a_saved_reply_is_used_whatever_the_length_limit(tmp_path):
     teacher.ask_json("s", "q", SCHEMA, name="t")
     roomier, _ = make_teacher(tmp_path, FakeGroq(lambda request: pytest.fail("asked again")), max_completion_tokens=8192)
     assert roomier.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}
+
+
+# --- through OpenRouter, while Groq's paid plan can't be bought (project log row 49) ---------------
+def openrouter_error(cls, status: int, message: str, metadata: dict | None = None):
+    error = {"message": message, "code": status, **({"metadata": metadata} if metadata else {})}
+    body = {"error": error}
+    response = httpx.Response(status, json=body, request=httpx.Request("POST", OPENROUTER_URL))
+    return cls(f"Error code: {status} - {body}", response=response, body=body)
+
+
+def test_openrouter_sends_every_request_to_groq_and_nowhere_else(tmp_path, openai):
+    """Another provider would be the same model on other servers, set up differently."""
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    teacher, _ = make_teacher(tmp_path, fake, provider="openrouter")
+    teacher.ask_json("s", "q", SCHEMA, name="t", seed=3)
+    [request] = fake.requests
+    assert request["extra_body"] == {"provider": {"order": ["groq"], "allow_fallbacks": False,
+                                                  "require_parameters": True}}
+    assert (request["model"], request["seed"], request["reasoning_effort"]) == ("openai/gpt-oss-120b", 3, "medium")
+
+
+def test_a_reply_saved_from_groq_is_used_through_openrouter(tmp_path, openai):
+    """The route isn't part of a saved reply's name: it is the same model on the same servers."""
+    teacher, _ = make_teacher(tmp_path, FakeGroq(lambda request: {"answer": "ok"}))
+    teacher.ask_json("s", "q", SCHEMA, name="t")
+    routed, _ = make_teacher(tmp_path, FakeGroq(lambda request: pytest.fail("asked again")), provider="openrouter")
+    assert routed.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}
+    assert (routed.usage.calls, routed.usage.cached) == (0, 1)
+
+
+def test_who_served_a_reply_is_saved_with_it(tmp_path, openai):
+    teacher, _ = make_teacher(tmp_path, FakeGroq(lambda request: {"answer": "ok"}, served_by="Groq"),
+                              provider="openrouter")
+    teacher.ask_json("s", "q", SCHEMA, name="t")
+    [saved] = saved_replies(tmp_path)
+    assert json.loads(saved.read_text(encoding="utf-8"))["served_by"] == "Groq"
+
+
+def test_the_openrouter_client_uses_openrouters_address_and_the_key_in_env(tmp_path, monkeypatch, openai):
+    monkeypatch.setenv("OPEN_ROUTER_KEY", "sk-or-v1-test")
+    monkeypatch.chdir(tmp_path)
+    client = Teacher(tmp_path / "cache", provider="openrouter")._client_or_new()
+    assert isinstance(client, openai.OpenAI)
+    assert (str(client.base_url), client.api_key) == ("https://openrouter.ai/api/v1/", "sk-or-v1-test")
+
+
+def test_a_missing_openrouter_key_says_where_to_put_it(tmp_path, monkeypatch, openai):
+    monkeypatch.delenv("OPEN_ROUTER_KEY", raising=False)
+    monkeypatch.chdir(tmp_path)  # no .env file here
+    with pytest.raises(TeacherError, match=r"OPEN_ROUTER_KEY.*\.env"):
+        Teacher(tmp_path / "cache", provider="openrouter").ask_json("s", "q", SCHEMA, name="t")
+
+
+def test_a_provisioning_key_is_explained(tmp_path, openai):
+    """OpenRouter answers a chat request made with a provisioning (management) key with
+    401 "User not found"; the key that works comes from its API Keys page (debug log, 28 Oct)."""
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.errors = [openrouter_error(openai.AuthenticationError, 401, "User not found.")]
+    teacher, _ = make_teacher(tmp_path, fake, provider="openrouter")
+    with pytest.raises(TeacherError, match=r"OPEN_ROUTER_KEY.*provisioning"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+
+
+@pytest.mark.parametrize("status, cls, message", [
+    (402, "APIStatusError", "Insufficient credits. Add more using https://openrouter.ai/settings/credits"),
+    (403, "PermissionDeniedError", "Key limit exceeded (total limit). Manage it using https://openrouter.ai/settings/keys"),
+])
+def test_running_out_of_credit_says_to_top_up_and_run_again(tmp_path, openai, status, cls, message):
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.errors = [openrouter_error(getattr(openai, cls), status, message)]
+    teacher, waits = make_teacher(tmp_path, fake, provider="openrouter")
+    with pytest.raises(TeacherError, match=r"credit.*run the same command again"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert len(fake.requests) == 1 and waits == [] and saved_replies(tmp_path) == []
+
+
+def test_groqs_failed_json_passed_on_by_openrouter_is_a_bad_reply(tmp_path, openai):
+    """OpenRouter wraps the error Groq sends when the reply didn't come out as JSON of the right shape."""
+    raw = json.dumps({"error": {"message": "Failed to validate JSON. Please adjust your prompt.",
+                                "type": "invalid_request_error", "code": "json_validate_failed"}})
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.errors = [openrouter_error(openai.BadRequestError, 400, "Provider returned error",
+                                    {"raw": raw, "provider_name": "Groq"})]
+    teacher, _ = make_teacher(tmp_path, fake, provider="openrouter")
+    with pytest.raises(TeacherBadReply):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert teacher.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}  # asking again can work
+
+
+def test_an_unknown_provider_is_refused(tmp_path):
+    with pytest.raises(TeacherError, match="groq or openrouter"):
+        Teacher(tmp_path / "cache", provider="together")
