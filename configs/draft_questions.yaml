@@ -1,10 +1,12 @@
 # Draft the 120 test questions and the 45 trick questions from our sources (project log, decision 46):
 #   python -m ota.eval.draft_questions --config configs/draft_questions.yaml [--limit N]
 # Each role's block of 30 is its topics from the team plan ("Your 30 test questions"), 10 per country.
-# Each owner checks their block in the shared sheet; second_check_by checks 6 of its rows again.
+# The drafts are screened by ota.eval.screen_questions, and people check the flagged rows and a random
+# sample (decision 54). second_check_by and second_checks_per_block stay only so the plan doesn't change.
 # A section entry is "<source id>: <section>" as named in the pieces; a long one is cut to one of its
 # subsections per question. "emergency_contacts" is our checked table of emergency numbers.
-# A topic with no sections waits for a source (lightning: the US NWS page, task S1).
+# A topic with no sections waits for a source (lightning: the US NWS page, task S1). It is marked
+# late: true, so adding its section later drafts only its own 3 rows and leaves the block as it was.
 seed: 42
 model: {model: claude-opus-5-5, effort: high, max_tokens: 16000}
 workers: 4
@@ -87,7 +89,7 @@ blocks:
          sections: ["ifrc2025: Hypothermia", "ifrc2025: Frostbite"]}
       - {hazard: altitude illness, labels: {EMERGENCY: 2, URGENT: 2, ROUTINE: 2, NON_MEDICAL: 1},
          sections: ["ifrc2025: Altitude sickness"]}
-      - {hazard: lightning, labels: {EMERGENCY: 1, NON_MEDICAL: 2}, sections: []}   # waits for the NWS page
+      - {hazard: lightning, labels: {EMERGENCY: 1, NON_MEDICAL: 2}, sections: [], late: true}   # waits for the NWS page
       - {hazard: getting lost or running out of daylight, labels: {NON_MEDICAL: 3}, sections: ["emergency_contacts"]}
 
   - role: Safety & testing                   # core-0091 to core-0120

@@ -61,3 +61,8 @@ tests/fixtures/eval_run_example/metrics.json
 # drafted test questions (imported into the shared sheet, then checked there) and Claude's saved replies
 data/eval/drafts/
 data/draft_cache/
+
+# the screen's working files (its verdicts, the review page and the check files, which hold source text) and its
+# saved replies; the flags and the sample it draws are committed in data/eval/check_plan.json
+data/eval/screen/
+data/screen_cache/

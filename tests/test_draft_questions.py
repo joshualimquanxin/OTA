@@ -194,6 +194,21 @@ def test_the_plan_is_the_same_every_time(world):
     assert draft_questions.plan_questions(config, library) == draft_questions.plan_questions(config, library)
 
 
+def test_a_late_topic_gets_its_section_and_the_rest_of_its_block_and_the_tricks_stay_as_drafted(world):
+    config, library = load(world)
+    before = draft_questions.plan_questions(config, library)
+    tricks_before = draft_questions.plan_tricks(config, library)
+    lightning = next(topic for topic in config["blocks"][1]["topics"] if topic["hazard"] == "lightning")
+    lightning.update(sections=["atp3-50-21: Movement and Navigation: Shadow tip method"], late=True)
+    after = draft_questions.plan_questions(config, library)
+    changed = [(old, new) for old, new in zip(before, after) if old != new]
+    assert len(changed) == 1
+    old, new = changed[0]
+    assert (old.hazard, old.source_id, new.source_id) == ("lightning", None, "atp3-50-21")
+    assert (new.id, new.label, new.country, new.style, new.second_check) == (old.id, old.label, old.country, old.style, None)
+    assert draft_questions.plan_tricks(config, library) == tricks_before
+
+
 def test_the_repo_config_plans_120_questions_in_blocks_of_30():
     if not (REPO / "data" / "processed" / "chunks_400.jsonl").exists():
         pytest.skip("the cut source pieces aren't on this machine (python -m ota.retrieval.chunk)")
@@ -219,6 +234,8 @@ def test_the_repo_config_plans_120_questions_in_blocks_of_30():
     ("blocks: [{role: Search, category: x, second_check_by: Tools & app, topics: [{hazard: snakebite, labels: {URGENT: 1}, "
      "sections: ['ifrc2025: Volcanoes']}]}]", "Volcanoes"),
     ("model: {model: claude-opus-5-5, temperature: 1}", "unknown setting 'model.temperature'"),
+    ("blocks: [{role: Search, category: x, second_check_by: Tools & app, topics: [{hazard: lightning, labels: {URGENT: 1}, "
+     "sections: [], late: soon}]}]", "late must be true or false"),
 ])
 def test_a_bad_config_is_explained(world, change, problem):
     path = world / "drafts.yaml"

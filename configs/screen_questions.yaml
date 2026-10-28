@@ -1,0 +1,17 @@
+# Screen the drafted test questions and trick questions before people check them (project log, decision 54):
+#   python -m ota.eval.screen_questions --config configs/screen_questions.yaml [--limit N]
+# Claude Fable 5.1 reads every row next to its source section (a test question without its triage label) and
+# fixed rules turn its verdicts into flags; messages 0.80 or more alike are flagged as repeats. Every flagged row
+# goes to a person. The sample is drawn from the rows nothing flagged: 12 test questions from each role's block,
+# and 10 trick questions for Safety & testing. A full run saves the flags and the sample in `plan` (committed, and
+# kept unless --redraw); --limit N screens N rows of each tab as a trial and draws no sample.
+drafting: configs/draft_questions.yaml   # the sources, the pieces and the trick-question plan
+rows: data/eval/drafts                   # the drafts as imported into the sheet (or a folder of the sheet's CSV export)
+model: {model: claude-fable-5-1, effort: high, max_tokens: 16000}
+workers: 4
+seed: 42
+repeat_similarity: 0.8
+sample: {per_block: 12, tricks: 10, tricks_checked_by: Safety & testing}
+out: data/eval/screen
+plan: data/eval/check_plan.json
+cache: data/screen_cache
