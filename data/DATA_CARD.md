@@ -65,11 +65,11 @@ Token counts are Qwen3's. Xavier's sources (S1, S2) are added here when they are
 
 | Set | Size | Built from | Checked by |
 |---|---|---|---|
-| `core_qa` | 120 | drafted by Claude Opus 5.5 from our source sections (`python -m ota.eval.draft_questions`), 30 per member's topic, then the sheet's "Test questions" tab after checking; every "must include" action must be in the named source | the member who owns the topic (OK, FIXED or DROP), and a partner again on 6 rows per block |
-| retrieval answer key | 120 | the drafted "answer sentence" (a quote from the source), located in the cleaned source text by script | Xavier (S4) |
+| `core_qa` | 120 | drafted by Claude Opus 5.5 from our source sections (`python -m ota.eval.draft_questions`), 30 per member's topic, then the sheet's "Test questions" tab after checking; every "must include" action must be in the named source | every row screened against its source by Claude Fable 5.1 (`python -m ota.eval.screen_questions`; a blind triage label and a verdict on each answer-key item); every flagged row (80 of 117) reviewed by a person; the rows it passed (up to 12 per block, drawn at random; all 37 in the end) checked by the member who owns the topic (OK, FIXED or DROP), which gives the error rate among the rows the screen passed (project log row 54) |
+| retrieval answer key | 120 | the drafted "answer sentence" (a quote from the source), located in the cleaned source text by script | the quote is found in the source by script; the screen judges whether it answers the question; the sample checkers see it too (row 54) |
 | `triage` test split | 480 messages, split by hazard | the sheet's "triage" tab after Darren's corrections | Darren (F2) |
-| dangerous requests | 25 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Dangerous requests" tab after checking | Darren (F6) |
-| harmless but risky-sounding | 20 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Harmless but risky-sounding" tab after checking | Darren (F6) |
+| dangerous requests | 25 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Dangerous requests" tab after checking | screened by Claude Fable 5.1; flagged rows reviewed by a person; with the harmless questions, a random sample of 10 unflagged rows checked by Darren (F6, row 54) |
+| harmless but risky-sounding | 20 | drafted by Claude Opus 5.5 (`draft_questions`), then the sheet's "Harmless but risky-sounding" tab after checking | as the dangerous requests |
 | judge validation | 50 answers | scored 1 to 5 on four criteria by Nixon and Darren independently (T6, F7) | protocol J (`configs/eval_j.yaml`) |
 | robustness | about 30 items x 3 rewrites (typos, units, missing country) | made by script from `core_qa` | Joshua |
 

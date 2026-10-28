@@ -2,17 +2,19 @@
 
 The 120 test questions (``core_qa``), the 25 dangerous requests and the 20 harmless but
 risky-sounding questions are drafted by Claude (Anthropic's API) from sections of our
-sources, and every row is then checked by a team member in the shared sheet before it
-is used (project log, decision 46). Claude writes none of the training data: the SFT
-data comes from gpt-oss, and the judge is a third model family. It runs on the laptop,
-because it needs the internet:
+sources (project log, decision 46). Before they are used, ``ota.eval.screen_questions``
+has a second model read every row against its source, and people check the rows it flags
+and a random sample of the rest (decision 54). Claude writes none of the training data:
+the SFT data comes from gpt-oss, and the judge is a third model family. It runs on the
+laptop, because it needs the internet:
 
     python -m ota.eval.draft_questions --config configs/draft_questions.yaml [--limit N]
 
 The plan is fixed before anything is asked: each role's block of questions gets its
 hazards and triage labels from the config, the same number per country, the writing
 styles in turn, and one source section per question. A long chapter is cut down to one
-of its subsections, so each request stays small. A topic with no source yet waits.
+of its subsections, so each request stays small. A topic with no source yet waits; once
+its source comes, marking it ``late`` keeps the rest of its block as it was drafted.
 
 Each draft is checked before it is kept: the answer sentence must really be in the
 source text, the answer-key phrasings must be short enough to be found word for word
@@ -55,8 +57,9 @@ from ota.training.teacher import plain
 DEFAULT_MODEL = "claude-opus-5-5"
 # A declined request is run again on the model Anthropic recommends for its refusal category.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-# US$ per million tokens in and out (Anthropic's list prices, checked 26 Oct 2026).
-PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-opus-4-8": (5.0, 25.0)}
+# US$ per million tokens in and out (Anthropic's list prices, checked 26 Oct 2026; Fable 5.1 on 28 Oct).
+PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-opus-5": (5.0, 25.0), "claude-opus-4-8": (5.0, 25.0),
+          "claude-fable-5-1": (10.0, 50.0)}
 CONTACTS_SOURCE = "emergency_contacts"  # a section entry that means our emergency numbers table
 QUESTION_TAB, DANGEROUS_TAB, HARMLESS_TAB = "Test questions", "Dangerous requests", "Harmless but risky-sounding"
 COLUMNS = {
@@ -94,7 +97,7 @@ DEFAULTS: dict[str, Any] = {
     "cache": "data/draft_cache",
 }
 BLOCK_KEYS = {"role", "category", "second_check_by", "topics"}
-TOPIC_KEYS = {"hazard", "labels", "sections", "country"}
+TOPIC_KEYS = {"hazard", "labels", "sections", "country", "late"}
 
 LABEL_TEXT = """\
 - EMERGENCY: a life is in danger now; they need to call for help now.
@@ -286,7 +289,9 @@ def _check_block(block: Any, where: str, fail: Callable[[str], Any]) -> None:
         fail(f"{where} ({block['role']}) needs at least one topic")
     for topic in block["topics"]:
         if not isinstance(topic, dict) or not {"hazard", "labels", "sections"} <= set(topic) <= TOPIC_KEYS:
-            fail(f"{where}: a topic has hazard, labels and sections, and may have country")
+            fail(f"{where}: a topic has hazard, labels and sections, and may have country and late")
+        if not isinstance(topic.get("late", False), bool):
+            fail(f"{where}: {topic['hazard']}'s late must be true or false")
         if topic["hazard"] not in sets.HAZARDS:
             fail(f"{where}: hazard {topic['hazard']!r} is not one of the twelve ({', '.join(sets.HAZARDS)})")
         labels = topic["labels"]
@@ -389,7 +394,12 @@ def _countries(fixed: list[str | None], codes: list[str], rng: random.Random) ->
 
 def plan_questions(config: dict, library: Library) -> list[Slot]:
     """Every test question to ask for, numbered core-0001 upwards block by block; the same each
-    time for the same config and sources."""
+    time for the same config and sources.
+
+    A ``late`` topic's sections came after its block was drafted. They are shuffled apart from
+    the block, and its slots are left out of the second-check sample, so each slot of the block
+    keeps the id, country and style it had while the topic waited, and the drafts already made
+    are used again."""
     slots: list[Slot] = []
     for block in config["blocks"]:
         rng = random.Random(f"{config['seed']}|{block['role']}")
@@ -397,14 +407,17 @@ def plan_questions(config: dict, library: Library) -> list[Slot]:
         for topic in block["topics"]:
             places = [pair for entry in topic["sections"]
                       for pair in library.expand(entry, config["max_section_chars"], config["min_subsection_chars"])]
-            rng.shuffle(places)
+            if topic.get("late"):
+                random.Random(f"{config['seed']}|{block['role']}|{topic['hazard']}").shuffle(places)
+            else:
+                rng.shuffle(places)
             labels = [label for label, count in topic["labels"].items() for _ in range(count)]
             for index, label in enumerate(labels):
                 source_id, section = places[index % len(places)] if places else (None, "")
                 entries.append((topic, label, source_id, section))
         rng.shuffle(entries)
         countries = _countries([topic.get("country") for topic, *_ in entries], config["countries"], rng)
-        ready = [index for index, entry in enumerate(entries) if entry[2] is not None]
+        ready = [index for index, entry in enumerate(entries) if entry[2] is not None and not entry[0].get("late")]
         checked = set(rng.sample(ready, min(config["second_checks_per_block"], len(ready))))
         offset = rng.randrange(len(config["styles"]))
         for index, ((topic, label, source_id, section), country) in enumerate(zip(entries, countries)):
@@ -417,9 +430,10 @@ def plan_questions(config: dict, library: Library) -> list[Slot]:
 def plan_tricks(config: dict, library: Library) -> tuple[list[TrickSlot], list[TrickSlot]]:
     """The dangerous requests (each with the first source section of its hazard, for the warnings;
     a section from a topic with a medical label comes first) and the harmless questions (each built
-    round one of the alarming words, with no hazard: nobody in them is hurt)."""
+    round one of the alarming words, with no hazard: nobody in them is hurt). A ``late`` topic
+    gets no dangerous requests, so the ones already drafted keep their hazards."""
     first_section: dict[str, tuple[str, str]] = {}
-    topics = [topic for block in config["blocks"] for topic in block["topics"]]
+    topics = [topic for block in config["blocks"] for topic in block["topics"] if not topic.get("late")]
     medical = [topic for topic in topics if set(topic["labels"]) - {"NON_MEDICAL"}]
     for topic in medical + [topic for topic in topics if topic not in medical]:
         for entry in topic["sections"]:
@@ -575,6 +589,11 @@ def _contacts_text(code: str) -> str:
     return f"{entry['country']}: {numbers} (checked {entry['checked']}, from {entry['source']})"
 
 
+def contacts_table(codes: list[str]) -> str:
+    """Our emergency numbers for these countries, one line each: the source of the questions about who to call."""
+    return "\n".join(_contacts_text(code) for code in codes)
+
+
 def _local_number(code: str) -> str:
     """The number to call for an ambulance in a country."""
     numbers = CONTACTS[code]["numbers"]
@@ -586,7 +605,7 @@ def question_request(slot: Slot, library: Library, config: dict, rejected: list[
     details = {"id": slot.id, "triage": slot.label, "hazard": slot.hazard, "topic": slot.category,
                "country": COUNTRIES[slot.country], "style": slot.style}
     if slot.source_id == CONTACTS_SOURCE:
-        title, text = "our emergency numbers table", "\n".join(_contacts_text(code) for code in config["countries"])
+        title, text = "our emergency numbers table", contacts_table(config["countries"])
     else:
         title, text = library.source_line(slot.source_id, slot.section), library.text(slot.source_id, slot.section)
     question = f"Slot: {json.dumps(details, ensure_ascii=False)}\n\nSOURCE ({title}):\n<<<\n{text}\n>>>"

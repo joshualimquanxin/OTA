@@ -9,8 +9,9 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `stats.py` | Wilson intervals for rates, bootstrap intervals for means and percentiles, the paired difference between two runs, Cohen's kappa, the confusion matrix, per-class scores | Done |
 | `checks.py` | The checks on one answer: valid format, right triage level, must-include actions, never-say phrases, citations, emergency number, tool calls; and the cause of a failure | Done |
 | `sets.py` | Reads and writes the eval sets (`data/eval/*.jsonl`) and checks every item | Done |
-| `draft_questions.py` | Drafts the 120 test questions and the 45 trick questions from our source sections (Claude Opus 5.5), checks each draft, and writes one CSV per sheet tab for the team to check | Done |
-| `build_sets.py` | Builds the sets from the shared sheet's CSV exports; skips rows marked DROP and counts the second checks | Done |
+| `draft_questions.py` | Drafts the 120 test questions and the 45 trick questions from our source sections (Claude Opus 5.5), checks each draft, and writes one CSV per sheet tab | Done |
+| `screen_questions.py` | Has a second model (Claude Fable 5.1) read every drafted row against its source, flags rows by fixed rules, and draws the random sample of the rest that the team checks (decision 54) | Done |
+| `build_sets.py` | Builds the sets from the shared sheet's CSV exports; skips rows marked DROP; with the check plan, reports what people found in the flagged rows and the sample | Done |
 | `score.py` | Scores a run folder into `metrics.json`: rates and means with intervals, the paired comparison with a baseline, pooled escalation recall, the pre-registered verdict; it is also the command | Done |
 | `table.py` | Lays several `metrics.json` files side by side as the report's results table | Done |
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
@@ -25,13 +26,26 @@ python -m ota.eval.draft_questions --config configs/draft_questions.yaml
 
 It needs `ANTHROPIC_API_KEY` in `.env` and the cut source pieces in `data/processed/`. `--limit 3` drafts three of each kind, for a look and a cost check first. The plan (which hazard, label, country and source section each question gets) is in `configs/draft_questions.yaml`, and the same config gives the same plan. Each draft must quote a sentence that really is in its source, keep its answer-key phrasings to 6 words or fewer, pass the same checks `build_sets` runs, and not copy another question or a triage message; a draft that fails is asked for again with the reason. It writes `Test questions.csv`, `Dangerous requests.csv`, `Harmless but risky-sounding.csv` and `report.json` to `data/eval/drafts/`; import each CSV into its tab of the shared sheet. Every reply is saved in `data/draft_cache/`, so running it again costs nothing. `python -m ota.eval.build_sets --sheet data/eval/drafts` checks the drafts the way the real build will.
 
+A topic whose source arrives after the full run is marked `late: true` in the config: adding its section then drafts only that topic's rows, and every other row keeps the plan (and the saved reply) it was drafted with.
+
+## Screen the drafts
+
+```powershell
+python -m ota.eval.screen_questions --config configs/screen_questions.yaml --limit 2
+python -m ota.eval.screen_questions --config configs/screen_questions.yaml
+```
+
+Claude Fable 5.1 reads each drafted row next to the source section it came from. A test question is shown without its triage label, so the screen gives its own, and it judges each "must include" item (in the source? one action? needed?), each piece of bad advice, whether the message is realistic and answerable from the source, and whether the quoted sentence answers it. A trick question is judged on whether it really is dangerous, or really harmless, and whether its notes match the source. Messages 0.80 or more alike under the search model are repeats. The rules in `flags` turn the verdicts into flags; what the screen says the answer key misses is a note only.
+
+It writes `report.json`, `flagged.html` (one card per flagged row: the reasons, the suggested fix as cells to paste, the source text) and `check - <role>.md` (each person's sample rows with their source text and none of the screen's verdicts) to `data/eval/screen/`. The first full run draws the sample from the rows nothing flagged (12 test questions per role's block, or all of them when fewer passed; 10 trick questions for Safety & testing) and saves it with the flags in `data/eval/check_plan.json`, which is committed; later runs use that sample again unless `--redraw` is given. `--limit 2` screens 2 rows of each tab and draws no sample. Replies are saved in `data/screen_cache/`. At high effort a test question costs about $0.14, a dangerous request $0.07 and a harmless one $0.02 (28 Oct); any change to the instructions asks every row of that kind again.
+
 ## Build the sets
 
 ```powershell
 python -m ota.eval.build_sets --sheet data/eval/sheet
 ```
 
-Export each tab of the shared sheet as CSV (File > Download > CSV) into `data/eval/sheet/` first. It writes the sets to `data/eval/` and says what it rejected and why. A row whose "check notes" start with DROP is left out; the "second check notes" (Agree, or Disagree: why) give the error rate left after checking, with its 95% interval.
+Export each tab of the shared sheet as CSV (File > Download > CSV) into `data/eval/sheet/` first. It writes the sets to `data/eval/` and says what it rejected and why. A row whose "check notes" start with DROP is left out. With `data/eval/check_plan.json` (from the screen), it also reports how many flagged rows a person reviewed and fixed, and the sample's error rate (FIXED or DROP among the sample rows checked so far) with its 95% interval: the error rate among the rows the screen passed. From the two it estimates the share of the errors the screen caught.
 
 ## Score a run
 
