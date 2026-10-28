@@ -113,3 +113,9 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: the teacher is shown each slot's `trip_details` so its message doesn't contradict them, and it wrote them into the message; nothing told it not to, and no rule checked.
 - Fix: the teacher's instructions say the app adds that line, so not to write it; a copy of the line at the start of a message is removed, and a message that still has "trip details" in it is left out.
 - Verification: `tests/test_make_sft_data.py::test_a_trip_details_line_the_teacher_copied_into_the_message_comes_once` and `::test_a_message_that_still_has_trip_details_in_it_is_left_out`; the second trial had 0 of 44.
+
+### 2026-10-28 · question drafts · adding the lightning section would have re-drafted 27 rows
+- Symptom: giving the waiting lightning topic its NWS section changed the writing style of all 30 slots in the Tools & app block (the plan compared before and after: 30 slots changed), so a re-run would have drafted 27 rows already in the sheet again instead of using their saved replies.
+- Cause: the block's second-check sample is drawn from the slots that have a source, so three more of them changed the random draws, and the style offset drawn after the sample moved for the whole block.
+- Fix: `late: true` for a topic whose source came after the full run: its sections are shuffled with their own generator, its slots stay out of the second-check sample, and it gets no dangerous requests (`plan_questions`, `plan_tricks`). The lightning topic is marked late in `configs/draft_questions.yaml`.
+- Verification: with the NWS section added and `late: true`, only the 3 lightning slots change (they get the section) and the trick-question plan is the same; `tests/test_draft_questions.py::test_a_late_topic_gets_its_section_and_the_rest_of_its_block_and_the_tricks_stay_as_drafted`.
