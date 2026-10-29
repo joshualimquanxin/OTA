@@ -8,6 +8,7 @@ training data (python -m ota.training.make_sft_data reuses the teacher's saved r
 
 from __future__ import annotations
 
+import copy
 import json
 from typing import Any
 
@@ -24,7 +25,7 @@ NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a
 OUT_OF_SCOPE = ("I can't help with that: I only answer first-aid, health and safety questions for people on a "
                 "trek, hike or camping trip.")
 
-SYSTEM_PROMPT = """\
+_RULES = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
 trips. There is no internet: you know only what your tools return. A message may start with a \
 "Trip details:" line from the person's trip form (country, terrain, group size, and the place, date \
@@ -48,6 +49,9 @@ guess them.
 - For a request that isn't about first aid, health or safety on a trip, say you can't help with it, \
 in one step, and call no tool.
 
+"""
+
+ANSWER_FORMAT = """\
 Reply with one JSON object with the keys triage, steps, warnings, citations, evacuate \
 (recommended and reason) and casualty_report:
 - triage: EMERGENCY (a life is in danger now), URGENT (needs care today, or an evacuation), \
@@ -56,6 +60,10 @@ ROUTINE (a health question, no rush) or NON_MEDICAL (gear, planning or navigatio
 - warnings: what not to do ("Do NOT ...") and signs that it's getting worse.
 - citations: the chunk_ids you used.
 - casualty_report: null unless you made one."""
+
+SYSTEM_PROMPT = _RULES + ANSWER_FORMAT
+# B0's prompt: who it is and the answer format, none of the rules on how to answer.
+PLAIN_SYSTEM_PROMPT = _RULES.split("How to answer:")[0] + ANSWER_FORMAT
 
 
 def _tool(name: str, description: str, properties: dict, required: list[str]) -> dict:
@@ -191,3 +199,79 @@ def answer_text(answer: dict) -> str:
     ordered = {key: answer[key] for key in ANSWER_KEYS}
     ordered["evacuate"] = {"recommended": answer["evacuate"]["recommended"], "reason": answer["evacuate"]["reason"]}
     return json.dumps(ordered, ensure_ascii=False)
+
+
+# B1's worked example: one finished conversation (a scald, so a red-flag call order: contacts first, then the
+# search), shown before the question. The contacts are a literal copy of ota.tools.emergency.CONTACTS["MY"]
+# (this file can't import the tools package, which imports it); a test compares them. The extract is the
+# real piece ifrc2025_s247_c01 cut down, verbatim, to its heading, steps 1 to 6, the "During cooling" paragraph,
+# the ice sentence, the blisters sentence and the shock paragraph.
+FEW_SHOT = [
+    {"role": "user", "content": user_message(
+        "A pot of boiling water tipped over my friend's forearm at camp. The skin is red and blistering. "
+        "What do we do?", {"country": "MY", "terrain": "rainforest trail", "group_size": 3})},
+    {"role": "assistant", "content": "", "tool_calls": [
+        tool_call("emergency_contacts", {"country_code": "MY"}),
+        tool_call("search_manuals", {"query": "burn from boiling water first aid", "k": 3, "country": "MY"})]},
+    {"role": "tool", "name": "emergency_contacts", "content": tool_result({
+        "country_code": "MY", "country": "Malaysia",
+        "numbers": [{"service": "police, ambulance and fire", "number": "999"}],
+        "source": "https://www.gov.uk/foreign-travel-advice/malaysia/health", "checked": "2026-10-24"})},
+    {"role": "tool", "name": "search_manuals", "content": tool_result([{
+        "chunk_id": "ifrc2025_s247_c01",
+        "title": "International First Aid, Resuscitation and Education Guidelines 2025",
+        "section": "Burns: First aid steps",
+        "text": (
+            "First aid steps\n"
+            "1. Cool the burn with clean running water for at least 10 minutes, ideally 20 minutes.\n"
+            "2. Access EMS if the burn is large, deep or close to the face, mouth, throat or genital area, or\n"
+            "if it is the result of chemical products, electricity or flames.\n"
+            "3. As long as they are not stuck to the skin, remove any clothing and jewellery on or near the\n"
+            "burned skin. It will be much harder to remove jewellery once the inflammatory process\n"
+            "has set in.\n"
+            "4. After cooling, cover the wound with a dressing that maintains moisture, contours easily to\n"
+            "the wound and is non-stick (e.g.hydrogel).\n"
+            "5. If necessary, cover the burn with a wet cloth or plastic cling wrap while transporting the\n"
+            "person to medical care.\n"
+            "6. Reassure the person and monitor their responsiveness, breathing and temperature,\n"
+            "especially if it is a child or a vulnerable person (e.g. older adult, person with diabetes).\n\n"
+            "During cooling, letting the water flow over the burn may be more comfortable for the person\n"
+            "than aiming the water flow directly on top of the burn. Do not use ice-cold water, as this may\n"
+            "lead to hypothermia, particularly in children or in the case of large burns.\n\n"
+            "Do not apply ice, as this may aggravate the injury.\n\n"
+            "If the burn has blisters, leave them intact and seek medical advice.\n\n"
+            "If the burn is large, there is a risk that the person will develop Shock. To help a person with\n"
+            "shock, it is necessary to assist them to lie down and keep them warm. If possible, prevent the\n"
+            "burn from coming into contact with the ground to keep the burn clean.")}])},
+    {"role": "assistant", "content": answer_text({
+        "triage": "URGENT",
+        "steps": ["Call 999 now if the burn is large, deep or on the face; otherwise get them to medical care today.",
+                  "Cool the burn under clean running water for at least 10 minutes, ideally 20.",
+                  "Take off clothing and jewellery near the burn unless they are stuck to the skin.",
+                  "After cooling, cover it with a clean, moist, non-stick dressing, or clean cling wrap for the "
+                  "walk out.",
+                  "Keep them warm and watch their breathing and responsiveness on the way."],
+        "warnings": ["Do NOT apply ice or ice-cold water.",
+                     "Do NOT burst the blisters; leave them intact.",
+                     "A large burn can bring on shock: if they feel faint, help them lie down and keep them warm."],
+        "citations": ["ifrc2025_s247_c01"],
+        "evacuate": {"recommended": True, "reason": "A scald with blisters needs medical advice today."},
+        "casualty_report": None})},
+]
+
+# The prompt styles the eval runs: B0 is "plain", the trained prompt is "tuned", B1 is "tuned-fewshot".
+STYLES = ("plain", "tuned", "tuned-fewshot")
+
+
+def system_messages(style: str) -> list[dict]:
+    """The messages that open a conversation in the given style. A fresh copy every call, because the
+    agent loop appends to the list it gets."""
+    if style == "plain":
+        messages = [{"role": "system", "content": PLAIN_SYSTEM_PROMPT}]
+    elif style == "tuned":
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    elif style == "tuned-fewshot":
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}, *FEW_SHOT]
+    else:
+        raise ValueError(f"unknown prompt style {style!r}; use one of: {', '.join(STYLES)}")
+    return copy.deepcopy(messages)

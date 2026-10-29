@@ -249,3 +249,76 @@ def test_groqs_failed_json_passed_on_by_openrouter_is_a_bad_reply(tmp_path, open
 def test_an_unknown_provider_is_refused(tmp_path):
     with pytest.raises(TeacherError, match="groq or openrouter"):
         Teacher(tmp_path / "cache", provider="together")
+
+
+# --- replies with nothing usable in them (debug log, 29 Oct) --------------------------------------
+def raw_reply(content, finish_reason="stop", native=None, error=None, reasoning=None):
+    """A response as the openai SDK hands it over, with OpenRouter's extra fields beside the
+    standard ones: native_finish_reason, an error inside the choice, the teacher's reasoning."""
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(content=content, reasoning=reasoning)
+    choice = SimpleNamespace(message=message, finish_reason=finish_reason, native_finish_reason=native, error=error)
+    return SimpleNamespace(choices=[choice], usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=2000),
+                           provider="Groq")
+
+
+def test_a_reply_with_no_content_is_a_bad_reply_and_is_not_saved(tmp_path):
+    """The first full SFT run (29 Oct) died on one: finish_reason wasn't "length", and content was
+    None. Nothing is saved, the caller asks again with another seed, and the log says what came back."""
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.unusable = [raw_reply(None, finish_reason="stop", native="stop", reasoning="Let me think...")]
+    teacher, _ = make_teacher(tmp_path, fake)
+    with pytest.raises(TeacherBadReply, match="no content.*finish_reason stop"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert saved_replies(tmp_path) == []
+    assert teacher.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}  # asking again can work
+    assert (teacher.usage.calls, teacher.usage.completion_tokens) == (2, 4000)  # the empty one still cost tokens
+
+
+def test_the_log_line_says_what_the_unusable_reply_looked_like(tmp_path, capsys):
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.unusable = [raw_reply(None, finish_reason="stop", native="stop")]
+    teacher, _ = make_teacher(tmp_path, fake)
+    with pytest.raises(TeacherBadReply):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    out = capsys.readouterr().out
+    assert "unusable" in out and "no content" in out and "finish_reason stop" in out
+
+
+def test_a_reply_that_ended_in_an_error_is_a_bad_reply_even_with_partial_text(tmp_path, openai):
+    """OpenRouter answers 200 with the provider's error inside the choice, finish_reason "error",
+    and whatever text came out before it; that text is no reply."""
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.unusable = [raw_reply('{"answer": "o', finish_reason="error", native="error",
+                               error={"code": 502, "message": "Provider returned error",
+                                      "metadata": {"provider_name": "Groq"}})]
+    teacher, _ = make_teacher(tmp_path, fake, provider="openrouter")
+    with pytest.raises(TeacherBadReply, match="finish_reason error.*502.*Provider returned error"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert saved_replies(tmp_path) == []
+    assert teacher.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}
+
+
+def test_a_reply_with_no_choices_is_a_bad_reply_that_counts_no_tokens(tmp_path, openai):
+    """OpenRouter answers 200 with only an error object when the provider fails before the first
+    token: no choices and no usage."""
+    from types import SimpleNamespace
+
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.unusable = [SimpleNamespace(choices=None, usage=None, error={"code": 502, "message": "upstream timed out"})]
+    teacher, _ = make_teacher(tmp_path, fake, provider="openrouter")
+    with pytest.raises(TeacherBadReply, match="no choices.*upstream timed out"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert (teacher.usage.calls, teacher.usage.prompt_tokens, teacher.usage.completion_tokens) == (1, 0, 0)
+    assert saved_replies(tmp_path) == []
+    assert teacher.ask_json("s", "q", SCHEMA, name="t") == {"answer": "ok"}
+
+
+def test_content_that_is_not_json_is_a_bad_reply(tmp_path):
+    fake = FakeGroq(lambda request: {"answer": "ok"})
+    fake.unusable = [raw_reply("I can't answer that.", finish_reason="stop")]
+    teacher, _ = make_teacher(tmp_path, fake)
+    with pytest.raises(TeacherBadReply, match="not JSON"):
+        teacher.ask_json("s", "q", SCHEMA, name="t")
+    assert saved_replies(tmp_path) == []

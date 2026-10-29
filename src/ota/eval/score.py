@@ -33,7 +33,7 @@ from ota import runs
 from ota.agent.prompt import LABELS
 from ota.eval import checks, sets, stats
 from ota.eval.checks import ItemScores
-# Also reachable as score.RATE_KEYS, score.TABLE_COLUMNS and so on: the tests and the README refer to them there.
+# Re-exported so the tests and the README can refer to them as `score.RATE_KEYS` and so on.
 from ota.eval.keys import JUDGE_KEYS, LOWER_IS_BETTER, POOLED_KEYS, RATE_KEYS, TABLE_COLUMNS  # noqa: F401
 from ota.eval.table import judge_validated, render_table
 from ota.guardrails.unsafe import read_never_say
@@ -63,7 +63,8 @@ class Run:
 def _read_jsonl(path: Path) -> tuple[list[dict], int]:
     """The JSON objects with an ``item_id`` in a file, in order, and the number of lines that were not."""
     rows, bad = [], 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # errors="replace": a line cut off inside a character (a paused job) then fails json.loads and counts as bad
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:

@@ -123,4 +123,6 @@ Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today
 
 `config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too. The margins, targets and budgets each experiment is judged against are in `configs/eval_<experiment>.yaml`, written before the runs.
 
+A generation run also has `conversations.jsonl` (one line per question: `item_id` and the whole message list, including tool results) and writes `generation_done.json` when every question is answered; the scorer warns when it is missing.
+
 A training run has no `outputs.jsonl` or `traces.jsonl`. It has `train_log.jsonl` (the curves), `checkpoints/` (not in git), `fixed_prompts.jsonl` (a few questions answered before and after training) and a `metrics.json` with `"kind": "training"`; its adapter goes to `models/adapters/<run folder name>/`.
