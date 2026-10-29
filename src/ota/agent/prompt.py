@@ -17,6 +17,8 @@ COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries em
 TRIP_PREFIX = "Trip details: "
 # The sentence the assistant uses when the manuals don't cover a question.
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
+# And when a daylight question comes without a place, a date and a local time in the trip details.
+NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a place, a date and a local time."
 
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \

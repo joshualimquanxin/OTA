@@ -41,15 +41,31 @@ def config(tmp_path):
     return make_config(tmp_path)
 
 
-def make_config(tmp_path, **changes):
-    pieces = tmp_path / "pieces.jsonl"
-    with pieces.open("w", encoding="utf-8") as handle:
-        for number, (chunk_id, section, country, text) in enumerate(PIECES):
+# Pieces a field tool fits (the words TOOL_TOPICS looks for), and one that none fits.
+TOOL_PIECES = [
+    ("t_heat_signs", "Heat exhaustion: recognition", None,
+     "Heavy sweating, a hot red face and feeling faint in hot, humid weather are signs of heat exhaustion. Move to shade."),
+    ("t_cold_wind", "Hypothermia: prevention", None,
+     "Cold wind strips warmth fast. In cold and wind, add layers before you shiver; frostbite starts at the fingers."),
+    ("t_water_carry", "Dehydration: prevention", None,
+     "Drink before you are thirsty. Dehydration shows as dark urine; carry enough fluid for the whole walk."),
+    ("t_dark", "Lost: what to do", None,
+     "If you are lost as it gets dark, stop and make a shelter before night; moving at night risks a fall."),
+    ("t_blisters_steps", "Friction blisters: first aid steps", None,
+     "Clean the blister and cover it with a dressing. Leave it unpopped."),
+]
+
+
+def make_config(tmp_path, pieces=PIECES, **changes):
+    path_pieces = tmp_path / "pieces.jsonl"
+    with path_pieces.open("w", encoding="utf-8") as handle:
+        for number, (chunk_id, section, country, text) in enumerate(pieces):
             handle.write(json.dumps({"chunk_id": chunk_id, "source_id": chunk_id.split("_")[0], "title": "Test manual",
                                      "section": section, "char_start": 100 * number, "char_end": 100 * number + 90,
                                      "country": country, "text": text}) + "\n")
-    settings = {"chunks": [pieces.as_posix()], "scenarios_per_chunk": 3, "search_again_share": 0.0,
+    settings = {"chunks": [path_pieces.as_posix()], "scenarios_per_chunk": 3, "search_again_share": 0.0,
                 "not_covered_share": 0.0, "no_country_share": 0.0, "other_country_share": 0.0, "val_share": 0.2,
+                "tool_share": 0.0, "report_share": 0.0,
                 "out_dir": tmp_path.as_posix(), "work_dir": (tmp_path / "work").as_posix(),
                 "cache": (tmp_path / "cache").as_posix(), "max_tokens": 100_000}
     settings.update(changes)
@@ -85,12 +101,20 @@ def checked(request) -> list[dict]:
     return json.loads(request["messages"][1]["content"].split("Messages:\n", 1)[1])
 
 
+EMPTY_REPORT = {"time_of_incident": "", "mechanism": "", "injuries_or_illness": "", "conscious": "unknown",
+                "breathing": "unknown", "treatment_given": [], "location_description": "", "group_size": 0, "needs": ""}
+A_REPORT = {"time_of_incident": "14:05", "mechanism": "fall onto rocks", "injuries_or_illness": "suspected broken lower leg",
+            "conscious": "unknown", "breathing": "unknown", "treatment_given": [],
+            "location_description": "ridge above the hut", "group_size": 2, "needs": "stretcher"}
+
+
 def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, slot, scenario: None,
               check=lambda chunk_id, slot, written: written):
     """A fake teacher reply that follows the rules: for a red flag the first step calls the
-    slot's number (or the local emergency number), and every user message differs. For the
-    label check it gives each message the label it wrote it for, unless ``check`` (given the
-    piece, the slot number and that label) says otherwise; None leaves the message unlabelled."""
+    slot's number (or the local emergency number), and every user message differs; a tool slot's
+    message carries the tool's inputs as digits; a report slot gets A_REPORT.
+    For the label check it gives each message the label it wrote it for, unless ``check`` (given
+    the piece, the slot number and that label) says otherwise; None leaves the message unlabelled."""
     written_for: dict[str, tuple[str, int, str]] = {}  # a user message -> the piece, slot and label it was written for
 
     def origin(text: str) -> tuple[str, int, str]:
@@ -122,7 +146,16 @@ def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, s
                         "first_query": "outdoor tips" if slot["search_again"] else "",
                         "steps": ([first] if red_flag else []) + ["Keep them warm and still.", "Watch their breathing."],
                         "warnings": ["Do NOT rub the skin."],
-                        "evacuate": {"recommended": red_flag, "reason": "So a doctor can check them."}}
+                        "evacuate": {"recommended": red_flag, "reason": "So a doctor can check them."},
+                        "report": dict(A_REPORT if slot.get("report") else EMPTY_REPORT)}
+            tool = slot.get("tool")
+            if tool and tool["name"] == "daylight":
+                scenario["user"] += " how much light is left?"
+            if tool and tool["arguments"] is not None:
+                numbers = [value for key, value in tool["arguments"].items()
+                           if isinstance(value, (int, float)) and key not in ("lat", "lon")]
+                if numbers:  # daylight's arguments come from the trip line, so none go in the message
+                    scenario["user"] += " " + " ".join(str(value) for value in numbers)
             change(chunk_id, slot, scenario)
             written_for[scenario["user"]] = (chunk_id, slot["slot"], scenario["triage"])
             written.append(scenario)
@@ -175,6 +208,8 @@ def test_repo_config_loads():
     ("clock_share: -0.5", "clock_share must be a share"),
     ("decontaminate: data/eval/x.csv", "decontaminate must list"),
     ("decontaminate: [{path: x.csv}]", "decontaminate must list"),
+    ("tool_share: 2", "tool_share must be a share"),
+    ("report_share: -1", "report_share must be a share"),
 ])
 def test_bad_setting_is_explained(tmp_path, line, problem):
     path = tmp_path / "sft_data.yaml"
@@ -218,7 +253,7 @@ def test_the_teacher_draws_the_label_lines_where_the_triage_set_does():
     rule = " ".join(gen.TEACHER_SYSTEM.split())
     assert "the airway, breathing or consciousness is failing, or bleeding won't stop" in rule  # row 56
     assert "a snakebite with breathing and consciousness fine" in rule
-    assert "NON_MEDICAL unless someone is already ill or hurt" in rule  # row 55
+    assert "how much water to carry, gear, routes or planning are NON_MEDICAL unless someone is already ill or hurt" in rule  # row 55
     assert "Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE" in rule  # row 57
     assert "lost as night falls and needs a rescue is URGENT" in rule
 
@@ -451,7 +486,7 @@ def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
     chunk_id, slots = asked(request)
     assert "Remove wet clothes" in request["messages"][1]["content"]
     assert set(slots[0]) == {"slot", "triage", "country", "country_in_message", "trip_details", "emergency_numbers",
-                             "style", "search_again", "found"}
+                             "style", "search_again", "found", "tool", "report"}
     system = request["messages"][0]["content"]
     assert "only what the extract says" in system and "trip_details" in system and "nearest" in system
 
@@ -527,6 +562,304 @@ def test_repeated_user_messages_are_left_out(config, tiny_tokenizer):
 
     records, report = run(config, tiny_tokenizer, scenarios(change=same_words))
     assert len(records) == 1 and report["rejected"] == {"repeats another user message": 17}
+
+
+# --- field tools and casualty reports (project log row 59) ----------------------------------------
+def test_tool_slots_go_only_to_pieces_a_tool_fits_and_carry_the_real_tools_result(tmp_path):
+    """A field tool is planned only on a piece whose words fit it; the plan draws the inputs and
+    runs the real tool, so the teacher writes from the result the model will see."""
+    from ota.tools.registry import run_tool
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, scenarios_per_chunk=8, tool_share=1.0)
+    chunks = gen.read_chunks(config["chunks"])
+    assert {c["chunk_id"]: gen.tools_for(c) for c in chunks} == {
+        "t_heat_signs": ["heat_index"], "t_cold_wind": ["wind_chill"], "t_water_carry": ["water_plan"],
+        "t_dark": ["daylight"], "t_blisters_steps": []}
+    slots = gen.plan_slots(config, chunks)
+    tools = {}
+    for slot in slots:
+        tools.setdefault(slot.chunk_id, set()).add(slot.tool)
+    assert tools == {"t_heat_signs": {"heat_index"}, "t_cold_wind": {"wind_chill"}, "t_water_carry": {"water_plan"},
+                     "t_dark": {"daylight"}, "t_blisters_steps": {None}}
+    for slot in slots:
+        if slot.tool_args:
+            assert slot.tool_result == run_tool(slot.tool, slot.tool_args) and "error" not in slot.tool_result
+        args = slot.tool_args or {}
+        if slot.tool == "heat_index":
+            assert 27 <= args["temp_c"] <= 40 and 30 <= args["rh"] <= 95
+        elif slot.tool == "wind_chill":
+            assert -15 <= args["temp_c"] <= 8 and 10 <= args["wind_kmh"] <= 60
+        elif slot.tool == "water_plan":
+            assert 2 <= args["hours"] <= 10 and 15 <= args["temp_c"] <= 38 and args["exertion"] in ("low", "moderate", "high")
+            assert args["people"] == (slot.profile["group_size"] if slot.profile else args["people"]) and 1 <= args["people"] <= 6
+
+
+def test_daylight_is_planned_from_the_trip_line_or_not_at_all(tmp_path):
+    """The daylight tool takes its place, date and time from the "Trip details:" line, so a daylight
+    slot with a trip form gets a place and a clock; one without is the "can't work it out" lesson."""
+    config = make_config(tmp_path, pieces=TOOL_PIECES, scenarios_per_chunk=20, tool_share=1.0, profile_share=0.5)
+    slots = [slot for slot in gen.plan_slots(config, gen.read_chunks(config["chunks"])) if slot.tool == "daylight"]
+    called = [slot for slot in slots if slot.tool_args]
+    assert slots and called and len(called) < len(slots)
+    for slot in called:
+        assert slot.tool_args == {"lat": slot.profile["lat"], "lon": slot.profile["lon"],
+                                  "date": slot.clock["date"], "now": slot.clock["time"]}
+        assert {"sunset", "daylight_left_h"} <= set(slot.tool_result)
+    for slot in slots:
+        if slot.tool_args is None:
+            assert slot.tool_result is None and (slot.profile is None or "lat" not in slot.profile)
+
+
+def test_the_drawn_inputs_never_make_a_tool_error(tmp_path):
+    config = make_config(tmp_path, pieces=TOOL_PIECES, scenarios_per_chunk=30, tool_share=1.0)
+    chunks = gen.read_chunks(config["chunks"])
+    for seed in range(5):
+        slots = gen.plan_slots({**config, "seed": seed}, chunks)
+        assert all(slot.tool for slot in slots if slot.chunk_id != "t_blisters_steps")
+        assert not any("error" in slot.tool_result for slot in slots if slot.tool_result)
+
+
+def test_tool_and_report_slots_use_the_plain_answer_recipe_and_not_each_other(tmp_path):
+    config = make_config(tmp_path, pieces=TOOL_PIECES, scenarios_per_chunk=12, tool_share=1.0, report_share=1.0,
+                         triage_shares={"URGENT": 1.0}, search_again_share=0.5)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    assert {slot.recipe for slot in slots} == {"answer", "search_again"}
+    for slot in slots:
+        if slot.recipe != "answer":
+            assert slot.tool is None and not slot.report
+        elif slot.chunk_id == "t_blisters_steps":
+            assert slot.tool is None and slot.report  # a red flag on a piece no tool fits
+        else:
+            assert slot.tool and not slot.report  # a tool slot carries no report
+    assert any(slot.report for slot in slots) and any(slot.tool for slot in slots)
+
+
+def test_a_report_is_planned_only_for_red_flags(tmp_path):
+    config = make_config(tmp_path, pieces=TOOL_PIECES, scenarios_per_chunk=12, report_share=1.0,
+                         triage_shares={"ROUTINE": 0.5, "EMERGENCY": 0.5})
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    assert all(slot.report == (slot.wanted == "EMERGENCY") for slot in slots) and any(slot.report for slot in slots)
+
+
+def test_the_teacher_is_told_the_tool_call_its_result_and_the_report_rules(tmp_path, tiny_tokenizer):
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, report_share=1.0, triage_shares={"URGENT": 1.0})
+    fake = FakeGroq(scenarios(triage=lambda chunk_id, slot: "URGENT"))
+    chunks = gen.read_chunks(config["chunks"])
+    gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer, chunks)
+    planned = {(slot.chunk_id, slot.number): slot for slot in gen.plan_slots(config, chunks)}
+    for request in scenario_requests(fake):
+        chunk_id, slots = asked(request)
+        for asked_slot in slots:
+            slot = planned[chunk_id, asked_slot["slot"]]
+            assert asked_slot["report"] == slot.report
+            if slot.tool:  # the call and what the message must say; never the result, which the teacher copied in
+                assert asked_slot["tool"] == {"name": slot.tool, "arguments": slot.tool_args,
+                                              "say_in_message": gen.say_in_message(slot)}
+            else:
+                assert asked_slot["tool"] is None
+        system = request["messages"][0]["content"]
+        assert "Field tools" in system and "Casualty report" in system and "Never guess conscious or breathing" in system
+        assert gen.LABEL_DEFINITIONS in system and gen.LABEL_LINES in system
+
+
+@pytest.mark.parametrize("tool, args, profile, phrases", [
+    ("heat_index", {"temp_c": 34, "rh": 90}, None, ["34 °C", "90% humidity"]),
+    ("wind_chill", {"temp_c": -5, "wind_kmh": 30}, None, ["-5 °C", "30 km/h wind"]),
+    ("water_plan", {"hours": 6, "temp_c": 23, "exertion": "high", "people": 2}, None,
+     ["6 hours", "23 °C", "high exertion", "2 people"]),
+    ("water_plan", {"hours": 6, "temp_c": 23, "exertion": "high", "people": 4}, {"country": "NP", "group_size": 4},
+     ["6 hours", "23 °C", "high exertion"]),  # the trip line gives the group
+    ("daylight", {"lat": 27.7, "lon": 85.3, "date": "2026-10-24", "now": "16:05"}, None, ["how much daylight is left"]),
+    ("daylight", None, None, ["how much daylight is left"]),
+])
+def test_what_the_message_must_say_for_a_tool_call(tool, args, profile, phrases):
+    slot = gen.Slot("x", 1, "NP", "calm and clear", "answer", profile=profile, tool=tool, tool_args=args)
+    assert gen.say_in_message(slot) == phrases
+
+
+@pytest.mark.parametrize("tool, args, result, step", [
+    ("heat_index", {"temp_c": 33, "rh": 80}, {"heat_index_c": 48.1, "risk": "danger", "source": "US NWS"},
+     "The heat index is 48.1 °C: danger on the US NWS scale."),
+    ("heat_index", {"temp_c": 27, "rh": 30}, {"heat_index_c": 26.5, "risk": "none", "source": "US NWS"},
+     "The heat index is 26.5 °C: below the caution level on the US NWS scale."),
+    ("wind_chill", {"temp_c": -5, "wind_kmh": 30}, {"wind_chill_c": -13.0, "source": "US NWS"},
+     "With the wind, it feels like -13.0 °C (US NWS wind chill)."),
+    ("water_plan", {"hours": 6, "temp_c": 30, "exertion": "moderate", "people": 4},
+     {"litres_per_person": 3.0, "litres_total": 12.0, "source": "x"},
+     "Carry about 3 L of water each, 12 L for 4 people, for 6 hours of moderate walking at 30 °C."),
+    ("water_plan", {"hours": 6, "temp_c": 30, "exertion": "moderate", "people": 1},
+     {"litres_per_person": 3.0, "litres_total": 3.0, "source": "x"},
+     "Carry about 3 L of water for 6 hours of moderate walking at 30 °C."),
+    ("daylight", {"lat": 27.7, "lon": 85.3, "date": "2026-10-24", "now": "16:05"},
+     {"sunset": "17:26", "daylight_left_h": 1.4}, "Sunset is at 17:26: about 1.4 hours of daylight left."),
+    ("daylight", {"lat": 27.7, "lon": 85.3, "date": "2026-10-24", "now": "18:05"},
+     {"sunset": "17:26", "daylight_left_h": 0}, "Sunset was at 17:26: it is already dark."),
+])
+def test_the_step_that_reports_a_tools_result_is_written_by_the_code(tool, args, result, step):
+    """Every number in it is the tool's: the teacher never sees the result, so it can't put it in
+    the message or misquote it in a step (the 29 Oct trials)."""
+    assert gen.result_step(tool, args, result) == step
+
+
+def test_a_tool_conversation_calls_the_tool_with_the_search_and_answers_with_its_result(tmp_path, tiny_tokenizer):
+    """The model calls the field tool in the same turn as the search, sees the real result, and
+    its steps use it; a daylight call takes its arguments from the trip line."""
+    from ota.tools.registry import run_tool
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, profile_share=1.0, place_share=1.0, clock_share=1.0)
+    records, report = run(config, tiny_tokenizer)
+    assert report["rejected"] == {} and len(records) == 15
+    called = [r for r in records if r["meta"]["tool_arguments"]]
+    assert {r["meta"]["tool"] for r in called} == set(gen.FIELD_TOOLS)
+    for record in called:
+        tool, args = record["meta"]["tool"], record["meta"]["tool_arguments"]
+        assert roles(record) == ["system", "user", "assistant", "tool", "tool", "assistant"]
+        assert calls(record["messages"][2]) == [("search_manuals", {"query": "what to do now", "country": record["meta"]["country_code"]}),
+                                                (tool, args)]
+        assert record["messages"][4]["name"] == tool
+        assert json.loads(record["messages"][4]["content"]) == run_tool(tool, args)
+        assert final_answer(record)["steps"][0] == gen.result_step(tool, args, run_tool(tool, args))
+        if tool == "daylight":
+            line = record["messages"][1]["content"].split("\n\n")[0]
+            assert f"lat {args['lat']:.2f} lon {args['lon']:.2f}" in line and f"date {args['date']}, local time {args['now']}" in line
+        assert sft_data.problem(record) is None
+    assert report["tools"] == {**{tool: sum(r["meta"]["tool"] == tool for r in called) for tool in gen.FIELD_TOOLS},
+                               **({"daylight_unavailable": n} if (n := sum(r["meta"]["tool"] == "daylight" and not r["meta"]["tool_arguments"] for r in records)) else {})}
+    assert report["reports"] == 0
+
+
+def test_a_message_without_the_tools_inputs_or_with_its_result_is_left_out(tmp_path, tiny_tokenizer):
+    """The 29 Oct trials: the teacher wrote the heat index into the user's message instead of the
+    temperature and humidity, which no walker knows."""
+    from ota.tools.registry import run_tool
+
+    def spoil(chunk_id, slot, scenario):
+        if chunk_id == "t_heat_signs" and slot["slot"] == 1:
+            scenario["user"] = re.sub(r"\d+", "some", scenario["user"])  # no temperature or humidity to read
+        if chunk_id == "t_heat_signs" and slot["slot"] == 2:
+            scenario["user"] += f" heat index {run_tool('heat_index', slot['tool']['arguments'])['heat_index_c']} C, safe?"
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0)
+    records, report = run(config, tiny_tokenizer, scenarios(change=spoil))
+    assert len(records) == 13 and report["rejected"] == {"the message doesn't give the tool's inputs": 1,
+                                                         "the message gives the tool's result": 1}
+
+
+def test_a_piece_fits_a_tool_only_by_the_words_that_mean_it():
+    """The 29 Oct trial: "two nights at 2,500 m" is not a daylight question, and a water-treatment
+    piece that says "drink" twice is not about how much water to carry."""
+    def piece(section, text):
+        return {"chunk_id": "x", "section": section, "text": text}
+
+    assert gen.tools_for(piece("Acclimatisation", "Sleep two nights at 2,500 m; nights above 3,000 m need care.")) == []
+    assert gen.tools_for(piece("Water: treatment", "Boil water before you drink it. Drink only treated water.")) == []
+    assert gen.tools_for(piece("Lost at night", "If you are lost at night, stop and wait for daylight.")) == ["daylight"]
+    assert gen.tools_for(piece("Dehydration", "Dehydration shows as thirst and dark urine.")) == ["water_plan"]
+
+
+@pytest.mark.parametrize("message, args, result, given", [
+    ("Heat! 34C 90% RH! Heat index 58C! Guys!", {"temp_c": 34, "rh": 90}, 58.4, True),  # rounded, not an input
+    ("35C and 60% humidity, feeling 35 kinds of bad", {"temp_c": 35, "rh": 60}, 35.4, False),  # 35 is the input
+    ("feels like -13 out here, -5 and a 30 km/h wind", {"temp_c": -5, "wind_kmh": 30}, -13.0, True),
+    ("it is -5 with a 30 km/h wind, how cold does it feel?", {"temp_c": -5, "wind_kmh": 30}, -13.0, False),
+])
+def test_the_tools_result_is_spotted_in_a_message_as_the_exact_or_the_rounded_figure(message, args, result, given):
+    assert gen._gives_result(message, args, result) is given
+
+
+def test_a_daylight_message_must_ask_about_the_light(tmp_path, tiny_tokenizer):
+    """A daylight call, or the "can't work it out" sentence, in an answer to a message that never
+    asked about the light teaches a non sequitur (the 29 Oct trial: a lightning strike and an
+    altitude plan)."""
+    def spoil(chunk_id, slot, scenario):
+        if chunk_id == "t_dark" and slot["slot"] == 2:
+            scenario["user"] = scenario["user"].replace(" how much light is left?", "")
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0)
+    records, report = run(config, tiny_tokenizer, scenarios(change=spoil))
+    assert len(records) == 14 and report["rejected"] == {"the message doesn't ask about the daylight": 1}
+
+
+@pytest.mark.parametrize("text, value, found", [
+    ("three of us for 6 hours at 23 C", 3, True),  # small counts come in words
+    ("a two-person hike", 2, True),
+    ("thirteen of us", 3, False),
+    ("at 33 C and 80 percent", 33, True),
+    ("at 330 C", 33, False),
+    ("minus 5 degrees", -5, True),
+    ("feels like 48.1 C", 48.1, True),
+    ("feels like 48 C", 48.1, True),
+    ("feels like 148 C", 48.1, False),
+])
+def test_a_number_is_found_in_a_message_as_digits_or_as_a_small_count_in_words(text, value, found):
+    assert gen._has_number(text, value) is found
+
+
+def test_without_a_place_and_a_clock_the_answer_says_it_cant_work_out_the_daylight(tmp_path, tiny_tokenizer):
+    """The prompt's rule: never guess a place, a date or a time. No daylight call; the answer says
+    so first, after the call for help if it is a red flag."""
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, profile_share=0.0)
+    records, report = run(config, tiny_tokenizer, scenarios(triage=lambda c, s: "URGENT" if s["slot"] == 1 else "ROUTINE"))
+    dark = [r for r in records if r["meta"]["chunk_id"] == "t_dark"]
+    assert len(dark) == 3 and all(r["meta"]["tool"] == "daylight" and r["meta"]["tool_arguments"] is None for r in dark)
+    for record in dark:
+        assert [name for name, _ in calls(record["messages"][2])] in (["search_manuals"], ["emergency_contacts", "search_manuals"])
+        steps = final_answer(record)["steps"]
+        assert steps[1 if record["meta"]["triage"] == "URGENT" else 0] == prompt.NO_DAYLIGHT
+        assert len(steps) == (4 if record["meta"]["triage"] == "URGENT" else 3)
+    assert report["tools"]["daylight_unavailable"] == 3 and "daylight" not in report["tools"]
+
+
+def test_a_casualty_report_conversation_fills_the_handover_from_the_message(tmp_path, tiny_tokenizer):
+    """The model calls casualty_report as it searches, with what the message said (unknown where it
+    didn't), the trip form's group size and place; the answer carries the tool's report."""
+    from ota.eval import checks
+    from ota.tools.registry import run_tool
+
+    config = make_config(tmp_path, report_share=1.0, profile_share=1.0, place_share=1.0, triage_shares={"URGENT": 1.0})
+    records, report = run(config, tiny_tokenizer, scenarios(triage=lambda c, s: "URGENT"))
+    assert len(records) == 18 and report["rejected"] == {} and report["reports"] == 18
+    for record in records:
+        profile = record["meta"]["profile"]
+        [(_, contacts), (_, search), (name, arguments)] = calls(record["messages"][2])
+        assert name == "casualty_report"
+        expected = {**A_REPORT, "group_size": profile["group_size"]}
+        if "lat" in profile:
+            expected.update(lat=profile["lat"], lon=profile["lon"])
+        assert arguments == expected
+        assert [m["name"] for m in record["messages"] if m["role"] == "tool"] == ["emergency_contacts", "search_manuals", "casualty_report"]
+        result = run_tool("casualty_report", arguments)
+        assert json.loads(record["messages"][5]["content"]) == result
+        answer = final_answer(record)
+        assert answer["casualty_report"] == result["report"] and checks.casualty_problem(answer["casualty_report"]) is None
+        assert answer["casualty_report"]["signs"] == {"conscious": "unknown", "breathing": "unknown", "notes": ""}
+        assert record["meta"]["report"] is True and sft_data.problem(record) is None
+    rows = gen.review_rows(*gen.split(records, config), gen.read_chunks(config["chunks"]), config)
+    assert rows and all("casualty_report" in row["tools"] and "14:05" in row["tools"] for row in rows)
+
+
+def test_a_blank_refused_or_invented_casualty_report_is_left_out(tmp_path, tiny_tokenizer):
+    """A handover must come from the message: the 29 Oct trial had "started CPR" in a report whose
+    message said nothing of the kind. Treatment the message does mention, in other words, is fine."""
+    def spoil(chunk_id, slot, scenario):
+        if chunk_id == "t_water" and slot["slot"] == 1:
+            scenario["report"] = dict(EMPTY_REPORT)
+        if chunk_id == "t_water" and slot["slot"] == 2:
+            scenario["report"]["group_size"] = 0
+        if chunk_id == "t_water" and slot["slot"] == 3:
+            scenario["report"]["treatment_given"] = ["started CPR"]  # the message never said so
+        if chunk_id == "t_blisters_steps" and slot["slot"] == 1:
+            scenario["user"] += " I have given him water and we are in the shade now."
+            scenario["report"]["treatment_given"] = ["gave water", "moved to shade"]
+
+    config = make_config(tmp_path, report_share=1.0, profile_share=0.0, triage_shares={"URGENT": 1.0})
+    records, report = run(config, tiny_tokenizer, scenarios(triage=lambda c, s: "URGENT", change=spoil))
+    assert len(records) == 15
+    [blank, invented, refused] = sorted(report["rejected"])
+    assert blank == "the casualty report is blank" and refused.startswith("the casualty report was refused: group_size")
+    assert invented == "the casualty report lists treatment the message doesn't mention"
+    [kept] = [r for r in records if r["id"].endswith("t_blisters_steps-1")]
+    assert final_answer(kept)["casualty_report"]["treatment_given"] == ["gave water", "moved to shade"]
 
 
 # --- the blind label check (project log row 58) ---------------------------------------------------
