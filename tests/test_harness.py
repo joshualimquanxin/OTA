@@ -188,6 +188,23 @@ def test_a_retrieved_piece_missing_from_the_pieces_file_keeps_its_id_with_nulls(
     assert line["retrieved"][0] == {"chunk_id": "ifrc2025_s05_c01", "source_id": None, "char_start": None, "char_end": None}
 
 
+def test_search_reads_the_pieces_file_the_run_uses(tmp_path, monkeypatch):
+    searched = []
+
+    def recorder(query, k=3, country=None, method="dense", chunks_file=None):
+        searched.append(chunks_file)
+        return [dict(piece) for piece in PIECES]
+
+    monkeypatch.setattr("ota.retrieval.search.search", recorder)
+    items_path, pieces_path = items_file(tmp_path, 1), pieces(tmp_path)
+    run_dir = generate(fake_variant(tmp_path), read_items(items_path), FakeBackend, eval_set_path=items_path,
+                       runs_dir=tmp_path / "runs", pieces_path=pieces_path, tools=None, progress=lambda line: None)
+    assert searched == [pieces_path]  # the default fake searches once per item
+    retrieved = score.load_run(run_dir).outputs["item-0001"]["retrieved"]
+    assert [(r["chunk_id"], r["char_start"], r["char_end"]) for r in retrieved] == \
+        [("ifrc2025_s05_c01", 0, 100), ("ifrc2025_s05_c02", 100, 200), ("ifrc2025_s05_c03", 200, 300)]
+
+
 def test_the_smoke_set_reads_and_copies_no_test_message():
     items = read_items("data/eval/smoke.jsonl")
     assert [i["id"] for i in items] == [f"smoke-000{n}" for n in range(1, 6)]

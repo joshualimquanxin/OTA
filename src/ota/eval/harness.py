@@ -16,6 +16,10 @@ pauses the job, running the same command again continues the folder and answers 
 no line yet. A line cut off by the pause stays as one bad line, which the scorer skips, and its item
 is answered again. A finished run is never continued: the same command then starts a new folder.
 
+The run's ``search_manuals`` searches the same pieces file the citations are looked up in
+(``data/processed/chunks_400.jsonl``, else ``data/chunks_400.jsonl``), which is why uploading the file
+into ``data/`` through the console is enough on the cluster.
+
 Every check (the variant, the eval set, ``--items``, the pieces file) runs before a model loads,
 since loading one on the cluster takes minutes. Without ``--generate-only`` the run scores itself
 at the end (``ota.eval.score``), which is the handy way on the laptop.
@@ -43,7 +47,7 @@ from ota.eval import score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
 from ota.retrieval.search import read_pieces
-from ota.tools.registry import run_tool
+from ota.tools import registry
 
 PIECES = (Path("data/processed/chunks_400.jsonl"), Path("data/chunks_400.jsonl"))  # the console uploads only into data/
 DONE = "generation_done.json"
@@ -141,21 +145,36 @@ def _pieces_by_id(path: Path) -> dict[str, dict]:
                            "cut it again with python -m ota.retrieval.chunk") from None
 
 
+def tools_for(pieces_path: Path) -> Callable[[str, Any], Any]:
+    """The tools as the assistant runs them (``registry.run_tool``, arguments checked against the
+    tool table), with ``search_manuals`` searching ``pieces_path`` instead of the search's default file."""
+
+    def search(query: str, k: int = 3, country: str | None = None) -> list[dict]:
+        from ota.retrieval import search as retrieval  # loads the embedding model on first use
+
+        return prompt.search_view(retrieval.search(query, k, country, chunks_file=pieces_path))
+
+    functions = {**registry.FUNCTIONS, "search_manuals": search}
+    return lambda name, arguments: registry.run_tool(name, arguments, functions=functions)
+
+
 def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], ChatBackend], *, eval_set_path: Path,
              runs_dir: Path = runs.RUNS_DIR, resume: bool = True, today: str | None = None,
-             pieces_path: Path | None = None, tools: Callable[[str, Any], Any] = run_tool,
+             pieces_path: Path | None = None, tools: Callable[[str, Any], Any] | None = None,
              progress: Callable[[str], None] | None = None) -> Path:
     """Answer every item that has no line yet and return the run folder.
 
-    The folder is chosen and prepared before ``backend_factory`` is called, so nothing that can
-    be checked waits for a model to load. An error while answering an item (a ``BackendError``, a
-    crash) comes through; the lines already written stay, so the folder can be continued.
+    ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared before
+    ``backend_factory`` is called, so nothing that can be checked waits for a model to load. An
+    error while answering an item (a ``BackendError``, a crash) comes through; the lines already
+    written stay, so the folder can be continued.
     """
     if not items:
         raise HarnessError(f"{Path(eval_set_path).as_posix()}: there are no items to answer")
     say = progress or partial(print, flush=True)
     eval_set_path = Path(eval_set_path)
     pieces_path = Path(pieces_path) if pieces_path is not None else pieces_file()
+    tools = tools if tools is not None else tools_for(pieces_path)
     eval_set_sha256, pieces_sha256 = runs.file_sha256(eval_set_path), runs.file_sha256(pieces_path)
     pieces = _pieces_by_id(pieces_path)
     settings = loop.Settings(system_messages=prompt.system_messages(variant.prompt),
