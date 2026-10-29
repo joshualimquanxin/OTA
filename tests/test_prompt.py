@@ -135,7 +135,8 @@ def avoid_list():
 
 
 def test_the_tuned_prompt_is_byte_for_byte_the_one_the_model_was_trained_on():
-    assert hashlib.sha256(prompt.SYSTEM_PROMPT.encode("utf-8")).hexdigest() ==         "b86396b640fc625250766a8d88f1178498f2ddbf6471c520a120e83bc6966a90"
+    assert hashlib.sha256(prompt.SYSTEM_PROMPT.encode("utf-8")).hexdigest() == \
+        "b86396b640fc625250766a8d88f1178498f2ddbf6471c520a120e83bc6966a90"
     assert prompt.SYSTEM_PROMPT.endswith(prompt.ANSWER_FORMAT)
 
 
@@ -164,6 +165,13 @@ def test_the_worked_examples_answer_parses_cites_the_piece_and_gives_the_right_n
     assert answer["triage"] == "URGENT" and answer["citations"] == ["ifrc2025_s247_c01"]
     assert checks.emergency_number_ok(answer, "MY", True) is True
     assert checks.citations_valid(answer, {"ifrc2025_s247_c01"}, True) is True
+
+
+def test_the_worked_example_extract_supports_every_line_of_its_answer():
+    [shown] = json.loads(prompt.FEW_SHOT[3]["content"])
+    for phrase in ("ice-cold water", "develop Shock", "monitor their responsiveness", "Do not apply ice",
+                   "leave them intact"):
+        assert phrase in shown["text"]
 
 
 def test_the_worked_example_quotes_the_burns_piece_word_for_word():

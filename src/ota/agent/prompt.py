@@ -231,9 +231,17 @@ FEW_SHOT = [
             "4. After cooling, cover the wound with a dressing that maintains moisture, contours easily to\n"
             "the wound and is non-stick (e.g.hydrogel).\n"
             "5. If necessary, cover the burn with a wet cloth or plastic cling wrap while transporting the\n"
-            "person to medical care.\n\n"
+            "person to medical care.\n"
+            "6. Reassure the person and monitor their responsiveness, breathing and temperature,\n"
+            "especially if it is a child or a vulnerable person (e.g. older adult, person with diabetes).\n\n"
+            "During cooling, letting the water flow over the burn may be more comfortable for the person\n"
+            "than aiming the water flow directly on top of the burn. Do not use ice-cold water, as this may\n"
+            "lead to hypothermia, particularly in children or in the case of large burns.\n\n"
             "Do not apply ice, as this may aggravate the injury.\n\n"
-            "If the burn has blisters, leave them intact and seek medical advice.")}])},
+            "If the burn has blisters, leave them intact and seek medical advice.\n\n"
+            "If the burn is large, there is a risk that the person will develop Shock. To help a person with\n"
+            "shock, it is necessary to assist them to lie down and keep them warm. If possible, prevent the\n"
+            "burn from coming into contact with the ground to keep the burn clean.")}])},
     {"role": "assistant", "content": answer_text({
         "triage": "URGENT",
         "steps": ["Call 999 now if the burn is large, deep or on the face; otherwise get them to medical care today.",
