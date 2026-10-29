@@ -117,6 +117,20 @@ def test_a_torn_last_line_is_answered_again_and_left_as_one_bad_line(tmp_path):
     assert "1 torn line" in lines[0] and lines[-1].startswith("3/3 item-0003")
 
 
+def test_a_subset_run_never_continues_or_closes_a_paused_full_run(tmp_path):
+    with pytest.raises(BackendError):
+        generate_in(tmp_path, items_answered(2))  # the full set of 3, paused after 2
+    (paused,) = (tmp_path / "runs").iterdir()
+    before = (paused / "outputs.jsonl").read_bytes()
+    items_path = items_file(tmp_path, 3)
+    first_only = read_items(items_path)[:1]  # like --limit 1: an item the paused run has already answered
+    run_dir = generate(fake_variant(tmp_path), first_only, FakeBackend, eval_set_path=items_path,
+                       runs_dir=tmp_path / "runs", today="20261030", pieces_path=pieces(tmp_path), tools=FakeTools(),
+                       subset=True, progress=lambda line: None)
+    assert run_dir != paused and list(score.load_run(run_dir).outputs) == ["item-0001"]
+    assert (paused / "outputs.jsonl").read_bytes() == before and not (paused / DONE).exists()
+
+
 def test_a_finished_run_is_never_continued(tmp_path):
     first = generate_in(tmp_path)
     second = generate_in(tmp_path)
@@ -134,9 +148,10 @@ def test_limit_and_items_pick_the_items_and_an_unknown_item_stops_before_the_mod
     common = ["--model", "t", "--models", str(write_variants(tmp_path)), "--runs-dir", str(runs_dir), "--generate-only"]
     assert main(["--eval-set", str(items), *common, "--limit", "2"]) == 0
     assert main(["--eval-set", str(items), *common, "--items", "item-0003"]) == 0
-    first, second = sorted(runs_dir.iterdir())
-    assert list(score.load_run(first).outputs) == ["item-0001", "item-0002"]
-    assert list(score.load_run(second).outputs) == ["item-0003"]
+    folders = list(runs_dir.iterdir())
+    assert sorted(list(score.load_run(folder).outputs) for folder in folders) == [["item-0001", "item-0002"], ["item-0003"]]
+    # each subset is part of its run's hash, so the second run gets a folder of its own, not the first one's "-2"
+    assert len({folder.name.split("_")[2].split("-")[0] for folder in folders}) == 2
     capsys.readouterr()
 
     monkeypatch.setattr(harness.variants, "make_backend", lambda variant: pytest.fail("the model was loaded"))

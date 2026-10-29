@@ -171,10 +171,12 @@ def warm_up(tools: Callable[[str, Any], Any], item: dict) -> None:
 def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], ChatBackend], *, eval_set_path: Path,
              runs_dir: Path = runs.RUNS_DIR, resume: bool = True, today: str | None = None,
              pieces_path: Path | None = None, tools: Callable[[str, Any], Any] | None = None,
-             progress: Callable[[str], None] | None = None) -> Path:
+             progress: Callable[[str], None] | None = None, subset: bool = False) -> Path:
     """Answer every item that has no line yet and return the run folder.
 
-    ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared, and one warm-up
+    ``subset`` says ``items`` are fewer than the whole eval set (``--limit``, ``--items``): their ids
+    then go into the run's hash, so such a run gets a folder of its own and never continues, or marks
+    finished, a full run's folder. ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared, and one warm-up
     search runs (``warm_up``), before ``backend_factory`` is called, so nothing that can be checked
     waits for a model to load; the warm-up runs only when an item is left to answer. An
     error while answering an item (a ``BackendError``, a crash) comes through; the lines already
@@ -192,8 +194,10 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
                              max_steps=variant.budgets["max_steps"],
                              max_retrieval_calls=variant.budgets["max_retrieval_calls"])
 
-    recipe ={"variant": variant.name, "recipe": variant.as_written, "budgets": variant.budgets,
+    recipe = {"variant": variant.name, "recipe": variant.as_written, "budgets": variant.budgets,
               "decoding": variant.decoding}
+    if subset:
+        recipe["subset"] = sorted(item["id"] for item in items)
     digest = runs.run_hash(recipe, [eval_set_path, pieces_path])
     choice = runs.choose_run(runs_dir, variant.experiment, digest, today=today or datetime.now().strftime("%Y%m%d"),
                              resume=resume, in_progress=lambda folder: (folder / OUTPUTS).is_file(),
@@ -275,16 +279,20 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _pick(items: list[dict], wanted: str | None, limit: int | None, set_path: Path) -> list[dict]:
-    """The items ``--items`` and then ``--limit`` leave, in the set's order."""
+def _pick(items: list[dict], wanted: str | None, limit: int | None, set_path: Path) -> tuple[list[dict], bool]:
+    """The items ``--items`` and then ``--limit`` leave, in the set's order, and whether they are fewer
+    than the whole set (``generate``'s ``subset``)."""
+    picked = items
     if wanted is not None:
         ids = list(dict.fromkeys(part.strip() for part in wanted.split(",") if part.strip()))
         known = {item["id"] for item in items}
         missing = [item_id for item_id in ids if item_id not in known]
         if missing:
             raise HarnessError(f"items not in {set_path.as_posix()}: {', '.join(missing)}")
-        items = [item for item in items if item["id"] in ids]
-    return items[:limit] if limit is not None else items
+        picked = [item for item in picked if item["id"] in ids]
+    if limit is not None:
+        picked = picked[:limit]
+    return picked, len(picked) < len(items)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -295,10 +303,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--limit must be 1 or more")
     try:
         variant = variants.load_variant(args.model, args.models)
-        items = _pick(sets.read_items(args.eval_set), args.items, args.limit, args.eval_set)
+        items, subset = _pick(sets.read_items(args.eval_set), args.items, args.limit, args.eval_set)
         pieces_path = pieces_file()
         run_dir = generate(variant, items, lambda: variants.make_backend(variant), eval_set_path=args.eval_set,
-                           runs_dir=args.runs_dir, resume=args.resume == "auto", pieces_path=pieces_path)
+                           runs_dir=args.runs_dir, resume=args.resume == "auto", pieces_path=pieces_path, subset=subset)
     except (HarnessError, VariantError, SetError, BackendError, OSError) as err:
         print("Error: " + " ".join(str(err).split()), file=sys.stderr)
         return 2

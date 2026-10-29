@@ -91,7 +91,7 @@ python3 -m ota.eval.harness --eval-set data/eval/<set>.jsonl --model <variant> -
 
 The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (routing, the guardrail layers, the Groq backend, sampling) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
 
-Other flags: `--limit N` answers the first N items, `--items a,b` answers only those ids, `--resume never` always starts a new folder, `--runs-dir` and `--models` change where run folders and the variants file are. Without `--generate-only` the run is scored at the end, which is the handy way on the laptop.
+Other flags: `--limit N` answers the first N items, `--items a,b` answers only those ids (a run of fewer than all the items gets a folder of its own, so it never continues or closes a full run's folder), `--resume never` always starts a new folder, `--runs-dir` and `--models` change where run folders and the variants file are. Without `--generate-only` the run is scored at the end, which is the handy way on the laptop.
 
 The answers go to `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
 
