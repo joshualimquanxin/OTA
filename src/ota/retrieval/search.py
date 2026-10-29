@@ -3,10 +3,10 @@
     python -m ota.retrieval.search "snake bit my ankle" --country MY
 
 Four ways to search, all from the Topic 8 slides, chosen with ``method``:
-- ``dense``: meaning search with all-MiniLM-L6-v2 (finished: the worked example).
-- ``bm25``: keyword search (S3, Xavier: ``Index.bm25_scores``).
-- ``hybrid``: both merged with reciprocal rank fusion (S3, Xavier: ``Index.fused_ranks``).
-- ``rerank``: the hybrid results re-scored by a cross-encoder (S3, Xavier: ``Index.rerank_scores``).
+- ``dense``: meaning search with all-MiniLM-L6-v2.
+- ``bm25``: keyword search (``Index.bm25_scores``).
+- ``hybrid``: both merged with reciprocal rank fusion (``Index.fused_ranks``).
+- ``rerank``: the hybrid results re-scored by a cross-encoder (``Index.rerank_scores``).
 
 The embeddings of a pieces file are saved in ``data/index/`` and rebuilt when the pieces or
 the model change, so a search starts in a second once the index exists. With ``country``
@@ -25,10 +25,15 @@ import argparse
 import functools
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
 import numpy as np
+
+# transformers 5.x can segfault while materialising weights in worker threads on
+# Python 3.15; synchronous loading is reliable and only a little slower.
+os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
 
 DEFAULT_CHUNKS = Path("data/processed/chunks_400.jsonl")
 INDEX_DIR = Path("data/index")
@@ -87,6 +92,11 @@ def _slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-")
 
 
+def _tokens(text: str) -> list[str]:
+    """Lower-cased words and numbers, split on anything else (the SFT decoys' rule)."""
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
 class Index:
     """The pieces of one chunks file with their embeddings, and the search over them."""
 
@@ -95,6 +105,7 @@ class Index:
         self.embedder = embedder
         self.reranker = reranker
         self.embeddings = embeddings if embeddings is not None else embedder.encode([c["text"] for c in chunks])
+        self._bm25 = None
 
     @classmethod
     def build(cls, chunks_file: str | Path, embedder, index_dir: str | Path | None = None, reranker=None) -> "Index":
@@ -132,34 +143,46 @@ class Index:
 
     # ----------------------------------------------------------------- scoring: S3 (Xavier)
     def bm25_scores(self, question: str) -> np.ndarray:
-        """S3 (Xavier): a BM25 score for every piece, in the order of ``self.chunks``.
+        """BM25 score for every piece, in the order of ``self.chunks``.
 
-        The slides' keyword method. ``rank_bm25.BM25Okapi`` wants each piece as a list of
-        lower-cased words (split on anything that isn't a letter or digit); build it once,
-        keep it on ``self``, and return ``get_scores`` for the question's words as a numpy
-        array. The training-data generator does the same for its decoys
-        (``Searcher`` in src/ota/training/make_sft_data.py), if you want to look.
+        The keyword method from the Topic 8 slides. The index is built once from each
+        piece's section and text, exactly as the SFT generator's decoy search does, and
+        kept on ``self`` so repeated searches do not rebuild it.
         """
-        raise NotImplementedError("S3 (Xavier): BM25 keyword search")
+        if self._bm25 is None:
+            from rank_bm25 import BM25Okapi
+
+            self._bm25 = BM25Okapi([_tokens(f"{c['section']} {c['text']}") for c in self.chunks])
+        return np.asarray(self._bm25.get_scores(_tokens(question)), dtype=float)
 
     def fused_ranks(self, *rankings: list[int]) -> list[int]:
-        """S3 (Xavier): reciprocal rank fusion of several rankings, best piece first.
+        """Reciprocal rank fusion of several rankings, best piece first.
 
         Each ranking is a list of piece indexes, best first. A piece's fused score is the
         sum over the rankings of 1 / (RRF_K + its rank there), ranks starting at 1; a
-        piece missing from a ranking adds nothing. Return the indexes sorted by fused
-        score, highest first.
+        piece missing from a ranking adds nothing. The indexes come back sorted by fused
+        score, highest first, with the piece index breaking ties deterministically.
         """
-        raise NotImplementedError("S3 (Xavier): reciprocal rank fusion")
+        scores: dict[int, float] = {}
+        for ranking in rankings:
+            seen: set[int] = set()
+            for rank, i in enumerate(ranking, 1):
+                if i in seen:  # one ranking counts a piece once
+                    continue
+                seen.add(i)
+                scores[i] = scores.get(i, 0.0) + 1.0 / (RRF_K + rank)
+        return sorted(scores, key=lambda i: (-scores[i], i))
 
     def rerank_scores(self, question: str, pieces: list[dict]) -> list[float]:
-        """S3 (Xavier): a cross-encoder score for each piece against the question.
+        """A cross-encoder score for each piece against the question.
 
         ``self.reranker.predict`` takes a list of (question, piece text) pairs and gives
         one score per pair; ``load_reranker()`` makes the real one (ms-marco-MiniLM-L-6-v2).
         Return the scores in the order of ``pieces``.
         """
-        raise NotImplementedError("S3 (Xavier): cross-encoder re-ranking")
+        if self.reranker is None:
+            raise RuntimeError("rerank needs a cross-encoder: build the index with reranker=load_reranker()")
+        return [float(score) for score in self.reranker.predict([(question, piece["text"]) for piece in pieces])]
 
     # ----------------------------------------------------------------- the search
     def search(self, question: str, k: int = 3, country: str | None = None, method: str = "dense") -> list[dict]:

@@ -132,18 +132,12 @@ def test_results_print_one_line_per_piece(index):
 
 
 # --------------------------------------------------------------------- S3 (Xavier): the three other methods
-# Each of these fails until its method is written. When one passes, delete its xfail line.
-S3 = dict(strict=True, raises=NotImplementedError)
-
-
-@pytest.mark.xfail(reason="S3 (Xavier): keyword search with BM25", **S3)
 def test_bm25_ranks_the_piece_with_the_exact_words_first(index):
     results = index.search("tourniquet", k=2, country="NP", method="bm25")
     assert results[0]["chunk_id"] == "np_snake"
     assert set(results[0]["scores"]) == {"bm25"}
 
 
-@pytest.mark.xfail(reason="S3 (Xavier): BM25 and meaning search merged with reciprocal rank fusion", **S3)
 def test_hybrid_search_merges_both_rankings(index):
     results = index.search("snake bite keep still", k=3, method="hybrid")
     assert results[0]["chunk_id"] == "ifrc_snake"
@@ -151,7 +145,6 @@ def test_hybrid_search_merges_both_rankings(index):
     assert [r["scores"]["rrf_rank"] for r in results] == [1, 2, 3]
 
 
-@pytest.mark.xfail(reason="S3 (Xavier): the hybrid results re-ranked by a cross-encoder", **S3)
 def test_reranking_scores_each_piece_against_the_question():
     index = search.Index(CHUNKS, FakeEmbedder(), reranker=FakeReranker())
     results = index.search("snake bite keep still", k=2, method="rerank")
@@ -178,6 +171,13 @@ def test_the_real_embedding_model_finds_the_snakebite_piece():
 # They run on the real pieces and the real model, so they are skipped on a machine without them.
 REAL_QUESTIONS = [
     ("snake bit my ankle 10 minutes ago, what do I do", "MY", "Snakebites"),
+    ("how do I look after a blister on my heel", None, "Friction blisters"),
+    ("we are lost and it is getting dark, should we stay put or keep walking", None,
+     "Movement and Navigation: Decision to stay or move"),
+    ("how much water should four of us carry for a six hour hike", None,
+     "Water: Hydration considerations"),
+    ("someone has heatstroke and is confused after hiking in the sun, how do we cool them", None,
+     "Hyperthermia"),
 ]
 REAL_CHUNKS = REPO / "data" / "processed" / "chunks_400.jsonl"
 
