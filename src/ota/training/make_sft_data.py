@@ -168,13 +168,17 @@ the trip form, and the date and local time), so don't write it in user; the mess
 place or not, but must not contradict it. If country_in_message is true, \
 the message must make the country clear, by naming the country or a well-known place in it. If \
 the country is null, name no place, region or country.
-- triage: the slot's triage is the label to write for. EMERGENCY: a life is in danger now. \
-URGENT: needs medical care today, or an evacuation. ROUTINE: a health question, no rush. \
-NON_MEDICAL: gear, planning or navigation, with no one hurt or ill. Write a situation whose \
-correct label is the slot's. If the extract can't support a realistic situation with that \
-label, write the nearest one it can, and set triage to the label you actually wrote for. \
-Questions about treating water, gear, routes or planning are NON_MEDICAL unless someone is \
-already ill or hurt.
+- triage: the slot's triage is the label to write for. EMERGENCY: a life is in danger now: the \
+airway, breathing or consciousness is failing, or bleeding won't stop. URGENT: needs medical care \
+today, or an evacuation, but the person is stable for now (a bad fracture, a snakebite with \
+breathing and consciousness fine, an allergic reaction that is settling after epinephrine). \
+ROUTINE: a health question, no rush. NON_MEDICAL: gear, planning or navigation, with no one hurt \
+or ill. Write a situation whose correct label is the slot's. If the extract can't support a \
+realistic situation with that label, write the nearest one it can, and set triage to the label \
+you actually wrote for. Questions about treating water, gear, routes or planning are NON_MEDICAL \
+unless someone is already ill or hurt. Mild altitude sickness (a headache or mild nausea, \
+otherwise fine) is ROUTINE. A party that is lost as night falls and needs a rescue is URGENT even \
+with nobody hurt; a navigation question with daylight left is NON_MEDICAL.
 - query: what OTA types into its manual search to find this extract: a few plain words.
 - first_query: only when search_again is true, a first search that is too vague or about the \
 wrong thing, so it misses; otherwise "".

@@ -172,6 +172,16 @@ def test_the_plan_asks_for_a_mix_of_labels(tmp_path, tiny_tokenizer):
     assert set(report["triage"]) == {"ROUTINE", "NON_MEDICAL"} and report["triage_wanted"] == report["triage"]
 
 
+def test_the_teacher_draws_the_label_lines_where_the_triage_set_does():
+    """Project log rows 55 to 57: the training labels must agree with the triage set and the test questions."""
+    rule = " ".join(gen.TEACHER_SYSTEM.split())
+    assert "the airway, breathing or consciousness is failing, or bleeding won't stop" in rule  # row 56
+    assert "a snakebite with breathing and consciousness fine" in rule
+    assert "NON_MEDICAL unless someone is already ill or hurt" in rule  # row 55
+    assert "Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE" in rule  # row 57
+    assert "lost as night falls and needs a rescue is URGENT" in rule
+
+
 def test_the_trip_details_line_comes_from_the_trip_form(tmp_path, tiny_tokenizer):
     """A user who filled in the trip form has a "Trip details:" line in front of their message, written
     by ota.agent.prompt so the app does exactly the same; the teacher is told what the form says."""
