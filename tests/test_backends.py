@@ -1,10 +1,12 @@
 import shutil
 
+import httpx
+import ollama
 import pytest
 from transformers import AutoTokenizer
 
 from ota.agent import prompt
-from ota.agent.backends import BackendError, FakeBackend, HFBackend, Turn, parse_tool_calls
+from ota.agent.backends import BackendError, FakeBackend, HFBackend, OllamaBackend, Turn, parse_tool_calls
 from ota.eval import checks
 from ota.training import sft_data
 
@@ -108,3 +110,60 @@ def test_a_model_that_is_not_cached_says_how_to_download_it(tmp_path, monkeypatc
 def test_the_hf_backend_describes_its_model_and_adapter(tiny_model_dir):
     info = HFBackend(str(tiny_model_dir), max_new_tokens=4, device="cpu").describe()
     assert info["adapter"] == "none" and info["thinking_switch"] == "True" and info["model"] == str(tiny_model_dir)
+
+
+class FakeOllama:
+    """Stands in for ollama.Client: records each chat request and answers with a real ChatResponse."""
+
+    def __init__(self, *, content="", tool_calls=None, error=None, **numbers):
+        if tool_calls is None:
+            function = ollama.Message.ToolCall.Function(name="search_manuals", arguments={"query": "x"})
+            tool_calls = [ollama.Message.ToolCall(function=function)]
+        self.reply = {"prompt_eval_count": 3000, "prompt_eval_duration": 2_000_000_000, "eval_count": 200,
+                      "eval_duration": 10_000_000_000, "done_reason": "stop", **numbers}
+        self.message = ollama.Message(role="assistant", content=content, tool_calls=tool_calls)
+        self.error = error
+        self.requests: list[dict] = []
+
+    def chat(self, **request):
+        self.requests.append(request)
+        if self.error:
+            raise self.error
+        return ollama.ChatResponse(model=request["model"], created_at="", done=True, message=self.message, **self.reply)
+
+
+def test_our_messages_become_ollamas():
+    ours = [{"role": "assistant", "content": "", "tool_calls": [prompt.tool_call("search_manuals", {"query": "x"})]},
+            {"role": "tool", "name": "search_manuals", "content": "[]"}]
+    assert OllamaBackend.to_ollama(ours) == [
+        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_manuals", "arguments": {"query": "x"}}}]},
+        {"role": "tool", "tool_name": "search_manuals", "content": "[]"}]
+
+
+def test_the_request_fixes_thinking_off_greedy_and_the_context_size():
+    fake = FakeOllama()
+    OllamaBackend("qwen3:1.7b", client=fake).complete([{"role": "user", "content": "U"}])
+    [request] = fake.requests
+    assert request["think"] is False and request["tools"] == prompt.TOOLS and request["model"] == "qwen3:1.7b"
+    assert request["options"] == {"temperature": 0.0, "num_ctx": 8192, "num_predict": 600}
+
+
+def test_the_reply_gives_the_calls_the_timings_and_the_truncation_flag():
+    turn = OllamaBackend("qwen3:1.7b", client=FakeOllama()).complete([{"role": "user", "content": "U"}])
+    assert [(c.name, c.arguments) for c in turn.tool_calls] == [("search_manuals", {"query": "x"})]
+    assert (turn.prompt_tokens, turn.completion_tokens, turn.ttft_s, turn.gen_s, turn.truncated) == (3000, 200, 2.0, 10.0, False)
+    full = OllamaBackend("qwen3:1.7b", client=FakeOllama(prompt_eval_count=8192)).complete([{"role": "user", "content": "U"}])
+    assert full.truncated is True
+
+
+def test_a_call_left_in_the_text_is_still_read():
+    fake = FakeOllama(content=ONE_CALL, tool_calls=[])
+    turn = OllamaBackend("qwen3:1.7b", client=fake).complete([{"role": "user", "content": "U"}])
+    assert turn.tool_calls[0].name == "search_manuals" and turn.text == "" and turn.raw_text == ONE_CALL
+
+
+def test_ollama_down_and_a_missing_model_are_explained():
+    with pytest.raises(BackendError, match="isn't running"):
+        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=httpx.ConnectError("refused"))).complete([])
+    with pytest.raises(BackendError, match="ollama pull qwen3:1.7b"):
+        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=ollama.ResponseError("model not found", 404))).complete([])

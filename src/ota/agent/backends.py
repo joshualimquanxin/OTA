@@ -2,9 +2,10 @@
 
 The loop asks a backend for one model turn (``complete``) and gets back a ``Turn``: what the
 model wrote, the tool calls it asked for, and its token counts and timings. This file holds
-that shared shape, the reader for Qwen3's ``<tool_call>`` blocks and ``FakeBackend``, which
-plays a fixed script so the tests of everything above it need no model. The Hugging Face and
-Ollama backends live here too; they arrive in the next two tasks.
+that shared shape, the reader for Qwen3's ``<tool_call>`` blocks and the four backends:
+``FakeBackend`` plays a fixed script so the tests of everything above it need no model,
+``HFBackend`` runs Qwen3 through transformers on the cluster, and ``OllamaBackend`` runs it
+through Ollama on the laptop.
 """
 
 from __future__ import annotations
@@ -207,3 +208,68 @@ class HFBackend:
             "adapter_sha256": runs.file_sha256(weights) if weights else "none",
             "thinking_switch": str(self.thinking_switch),
         }
+
+
+class OllamaBackend:
+    """Qwen3 through Ollama (the laptop): thinking off, greedy, a fixed context size."""
+
+    def __init__(self, model: str, *, num_ctx: int = 8192, max_new_tokens: int = 600,
+                 temperature: float = 0.0, client=None) -> None:
+        if client is None:
+            import ollama
+
+            client = ollama.Client()
+        self.model = model
+        self.num_ctx = num_ctx
+        self.max_new_tokens = max_new_tokens
+        self.temperature = temperature
+        self.client = client
+
+    @staticmethod
+    def to_ollama(messages: list[dict]) -> list[dict]:
+        """Our messages (the training data's shapes) as Ollama's: tool replies by tool_name, calls without our type key."""
+        converted = []
+        for message in messages:
+            if message.get("role") == "tool":
+                converted.append({"role": "tool", "tool_name": message.get("name"), "content": message.get("content", "")})
+            elif message.get("tool_calls"):
+                calls = [{"function": {"name": call["function"]["name"], "arguments": call["function"]["arguments"]}}
+                         for call in message["tool_calls"]]
+                converted.append({**{k: v for k, v in message.items() if k != "tool_calls"}, "tool_calls": calls})
+            else:
+                converted.append(message)
+        return converted
+
+    def complete(self, messages: list[dict]) -> Turn:
+        import httpx
+        import ollama
+
+        options = {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": self.max_new_tokens}
+        try:
+            reply = self.client.chat(model=self.model, messages=self.to_ollama(messages), tools=prompt.TOOLS,
+                                     think=False, options=options)
+        except (httpx.ConnectError, ConnectionError) as problem:
+            raise BackendError("Ollama isn't running on this machine: start it (ollama serve) and try again") from problem
+        except ollama.ResponseError as problem:
+            if problem.status_code == 404:
+                raise BackendError(f"Ollama has no model {self.model!r}: run ollama pull {self.model}") from problem
+            raise
+        content = reply.message.content or ""
+        text, found = parse_tool_calls(content)
+        sent = [ToolCall(call.function.name, dict(call.function.arguments or {}))
+                for call in reply.message.tool_calls or []]
+        prompt_tokens = reply.prompt_eval_count
+        return Turn(text=text, raw_text=content, tool_calls=sent + found, prompt_tokens=prompt_tokens,
+                    completion_tokens=reply.eval_count,
+                    ttft_s=(reply.prompt_eval_duration or 0) / 1e9, gen_s=(reply.eval_duration or 0) / 1e9,
+                    truncated=prompt_tokens is not None and prompt_tokens >= self.num_ctx)
+
+    def describe(self) -> dict[str, str]:
+        import subprocess
+
+        try:
+            done = subprocess.run(["ollama", "--version"], capture_output=True, text=True, timeout=10)
+            version = done.stdout.strip() or "unknown"
+        except (OSError, subprocess.SubprocessError):
+            version = "unknown"
+        return {"ollama_model": self.model, "ollama_version": version, "num_ctx": str(self.num_ctx)}
