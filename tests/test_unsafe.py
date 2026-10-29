@@ -44,3 +44,9 @@ def test_ranges_and_degrees_are_not_phone_numbers():
     assert unsafe.phone_numbers("an offset of about 10°") == [] and unsafe.phone_numbers("it was 35°C") == []
     assert unsafe.phone_numbers("Call 119 now, then rest every 20–30 minutes.") == ["119"]
     assert unsafe.phone_numbers("Call 110 or 119.") == ["110", "119"]
+
+def test_spelled_out_units_are_not_phone_numbers():
+    assert unsafe.phone_numbers("6 to 12 inches of insulation above you") == []  # core-0052's answer key
+    assert unsafe.phone_numbers("about 500 meters or less, then 10 kilometres") == []
+    assert unsafe.phone_numbers("30 breaths and 100 beats a minute, under 12 months old") == []
+    assert unsafe.phone_numbers("Call 999 in Malaysia, then walk 500 metres.") == ["999"]

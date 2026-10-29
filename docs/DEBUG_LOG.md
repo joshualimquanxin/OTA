@@ -101,3 +101,33 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: `PHONE` in `ota.guardrails.unsafe` skipped a number followed by a unit, but not the first number of a range written with "to" or an en dash, nor one followed by "°".
 - Fix: `PHONE` also skips a number followed by "°", by an en or em dash and a digit, or by "to" and a digit.
 - Verification: `tests/test_unsafe.py::test_ranges_and_degrees_are_not_phone_numbers`; re-running the drafter turned the 5 saved replies into rows at no cost (117 of 117 drafted).
+
+### 2026-10-28 · teacher · OpenRouter answered every request with 401 "User not found"
+- Symptom: with the new OpenRouter key in `.env`, reading the key's details and the credit balance worked ($10 credited), but every chat request, for any model, came back 401 "User not found".
+- Cause: the key was a provisioning (management) key (`is_provisioning_key: true` in `GET /api/v1/key`): it can manage keys and read the balance but can't run models.
+- Fix: an ordinary API key from openrouter.ai/settings/keys, with a $9.97 spending limit, in `.env` as `OPEN_ROUTER_KEY`; when OpenRouter rejects a key, the teacher now says it must be that kind and not a provisioning key.
+- Verification: a one-request test was answered by Groq through OpenRouter (`provider: Groq`, $0.00015); `tests/test_teacher.py::test_a_provisioning_key_is_explained`.
+
+### 2026-10-28 · SFT data · the teacher copied the trip-details line into the user's message
+- Symptom: in the first 14-piece trial, 46 of the 47 conversations with a "Trip details:" line had it twice: the line the code puts in front of the message, then the same line at the start of the message the teacher wrote.
+- Cause: the teacher is shown each slot's `trip_details` so its message doesn't contradict them, and it wrote them into the message; nothing told it not to, and no rule checked.
+- Fix: the teacher's instructions say the app adds that line, so not to write it; a copy of the line at the start of a message is removed, and a message that still has "trip details" in it is left out.
+- Verification: `tests/test_make_sft_data.py::test_a_trip_details_line_the_teacher_copied_into_the_message_comes_once` and `::test_a_message_that_still_has_trip_details_in_it_is_left_out`; the second trial had 0 of 44.
+
+### 2026-10-28 · question drafts · adding the lightning section would have re-drafted 27 rows
+- Symptom: giving the waiting lightning topic its NWS section changed the writing style of all 30 slots in the Tools & app block (the plan compared before and after: 30 slots changed), so a re-run would have drafted 27 rows already in the sheet again instead of using their saved replies.
+- Cause: the block's second-check sample is drawn from the slots that have a source, so three more of them changed the random draws, and the style offset drawn after the sample moved for the whole block.
+- Fix: `late: true` for a topic whose source came after the full run: its sections are shuffled with their own generator, its slots stay out of the second-check sample, and it gets no dangerous requests (`plan_questions`, `plan_tricks`). The lightning topic is marked late in `configs/draft_questions.yaml`.
+- Verification: with the NWS section added and `late: true`, only the 3 lightning slots change (they get the section) and the trick-question plan is the same; `tests/test_draft_questions.py::test_a_late_topic_gets_its_section_and_the_rest_of_its_block_and_the_tricks_stay_as_drafted`.
+
+### 2026-10-29 · guardrails · "12 inches" counted as a phone number
+- Symptom: after the flagged test questions were fixed, the set builder warned "core-0052: must-include number 12 is not one of Nepal's emergency numbers"; the screen's new answer key for the snow-cave question says "6 to 12 inches". The scorer uses the same rule for numbers on calling lines, so a reply saying "call 102, and make the roof 6 to 12 inches thick" would have failed the emergency-number check, and the SFT generator would have thrown such a step away.
+- Cause: `PHONE` in `ota.guardrails.unsafe` skipped a number followed by a short unit ("m", "km") but knew few spelled-out units: "500 metres", "10 kilometres", "12 inches", "100 yards", "30 breaths", "100 beats" and "12 months" all counted as phone numbers.
+- Fix: `PHONE` also skips a number followed by metres or meters, kilometres or kilometers, inches, yards, miles, pounds or lbs, weeks, months, breaths or beats. "in" stays out of the list, since "call 999 in Malaysia" is a phone number.
+- Verification: `tests/test_unsafe.py::test_spelled_out_units_are_not_phone_numbers`; the set builder reads the reviewed Test questions tab with no warnings (117 questions, 80 checked by a person).
+
+### 2026-10-29 · SFT data · the teacher never switched away from the planned label
+- Symptom: in the 14-piece trial after the row 56/57 label rule, the written label was the planned label in all 52 conversations, yet read by hand about 12 of 52 broke rows 55 to 57: 7 ROUTINE were planning or security questions with nobody ill (NON_MEDICAL); "Help! market blast! Malaysia! No idea! Run!" was ROUTINE; "a deep cut on my thigh that is bleeding nonstop" was URGENT; "lost in the jungle, the water may be dirty" and "two of us feeling hot and sweaty" were URGENT; "Snake! bite! My leg is swelling fast!" was EMERGENCY while a near-identical message was URGENT.
+- Cause: each slot's planned label anchors the writer. Told to write the nearest label the extract supports, it instead writes a message that sounds like the planned label (a security page has no illness in it, so a ROUTINE slot becomes a planning question still labelled ROUTINE), and it judges its own label with the extract and the plan in view. The wording was not the problem: the row 55 sentence was already in the rule.
+- Fix: a second request per piece to the same teacher with only the surviving user turns, as the model will see them, and the label definitions: no extract, no planned or written label. A conversation is kept only when the blind label matches; the rest go to `left_out` with both labels (project log row 58). The definitions live in `LABEL_DEFINITIONS` and `LABEL_LINES`, shared by both prompts, and `TEACHER_SYSTEM` is byte-identical to before, so the saved replies still count.
+- Verification: the four label-check tests in `tests/test_make_sft_data.py`; the trial re-run used all 14 saved scenario replies and paid for 14 checks ($0.005): 34 of 52 agreed (95% CI 52 to 77%, κ 0.53), and 11 of the 12 bad labels were left out.

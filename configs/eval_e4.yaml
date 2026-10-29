@@ -1,5 +1,8 @@
 # E4: which retrieval setup? Piece sizes 200/400/800 x {BM25, dense, RRF hybrid, hybrid + re-rank},
 # plus the long-context baseline (the whole chapter in the prompt). Scored against the answer key.
+# One extra dense row, bge-small-en-v1.5 over the 400-token pieces, if the E4 command is posted by Sat 31 Oct
+# (project log row 65); otherwise report the measured truncation: 58% of the pieces are longer than the 256
+# word-pieces all-MiniLM reads, a quarter of such a piece unread at the median.
 experiment: E4
 baseline: dense-400          # the lab's pipeline: all-MiniLM-L6-v2 over 400-token pieces
 decision: >

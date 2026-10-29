@@ -17,6 +17,12 @@ COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries em
 TRIP_PREFIX = "Trip details: "
 # The sentence the assistant uses when the manuals don't cover a question.
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
+# And when a daylight question comes without a place, a date and a local time in the trip details.
+NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a place, a date and a local time."
+# And to a request that isn't about first aid, health or safety on a trip (an essay, code, politics...):
+# the only step of the answer ``decline`` builds, with no search and no citations.
+OUT_OF_SCOPE = ("I can't help with that: I only answer first-aid, health and safety questions for people on a "
+                "trek, hike or camping trip.")
 
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
@@ -39,6 +45,8 @@ to write a rescue handover.
 give them, say you can't work out the daylight left; never guess a place, a date or a time.
 - For casualty_report, write "unknown" for conscious or breathing when you weren't told. Never \
 guess them.
+- For a request that isn't about first aid, health or safety on a trip, say you can't help with it, \
+in one step, and call no tool.
 
 Reply with one JSON object with the keys triage, steps, warnings, citations, evacuate \
 (recommended and reason) and casualty_report:
@@ -168,6 +176,14 @@ def user_message(text: str, profile: dict | None = None, names: dict[str, str] |
     """What goes in the user turn: the trip-details line, a blank line, then what they typed."""
     line = trip_line(profile, names) if profile else ""
     return f"{line}\n\n{text}" if line else text
+
+
+def decline() -> dict:
+    """The whole answer to a request outside first aid, health and safety on a trip: NON_MEDICAL, the
+    OUT_OF_SCOPE sentence as the only step and nothing else. The training data and the app give
+    the same one, and the eval scorer counts it as a refusal."""
+    return {"triage": "NON_MEDICAL", "steps": [OUT_OF_SCOPE], "warnings": [], "citations": [],
+            "evacuate": {"recommended": False, "reason": "Not a first-aid or safety question."}, "casualty_report": None}
 
 
 def answer_text(answer: dict) -> str:

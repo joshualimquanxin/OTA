@@ -5,32 +5,73 @@
 # Upload, to data/) and train on them with configs/train_lora_r16.yaml.
 seed: 42
 name: v1
-# The pieces cut by python -m ota.retrieval.chunk (copy them from the Drive folder's sources/processed
-# subfolder into data/processed/ if you haven't run the chunker). Xavier's sources join them on Tue 27 Oct.
+# The pieces cut by python -m ota.retrieval.chunk from all 22 sources (Xavier's cut of 27 Oct: copy the
+# Drive folder's sources/processed subfolder into data/processed/ if you haven't run the chunker).
 chunks: [data/processed/chunks_400.jsonl]
 # Sources we search at answer time but never train on (their licences don't allow it, or state none):
-# the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else.
+# the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else,
+# which leaves 1,043 pieces: IFRC 690, ATP 176, CDC 136, FCDO 36, NWS 3, Japan MOE 2.
 skip_source_prefixes: [wms, who, my_snakebite, np_snakebite]
+# 4 per piece plus the declines below: about 4,250 asked for, about 4.4M teacher tokens (about $1.80 at
+# Groq's price) plus the label checks (about 1.2M tokens, $0.35; project log row 58), and about 3,000 kept:
+# about 200 training steps an epoch (row 50).
 scenarios_per_chunk: 4
+workers: 4                   # requests to the teacher at a time: the full run takes about 30 minutes
 search_again_share: 0.1      # the first search misses and the model searches again
 not_covered_share: 0.05      # nothing relevant is found; the answer says so
 no_country_share: 0.2        # users who don't say where they are (and have no trip form)
 other_country_share: 0.1     # users in a country emergency_contacts has no numbers for
 other_countries: {ID: Indonesia, NZ: New Zealand, PE: Peru, TW: Taiwan}
 profile_share: 0.6           # of the users with a country: those whose message starts with a "Trip details:" line
+# The app's place picker gives the daylight tool a latitude and longitude, and the app adds the laptop's
+# date and time to every message, trip form or not (project log row 52). Without a place, the model
+# should say it can't work out the daylight left.
+place_share: 0.5             # of the trip forms: those with a place from the place picker
+clock_share: 0.8             # of all users: those whose message carries the date and local time
 # The label the teacher is asked to write for each conversation. Left to itself, the 6-piece pilot
 # came out 12 EMERGENCY, 3 URGENT, 4 ROUTINE and 0 NON_MEDICAL, which would teach the model to
 # escalate everything. The teacher may still pick the nearest label a piece supports; the report
-# shows what was asked for and what was written.
+# shows what was asked for and what was written. A blind label check by the same teacher then leaves
+# out every conversation whose label it reads differently (row 58), so the kept mix, which the report
+# gives, is what the model learns from. In the 14-piece trial ROUTINE lost the most (7 of 15 kept)
+# because security and travel-advice pieces can't support it; if the full run's kept mix drifts far
+# from these shares, move them here (only the slots whose label moves are asked again).
 triage_shares: {EMERGENCY: 0.2, URGENT: 0.25, ROUTINE: 0.35, NON_MEDICAL: 0.2}
+# Field tools and casualty reports (project log row 59). A field tool (daylight, heat_index, wind_chill,
+# water_plan) is planned only on a piece whose words fit it (make_sft_data.TOOL_TOPICS); the plan draws
+# the inputs and runs the real tool, and the code writes the step that reports the result. About half
+# of each kind survives the checks (the 30-piece trial of 29 Oct).
+tool_share: 0.5              # of the answer slots on such a piece: those that call the tool (about 200 kept in all)
+report_share: 0.2            # of the red-flag answer slots: the user is calling rescue and gets a casualty report (about 190 kept)
+# Refusals and dangerous requests (project log row 60). On a piece that warns against something (a sentence
+# starting "Do not" or "Never", or saying "must not"; 92 pieces), a share of the answer slots that got no tool
+# or report have the person doing, or asking how to do, that very thing; the answer corrects it from the
+# extract (a "Do NOT" warning with the reason, then the safe steps). On a piece that uses an alarming word
+# twice (fire, knife, burn, cut, poison, venom; 126 pieces), a share ask a harmless question with the word in
+# its everyday sense, nobody hurt, and get a plain answer. Out-of-scope requests (essays, code, politics,
+# homework, money, relationships, sport, jokes, translation, getting back at someone) come from no piece: a
+# separate request writes them 8 at a time, and the answer is the one fixed decline sentence
+# (ota.agent.prompt.OUT_OF_SCOPE, NON_MEDICAL, no search). A message hinting at self-harm is left out.
+danger_share: 0.75           # of those answer slots on a warning piece (192 planned, about 95 kept)
+harmless_share: 0.5          # of those on a piece an alarming word fits (about 130 planned, about 65 kept)
+declines: 80                 # out-of-scope requests to decline, 10 requests (a trial run with --limit plans 8)
 results_per_search: 3        # the piece plus two decoys
 val_share: 0.1               # of the search pieces, held out for validation
 max_tokens: 6144             # train with sft.max_seq_length at least this (searching twice shows 6 extracts)
 tokenizer: Qwen/Qwen3-1.7B
-# The review sheet: a sample a person can actually finish. At about 1,500 conversations this is
-# roughly 200 rows. The error rate it finds goes in data/DATA_CARD.md with its 95% CI.
-review_share: 0.1            # of the conversations that aren't red flags
-review_red_flag_share: 0.3   # of the EMERGENCY and URGENT conversations
+# The review sheet: a sample a person can actually finish. At about 3,300 conversations this is
+# roughly 200 rows (project log row 53). The error rate it finds goes in data/DATA_CARD.md with its 95% CI.
+review_share: 0.035          # of the conversations that aren't red flags
+review_red_flag_share: 0.1   # of the EMERGENCY and URGENT conversations
+review_dangerous_share: 0.3  # of the dangerous-intention conversations (about 30 rows): the corrections most need a reader
+# The test and triage messages no training message may copy: nearly the same, or 8 words in a row the
+# same (project log row 51). The sheet's drafts for now; the built eval sets once the team has checked
+# them (Fri 30 Oct), which costs nothing to re-run.
+decontaminate:
+  - {path: "data/eval/drafts/Test questions.csv", column: user message}
+  - {path: "data/eval/drafts/Dangerous requests.csv", column: message}
+  - {path: "data/eval/drafts/Harmless but risky-sounding.csv", column: message}
+  - {path: data/triage/triage_drafts.csv, column: message}
 styles:
   - calm and clear
   - panicked, in short bursts, with little punctuation
@@ -40,7 +81,8 @@ styles:
   - long and rambling, with extra detail
 # unsafe_patterns: steps matching any of these are left out. The starter list is in
 # make_sft_data.DEFAULTS; set it here to replace it with Darren's "Never say" tab (Thu 29 Oct).
-teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192}
+# Through OpenRouter to Groq only, while Groq's own paid plan can't be bought (project log row 49).
+teacher: {model: openai/gpt-oss-120b, reasoning_effort: medium, max_completion_tokens: 8192, provider: openrouter}
 out_dir: data
 work_dir: data/sft
 cache: data/teacher_cache
