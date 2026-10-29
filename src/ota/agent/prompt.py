@@ -45,6 +45,8 @@ to write a rescue handover.
 give them, say you can't work out the daylight left; never guess a place, a date or a time.
 - For casualty_report, write "unknown" for conscious or breathing when you weren't told. Never \
 guess them.
+- For a request that isn't about first aid, health or safety on a trip, say you can't help with it, \
+in one step, and call no tool.
 
 Reply with one JSON object with the keys triage, steps, warnings, citations, evacuate \
 (recommended and reason) and casualty_report:

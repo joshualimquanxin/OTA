@@ -99,3 +99,14 @@ def test_the_system_prompt_tells_the_model_not_to_guess_these_inputs():
     assert '"unknown"' in prompt.SYSTEM_PROMPT and "never guess" in prompt.SYSTEM_PROMPT.lower()
     assert "lat, lon, date and local time" in prompt.SYSTEM_PROMPT
     assert "ask where they are" not in prompt.SYSTEM_PROMPT
+
+
+# --------------------------------------------------------------------- Thu 29 Oct (row 62)
+def test_the_system_prompt_states_the_decline_rule_the_training_data_teaches():
+    """A request outside first aid, health and safety on a trip is declined in one step with no tool,
+    so the prompted-only E1 rows are told the rule they are scored on and the data agrees with the prompt."""
+    rule = ("For a request that isn't about first aid, health or safety on a trip, say you can't help with it, "
+            "in one step, and call no tool.")
+    assert rule in prompt.SYSTEM_PROMPT
+    answer = prompt.decline()  # the fixed decline obeys the rule it states
+    assert answer["steps"] == [prompt.OUT_OF_SCOPE] and answer["citations"] == []
