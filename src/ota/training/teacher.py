@@ -10,7 +10,9 @@ nothing for the parts already done, so a run stopped by a rate limit carries on
 where it left off.
 
 Replies are JSON in a given shape: Groq's strict mode generates them against the
-schema, so they always parse. When Groq says to wait (HTTP 429) the teacher waits
+schema. A reply that comes back without usable content (cut off, ended in a provider
+error, or empty after the teacher's reasoning) is a bad reply: nothing is saved, and the
+caller asks again with another seed. When Groq says to wait (HTTP 429) the teacher waits
 and tries again, unless the wait is long, which means the day's allowance is used
 up; then it stops and says to run the command again later.
 
@@ -57,8 +59,19 @@ class TeacherLimit(TeacherError):
 
 
 class TeacherBadReply(TeacherError):
-    """One reply came back unusable (cut off, or not JSON of the right shape). Asking
-    again, with another seed, usually works; nothing is saved."""
+    """One reply came back unusable (cut off, empty, ended in an error, or not JSON of the
+    right shape). Asking again, with another seed, usually works; nothing is saved."""
+
+
+def _error_note(error) -> str:
+    """OpenRouter's error object as ", error 502: Provider returned error"; "" when there is none."""
+    if not error:
+        return ""
+    if isinstance(error, dict):
+        code, message = error.get("code"), error.get("message")
+    else:
+        code, message = getattr(error, "code", None), getattr(error, "message", str(error))
+    return f", error {code}: {message}" if code is not None else f", error: {message}"
 
 
 def _failed_json(err) -> bool:
@@ -156,15 +169,15 @@ class Teacher:
             return json.loads(path.read_text(encoding="utf-8"))["reply"]
 
         response = self._send(request)
-        choice = response.choices[0]
-        if choice.finish_reason == "length":
-            raise TeacherBadReply(f"the teacher's reply was cut off at max_completion_tokens "
-                                  f"({self.max_completion_tokens}); ask for less per request, or raise the limit")
-        reply = json.loads(choice.message.content)
+        reply, why = self._parse(response)
+        if why is not None:
+            print(f"{self.service}: the teacher's reply was unusable ({why}); nothing saved", flush=True)
+            raise TeacherBadReply(f"the teacher's reply was unusable: {why}")
+        usage = getattr(response, "usage", None)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         saved = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "request": request, "reply": reply,
-                 "usage": {"prompt_tokens": response.usage.prompt_tokens,
-                           "completion_tokens": response.usage.completion_tokens}}
+                 "usage": {"prompt_tokens": getattr(usage, "prompt_tokens", None),
+                           "completion_tokens": getattr(usage, "completion_tokens", None)}}
         served_by = getattr(response, "provider", None)  # OpenRouter names the provider that answered
         if served_by:
             saved["served_by"] = served_by
@@ -172,6 +185,34 @@ class Teacher:
         temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, path)  # a run stopped mid-write never leaves half a reply behind
         return reply
+
+    def _parse(self, response) -> tuple[Any, str | None]:
+        """The reply's JSON and None, or None and why the reply can't be used. A usable reply has a
+        choice that ended normally and content that is JSON. What else comes back: no choices at all
+        (OpenRouter answers 200 with only an error object when the provider fails before the first
+        token); finish_reason "error" with the error inside the choice and partial content or none
+        (it failed later); "length" (cut off); or "stop" with no content, when gpt-oss ends after
+        its reasoning without writing the final message (the first full SFT run died on one, 29 Oct).
+        OpenRouter's extra fields are read when they are there."""
+        choices = getattr(response, "choices", None)
+        if not choices:
+            return None, "no choices" + _error_note(getattr(response, "error", None))
+        choice = choices[0]
+        finish, native = choice.finish_reason, getattr(choice, "native_finish_reason", None)
+        detail = (f"finish_reason {finish}" + (f" (native {native})" if native not in (None, finish) else "")
+                  + _error_note(getattr(choice, "error", None)))
+        if finish == "length":
+            return None, (f"cut off at max_completion_tokens ({self.max_completion_tokens}); ask for less per "
+                          f"request, or raise the limit")
+        content = getattr(getattr(choice, "message", None), "content", None)
+        if not isinstance(content, str):
+            return None, f"no content, {detail}"
+        if finish in ("error", "content_filter"):
+            return None, f"partial content, {detail}"
+        try:
+            return json.loads(content), None
+        except ValueError:
+            return None, f"content that is not JSON, {detail}"
 
     def summary(self) -> str:
         usage = self.usage
@@ -216,10 +257,12 @@ class Teacher:
         while True:
             try:
                 response = client.chat.completions.create(**request, **route)
+                usage = getattr(response, "usage", None)  # a 200 that holds only an error object has none
                 with self._lock:
                     self.usage.calls += 1
-                    self.usage.prompt_tokens += response.usage.prompt_tokens
-                    self.usage.completion_tokens += response.usage.completion_tokens
+                    if usage:
+                        self.usage.prompt_tokens += usage.prompt_tokens
+                        self.usage.completion_tokens += usage.completion_tokens
                 return response
             except errors.RateLimitError as err:
                 wait = _wait_from(err)
