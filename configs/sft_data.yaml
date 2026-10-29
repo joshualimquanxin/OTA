@@ -37,6 +37,12 @@ clock_share: 0.8             # of all users: those whose message carries the dat
 # because security and travel-advice pieces can't support it; if the full run's kept mix drifts far
 # from these shares, move them here (only the slots whose label moves are asked again).
 triage_shares: {EMERGENCY: 0.2, URGENT: 0.25, ROUTINE: 0.35, NON_MEDICAL: 0.2}
+# Field tools and casualty reports (project log row 59). A field tool (daylight, heat_index, wind_chill,
+# water_plan) is planned only on a piece whose words fit it (make_sft_data.TOOL_TOPICS); the plan draws
+# the inputs and runs the real tool, and the code writes the step that reports the result. About half
+# of each kind survives the checks (the 30-piece trial of 29 Oct).
+tool_share: 0.5              # of the answer slots on such a piece: those that call the tool (about 200 kept in all)
+report_share: 0.2            # of the red-flag answer slots: the user is calling rescue and gets a casualty report (about 190 kept)
 results_per_search: 3        # the piece plus two decoys
 val_share: 0.1               # of the search pieces, held out for validation
 max_tokens: 6144             # train with sft.max_seq_length at least this (searching twice shows 6 extracts)

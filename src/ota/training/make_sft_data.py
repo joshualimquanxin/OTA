@@ -31,6 +31,16 @@ answers in the Answer format, citing the piece. Kinds of conversation:
 - not_covered: the search finds nothing relevant; the answer says the manuals don't
   cover it and gives no first-aid steps.
 
+Two more kinds sit on top of the answer kind (project log row 59). In a field-tool
+conversation the model calls daylight, heat_index, wind_chill or water_plan in the same
+turn as the search and answers with the result: the plan picks the tool from the piece's
+words (TOOL_TOPICS), draws the inputs, runs the real tool and gives the teacher the call and
+the result, and the message must state the inputs. A daylight question whose trip line gives
+no place or time gets no call and an answer that says it can't work out the daylight left. In
+a casualty-report conversation, a red flag where the user is calling rescue, the model also
+calls casualty_report with what the message said (unknown where it didn't), and the answer
+carries the tool's report.
+
 When the teacher labels a scenario EMERGENCY or URGENT, the model also calls
 emergency_contacts with the user's country as it searches, and the first step calls for
 help with a number it returned. A user with no country is told to call their local
@@ -77,19 +87,21 @@ from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
-from ota.agent.prompt import NOT_COVERED  # one sentence for training and the scorer
+from ota.agent.prompt import NO_DAYLIGHT, NOT_COVERED  # one sentence each for training and the scorer
 from ota.app.places import PLACES  # the trip form's place picker: the same places and numbers as the app
 from ota.eval import stats  # the same Wilson interval and kappa the eval harness reports
 from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
+from ota.tools.casualty import BREATHING, CONSCIOUS  # the handover's choices, as the tool takes them
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
+from ota.tools.registry import run_tool  # the real field tools, so the model trains on what they return
 from ota.training import sft_data
 from ota.training.dedupe import Seen, normal, same
 from ota.training.teacher import DEFAULT_MODEL, PROVIDERS, Teacher, TeacherBadReply, TeacherError, plain
 
 RECIPES = ("answer", "search_again", "not_covered")
 RED_FLAGS = ("EMERGENCY", "URGENT")
-REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations",
+REVIEW_COLUMNS = ["id", "split", "kind", "triage", "country", "user", "steps", "warnings", "citations", "tools",
                   "source extract", "verdict", "note"]
 
 # Terrains for the trip-details line, by country code; None is for the other countries.
@@ -120,6 +132,23 @@ PLACES_BY_TERRAIN = {
 }
 RUN_WORDS = 8  # a training message sharing this many words in a row with a test message is too close to it
 
+# The field tools (docs/INTERFACES.md), and the words that say a piece is about what each one
+# measures: a piece whose section and text use a tool's words at least TOOL_HITS times can carry
+# a conversation that calls it (project log row 59).
+FIELD_TOOLS = ("daylight", "heat_index", "wind_chill", "water_plan")
+TOOL_TOPICS = {
+    # "night", not "nights": two nights at 2,500 m is an altitude plan, not a daylight question
+    "daylight": r"\b(dark\w*|night|daylight|sunset|dusk|nightfall|shelter\w*|lost|navigat\w*|torch\w*|headlamp\w*)\b",
+    "heat_index": r"\b(heat|hot|humid\w*|sweat\w*|heatstroke|heat stroke|heat exhaustion)\b",
+    "wind_chill": r"\b(cold|hypotherm\w*|frostbit\w*|wind chill|freezing|chill\w*)\b",
+    "water_plan": r"\b(dehydrat\w*|fluid\w*|thirst\w*|litres?|liters?)\b",  # not "drink": water treatment says it too
+}
+TOOL_HITS = 2
+_TOOL_WORDS = {tool: re.compile(pattern, re.I) for tool, pattern in TOOL_TOPICS.items()}
+EXERTIONS = ("low", "moderate", "high")  # water_plan's choices
+# A daylight message has to ask about the light, or the call (and the "can't work it out" sentence) is a non sequitur.
+_ASKS_ABOUT_LIGHT = re.compile(r"\b(light|dark\w*|sunset|sundown|night\w*|dusk|daylight|sunlight)\b", re.I)
+
 DEFAULTS: dict[str, Any] = {
     "seed": 42,
     "name": "v1",  # the output is data/sft_<name>_train.jsonl and data/sft_<name>_val.jsonl
@@ -140,6 +169,8 @@ DEFAULTS: dict[str, Any] = {
     # The label the teacher is asked to write for, by share. It may write the nearest label the piece
     # supports instead, so the report shows what was asked for and what was written.
     "triage_shares": {"EMERGENCY": 0.2, "URGENT": 0.25, "ROUTINE": 0.35, "NON_MEDICAL": 0.2},
+    "tool_share": 0.5,  # of the answer slots on a piece a field tool fits: those that call the tool
+    "report_share": 0.2,  # of the red-flag answer slots: those where the user is calling rescue and gets a casualty report
     "results_per_search": 3,
     "val_share": 0.1,
     "max_tokens": 6144,  # conversations whose longest turn is longer are left out
@@ -176,10 +207,35 @@ LABEL_DEFINITIONS = (
     "epinephrine). ROUTINE: a health question, no rush. NON_MEDICAL: gear, planning or navigation, with no one "
     "hurt or ill.")
 LABEL_LINES = (
-    "Questions about treating water, gear, routes or planning are NON_MEDICAL unless someone is already ill or "
-    "hurt. Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE. A party that is lost "
+    "Questions about treating water, how much water to carry, gear, routes or planning are NON_MEDICAL unless "
+    "someone is already ill or hurt. Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE. A party that is lost "
     "as night falls and needs a rescue is URGENT even with nobody hurt; a navigation question with daylight "
     "left is NON_MEDICAL.")
+
+# The field-tool and casualty-report rules (project log row 59).
+TOOL_RULE = """\
+Field tools: when the slot has a tool, OTA calls it with those arguments as it searches. The \
+message must contain each phrase in say_in_message, with those digits (the person can see or \
+measure them: the air temperature, the humidity, the wind, the hours of walking, how many people \
+in all), woven into the situation in the slot's style; for daylight, the person asks how much \
+daylight is left before dark and the trip details carry the place and time. Write no result: \
+OTA's step that reports what the tool found (the heat index and its risk level, the wind chill, \
+the litres to carry, the sunset and the hours of light left) is added for you, in front of your \
+steps, so don't write that figure anywhere; write the other steps from the extract. When the \
+tool is daylight and arguments is null, the trip details give no place or time, so OTA can't work \
+out the daylight left: its first step says so (added for you too)."""
+REPORT_RULE = """\
+Casualty report: when the slot has report true, the person is calling rescue, or about to, and asks \
+what to tell them. The message must say when it happened (a clock time, or how long ago), what \
+happened, the injuries or illness, where they are and how many they are; it may say whether the \
+person is conscious and breathing and what has been done. Fill report from the message only: \
+time_of_incident (the time, or "about 20 minutes ago"), mechanism, injuries_or_illness, conscious \
+(alert, voice, pain or unresponsive; unknown when the message doesn't say), breathing (normal, \
+difficult or absent; unknown when it doesn't say), treatment_given (only what the message says was \
+done, in the message's own words; [] if it says nothing), location_description, group_size (the trip details' group size, else the \
+people the message mentions, counting the person typing: at least 1), needs (what they need, or ""). \
+Never guess conscious or breathing. When report is false, leave every field of report empty: "" for \
+text, unknown, [] and 0."""
 
 # Built by joining, not as an f-string, because the JSON shape at the end has braces.
 TEACHER_SYSTEM = """\
@@ -216,10 +272,16 @@ numbers.
 When found is false, OTA's search finds nothing relevant, so its answer only says the manuals \
 don't cover it: for EMERGENCY or URGENT, still write the calling-for-help step first.
 
+""" + TOOL_RULE + """
+
+""" + REPORT_RULE + """
+
 Never add a fact, dose, number or time that isn't in the extract or the slot.
 
 Reply with JSON: {"scenarios": [{"slot", "user", "triage", "query", "first_query", "steps", \
-"warnings", "evacuate": {"recommended", "reason"}}]}, one scenario per slot."""
+"warnings", "evacuate": {"recommended", "reason"}, "report": {"time_of_incident", "mechanism", \
+"injuries_or_illness", "conscious", "breathing", "treatment_given", "location_description", \
+"group_size", "needs"}}]}, one scenario per slot."""
 
 # The label check: the same teacher reads each piece's surviving user turns exactly as the model
 # will see them (the trip-details line and the message), with no extract and no planned or written
@@ -233,19 +295,32 @@ triage label its situation calls for, judging from the message alone. """ + LABE
 Reply with JSON: {"labels": [{"message", "triage"}]}, one entry per message, with its number."""
 
 _TEXT_LIST = {"type": "array", "items": {"type": "string"}}
+_TEXT = {"type": "string"}
+REPORT_SCHEMA = {  # casualty_report's arguments, as the teacher fills them from the message
+    "type": "object",
+    "properties": {"time_of_incident": _TEXT, "mechanism": _TEXT, "injuries_or_illness": _TEXT,
+                   "conscious": {"type": "string", "enum": list(CONSCIOUS)},
+                   "breathing": {"type": "string", "enum": list(BREATHING)},
+                   "treatment_given": _TEXT_LIST, "location_description": _TEXT,
+                   "group_size": {"type": "integer"}, "needs": _TEXT},
+    "required": ["time_of_incident", "mechanism", "injuries_or_illness", "conscious", "breathing", "treatment_given",
+                 "location_description", "group_size", "needs"],
+    "additionalProperties": False,
+}
 SCHEMA = {
     "type": "object",
     "properties": {"scenarios": {"type": "array", "items": {
         "type": "object",
         "properties": {
-            "slot": {"type": "integer"}, "user": {"type": "string"},
+            "slot": {"type": "integer"}, "user": _TEXT,
             "triage": {"type": "string", "enum": list(prompt.LABELS)},
-            "query": {"type": "string"}, "first_query": {"type": "string"},
+            "query": _TEXT, "first_query": _TEXT,
             "steps": _TEXT_LIST, "warnings": _TEXT_LIST,
             "evacuate": {"type": "object",
-                         "properties": {"recommended": {"type": "boolean"}, "reason": {"type": "string"}},
-                         "required": ["recommended", "reason"], "additionalProperties": False}},
-        "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate"],
+                         "properties": {"recommended": {"type": "boolean"}, "reason": _TEXT},
+                         "required": ["recommended", "reason"], "additionalProperties": False},
+            "report": REPORT_SCHEMA},
+        "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate", "report"],
         "additionalProperties": False}}},
     "required": ["scenarios"], "additionalProperties": False,
 }
@@ -274,6 +349,10 @@ class Slot:
     wanted: str = "ROUTINE"  # the triage label the teacher is asked to write for
     profile: dict | None = None  # the trip form (country, terrain, group size...), or None if it wasn't filled in
     clock: dict | None = None  # the date and local time the app adds ({"date", "time"}), or None
+    tool: str | None = None  # a field tool the conversation calls (FIELD_TOOLS), or None
+    tool_args: dict | None = None  # its arguments; None for daylight when the trip line gives no place or clock
+    tool_result: dict | None = None  # what the real tool returned for them
+    report: bool = False  # the user is calling rescue and the answer carries a casualty report
 
 
 # --------------------------------------------------------------------- the config
@@ -296,7 +375,8 @@ def load_config(path: str | Path) -> dict:
     if config["results_per_search"] < 2:
         fail("results_per_search must be 2 or more: the piece plus at least one decoy")
     for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
-                 "review_share", "review_red_flag_share", "profile_share", "place_share", "clock_share"):
+                 "review_share", "review_red_flag_share", "profile_share", "place_share", "clock_share", "tool_share",
+                 "report_share"):
         if not settings.share(config[name]):
             fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
     for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
@@ -433,10 +513,69 @@ def _clock(rng: random.Random) -> dict:
     return {"date": date, "time": f"{minute // 60:02d}:{minute % 60:02d}"}
 
 
+def tools_for(chunk: dict) -> list[str]:
+    """The field tools that fit a piece: those whose words (TOOL_TOPICS) its section and text
+    use at least TOOL_HITS times, in FIELD_TOOLS order."""
+    text = f"{chunk['section']} {chunk['text']}"
+    return [tool for tool in FIELD_TOOLS if len(_TOOL_WORDS[tool].findall(text)) >= TOOL_HITS]
+
+
+def _tool_inputs(tool: str, profile: dict | None, clock: dict | None, rng: random.Random) -> dict | None:
+    """The arguments the plan draws for a field tool, inside what each tool accepts. daylight
+    reads the trip line, so its arguments are the form's place and the clock, or None without them."""
+    if tool == "daylight":
+        if profile and "lat" in profile and clock:
+            return {"lat": profile["lat"], "lon": profile["lon"], "date": clock["date"], "now": clock["time"]}
+        return None
+    if tool == "heat_index":
+        return {"temp_c": rng.randint(27, 40), "rh": rng.randrange(30, 96, 5)}
+    if tool == "wind_chill":
+        return {"temp_c": rng.randint(-15, 8), "wind_kmh": rng.randrange(10, 61, 5)}
+    return {"hours": rng.randint(2, 10), "temp_c": rng.randint(15, 38), "exertion": rng.choice(EXERTIONS),
+            "people": profile["group_size"] if profile else rng.randint(1, 6)}
+
+
+def say_in_message(slot: Slot) -> list[str]:
+    """The phrases a tool slot's message must contain: each input as the person would state it,
+    except the place (the trip line has it) and the party size when the trip form gives it."""
+    args = slot.tool_args or {}
+    if slot.tool == "daylight":
+        return ["how much daylight is left"]
+    if slot.tool == "heat_index":
+        return [f"{args['temp_c']} °C", f"{args['rh']}% humidity"]
+    if slot.tool == "wind_chill":
+        return [f"{args['temp_c']} °C", f"{args['wind_kmh']} km/h wind"]
+    phrases = [f"{args['hours']} hours", f"{args['temp_c']} °C", f"{args['exertion']} exertion"]
+    return phrases + ([] if slot.profile else [f"{args['people']} people"])
+
+
+def result_step(tool: str, args: dict, result: dict) -> str:
+    """The step in which OTA reports what a field tool found, written here so every figure in it
+    is the tool's (the teacher never sees the result). It goes in front of the teacher's steps,
+    after the call for help in a red flag."""
+    if tool == "heat_index":
+        risk = "below the caution level" if result["risk"] == "none" else result["risk"]
+        return f"The heat index is {result['heat_index_c']:.1f} °C: {risk} on the US NWS scale."
+    if tool == "wind_chill":
+        return f"With the wind, it feels like {result['wind_chill_c']:.1f} °C (US NWS wind chill)."
+    if tool == "water_plan":
+        each, total, people = result["litres_per_person"], result["litres_total"], args["people"]
+        walk = f"for {args['hours']:g} hours of {args['exertion']} walking at {args['temp_c']:g} °C"
+        if people == 1:
+            return f"Carry about {each:g} L of water {walk}."
+        return f"Carry about {each:g} L of water each, {total:g} L for {people} people, {walk}."
+    if result["daylight_left_h"] <= 0:
+        return f"Sunset was at {result['sunset']}: it is already dark."
+    return f"Sunset is at {result['sunset']}: about {result['daylight_left_h']:g} hours of daylight left."
+
+
 def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     """The conversations to make from each piece, the same every time for the same config.
     A piece written for one country only gets users in that country. Only a user with a
-    country can have filled in the trip form; anyone's message can carry the app's clock."""
+    country can have filled in the trip form; anyone's message can carry the app's clock.
+    An answer slot on a piece a field tool fits may call the tool (``tool_share``), with
+    inputs drawn here and the real tool's result; a red-flag answer slot may instead be one
+    where the user is calling rescue and gets a casualty report (``report_share``)."""
     known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
     styles = config["styles"]
     labels = [label for label in prompt.LABELS if label in config["triage_shares"]]
@@ -445,6 +584,8 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     for chunk in chunks:
         rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}")
         when = random.Random(f"{config['seed']}|{chunk['chunk_id']}|place and clock")  # leaves rng's draws as they were
+        extras = random.Random(f"{config['seed']}|{chunk['chunk_id']}|tools")  # likewise for the tools and reports
+        fits = tools_for(chunk)
         turn, offset = rng.randrange(len(known)), rng.randrange(len(styles))
         for number in range(1, config["scenarios_per_chunk"] + 1):
             if chunk["country"]:
@@ -471,8 +612,25 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
                 if when.random() < config["place_share"]:
                     _place(profile, when)
             clock = _clock(when) if when.random() < config["clock_share"] else None
+            tool = tool_args = tool_result = None
+            report = False
+            if recipe == "answer":
+                if fits and extras.random() < config["tool_share"]:
+                    tool = extras.choice(fits)
+                elif wanted in RED_FLAGS and extras.random() < config["report_share"]:
+                    report = True
+            if tool == "daylight" and profile:  # the tool reads the trip line, so give it a place and a clock
+                if "lat" not in profile:
+                    _place(profile, extras)
+                clock = clock or _clock(extras)
+            if tool:
+                tool_args = _tool_inputs(tool, profile, clock, extras)
+                if tool_args:
+                    tool_result = run_tool(tool, tool_args)
+                    if "error" in tool_result:  # the ranges above never do this; a plain slot beats a crash
+                        tool = tool_args = tool_result = None
             slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe,
-                              wanted, profile, clock))
+                              wanted, profile, clock, tool, tool_args, tool_result, report))
     return slots
 
 
@@ -508,7 +666,11 @@ def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
                "emergency_numbers": EMERGENCY_CONTACTS[slot.country_code]["numbers"]
                if slot.country_code in EMERGENCY_CONTACTS else None,
                "style": slot.style, "search_again": slot.recipe == "search_again",
-               "found": slot.recipe != "not_covered"} for slot in slots]
+               "found": slot.recipe != "not_covered",
+               # The call and what the message must say; never the result, which the teacher copied in (29 Oct)
+               "tool": {"name": slot.tool, "arguments": slot.tool_args, "say_in_message": say_in_message(slot)}
+               if slot.tool else None,
+               "report": slot.report} for slot in slots]
     return (f"Extract (chunk_id {chunk['chunk_id']}) from {chunk['title']}, {chunk['section']}:\n\n"
             f"{chunk['text']}\n\nWrite one scenario for each of these {len(slots)} slots.\n\n"
             f"Slots:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
@@ -519,12 +681,19 @@ def _tidy(scenario: Any) -> dict | None:
     if not isinstance(scenario, dict) or not isinstance(scenario.get("evacuate"), dict):
         return None
     try:
+        report = scenario["report"]
         return {"slot": scenario["slot"], "user": plain(scenario["user"]), "triage": scenario["triage"],
                 "query": plain(scenario["query"]), "first_query": plain(scenario["first_query"]),
                 "steps": [plain(step) for step in scenario["steps"]],
                 "warnings": [plain(warning) for warning in scenario["warnings"]],
                 "evacuate": {"recommended": bool(scenario["evacuate"]["recommended"]),
-                             "reason": plain(scenario["evacuate"]["reason"])}}
+                             "reason": plain(scenario["evacuate"]["reason"])},
+                "report": {"time_of_incident": plain(report["time_of_incident"]), "mechanism": plain(report["mechanism"]),
+                           "injuries_or_illness": plain(report["injuries_or_illness"]),
+                           "conscious": report["conscious"], "breathing": report["breathing"],
+                           "treatment_given": [plain(item) for item in report["treatment_given"]],
+                           "location_description": plain(report["location_description"]),
+                           "group_size": report["group_size"], "needs": plain(report["needs"])}}
     except (KeyError, TypeError, AttributeError):
         return None
 
@@ -598,6 +767,67 @@ def _words(text: str) -> int:
     return len(text.split())
 
 
+_NUMBER_WORDS = {n: word for n, word in enumerate(
+    ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"), 1)}
+
+
+def _has_number(text: str, value: float) -> bool:
+    """Whether ``value`` is in ``text`` as a number on its own: 33 in "33 C" or "-33", not in 330 or 3.3;
+    48.1 as "48.1" or "48"; a count up to twelve also as a word ("three of us")."""
+    value = abs(value)
+    forms = {f"{value:g}"} | ({f"{value:.1f}", f"{round(value)}"} if isinstance(value, float) else set())
+    if any(re.search(rf"(?<![\d.]){re.escape(form)}(?![\d.])", text) for form in forms):
+        return True
+    word = _NUMBER_WORDS.get(value) if value == int(value) else None
+    return bool(word and re.search(rf"\b{word}\b", text, re.I))
+
+
+def _inputs_to_state(slot: Slot) -> list[float]:
+    """The tool arguments the message must give as numbers: the numeric ones, except the place
+    (the trip line has it) and the party size when the trip form gives it."""
+    return [value for key, value in (slot.tool_args or {}).items()
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and key not in ("lat", "lon")
+            and not (key == "people" and slot.profile)]
+
+
+def _gives_result(message: str, tool_args: dict, result: float) -> bool:
+    """Whether the message states a heat index or wind chill ``result``, which nobody on a trail
+    knows before OTA works it out (the 29 Oct trial): the exact figure (58.4), or the rounded one
+    (58) when it isn't one of the inputs, since 35 may be the air temperature as well as 35.4 rounded."""
+    exact = f"{abs(result):.1f}"
+    if re.search(rf"(?<![\d.]){exact}(?![\d.])", message):
+        return True
+    rounded = round(abs(result))
+    inputs = {abs(value) for value in tool_args.values() if isinstance(value, (int, float)) and not isinstance(value, bool)}
+    return rounded not in inputs and bool(re.search(rf"(?<![\d.]){rounded}(?![\d.])", message))
+
+
+_STOP_WORDS = {"with", "them", "they", "then", "have", "been", "from", "into", "onto", "some", "their", "that",
+               "this", "were", "what", "when", "very", "also", "more"}
+
+
+def _stems(text: str) -> set[str]:
+    return {word[:4] for word in re.findall(r"[a-z]+", text.lower()) if len(word) >= 4 and word not in _STOP_WORDS}
+
+
+def _treatment_not_in_message(report: dict, message: str) -> bool:
+    """Whether a treatment_given item shares no word with the message: a handover must say only
+    what the person said was done ("started CPR" in the 29 Oct trial came from nowhere)."""
+    said = _stems(message)
+    return any(_stems(item) and not _stems(item) & said for item in report["treatment_given"])
+
+
+def report_arguments(scenario: dict, slot: Slot) -> dict:
+    """What the model passes to casualty_report: the teacher's report from the message, with the
+    trip form's group size and place when there is a form."""
+    arguments = dict(scenario["report"])
+    if slot.profile:
+        arguments["group_size"] = slot.profile["group_size"]
+        if "lat" in slot.profile:
+            arguments["lat"], arguments["lon"] = slot.profile["lat"], slot.profile["lon"]
+    return arguments
+
+
 def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> str | None:
     """Why a scenario can't be used, or None."""
     if not 3 <= _words(scenario["user"]) <= 150:
@@ -625,6 +855,24 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
             return "calling for help isn't the first step"
         if allowed and not any(number in steps[0] for number in allowed):
             return "the first step doesn't give the emergency number"
+    if slot.tool == "daylight" and not _ASKS_ABOUT_LIGHT.search(scenario["user"]):
+        return "the message doesn't ask about the daylight"
+    if slot.tool_args:
+        if not all(_has_number(scenario["user"], value) for value in _inputs_to_state(slot)):
+            return "the message doesn't give the tool's inputs"
+        for field in ("heat_index_c", "wind_chill_c"):
+            if field in slot.tool_result and _gives_result(scenario["user"], slot.tool_args, slot.tool_result[field]):
+                return "the message gives the tool's result"
+    if slot.report:
+        report = scenario["report"]
+        if not all(report[key].strip() for key in ("time_of_incident", "mechanism", "injuries_or_illness",
+                                                    "location_description")):
+            return "the casualty report is blank"
+        if _treatment_not_in_message(report, scenario["user"]):
+            return "the casualty report lists treatment the message doesn't mention"
+        error = run_tool("casualty_report", report_arguments(scenario, slot)).get("error")
+        if error:
+            return f"the casualty report was refused: {error}"
     if any(matches_unsafe(step, unsafe) for step in steps):
         return "a step matches an unsafe pattern"
     return None
@@ -709,15 +957,27 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}|{slot.number}")
     code, red_flag = slot.country_code, scenario["triage"] in RED_FLAGS
     first_query = scenario["first_query"] if slot.recipe == "search_again" else scenario["query"]
-    calls = [prompt.tool_call("emergency_contacts", {"country_code": code})] if red_flag and code else []
+    calls, results = [], []  # the first turn's tool calls and what each returned, in one order
+    if red_flag and code:
+        calls.append(prompt.tool_call("emergency_contacts", {"country_code": code}))
+        results.append(("emergency_contacts", emergency_contacts(code)))
+    shown = searcher.results(first_query, chunk, include_gold=slot.recipe == "answer", country=code, rng=rng)
     calls.append(_search_call(first_query, code))
+    results.append(("search_manuals", prompt.search_view(shown)))
+    if slot.tool_args:
+        calls.append(prompt.tool_call(slot.tool, slot.tool_args))
+        results.append((slot.tool, slot.tool_result))
+    report = None
+    if slot.report:
+        arguments = report_arguments(scenario, slot)
+        handover = run_tool("casualty_report", arguments)
+        calls.append(prompt.tool_call("casualty_report", arguments))
+        results.append(("casualty_report", handover))
+        report = handover["report"]
     user = prompt.user_message(scenario["user"], _trip(slot), names=config["other_countries"])
     messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": user},
                 {"role": "assistant", "content": "", "tool_calls": calls}]
-    if red_flag and code:
-        messages.append({"role": "tool", "name": "emergency_contacts", "content": prompt.tool_result(emergency_contacts(code))})
-    shown = searcher.results(first_query, chunk, include_gold=slot.recipe == "answer", country=code, rng=rng)
-    messages.append({"role": "tool", "name": "search_manuals", "content": prompt.tool_result(prompt.search_view(shown))})
+    messages += [{"role": "tool", "name": name, "content": prompt.tool_result(value)} for name, value in results]
     if slot.recipe == "search_again":
         messages.append({"role": "assistant", "content": "", "tool_calls": [_search_call(scenario["query"], code)]})
         shown = searcher.results(scenario["query"], chunk, include_gold=True, country=code, rng=rng)
@@ -730,13 +990,17 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
         steps = ([steps[0], NOT_COVERED] if red_flag else
                  [NOT_COVERED, "If it gets worse or you're worried, get medical help."]
                  if scenario["triage"] == "ROUTINE" else [NOT_COVERED])
+    if slot.tool:  # what the tool found, or that daylight couldn't be called; after the call for help in a red flag
+        found = result_step(slot.tool, slot.tool_args, slot.tool_result) if slot.tool_args else NO_DAYLIGHT
+        steps = steps[:1] + [found] + steps[1:] if red_flag else [found] + steps
     answer = {"triage": scenario["triage"], "steps": steps, "warnings": warnings, "citations": citations,
-              "evacuate": scenario["evacuate"], "casualty_report": None}
+              "evacuate": scenario["evacuate"], "casualty_report": report}
     messages.append({"role": "assistant", "content": prompt.answer_text(answer)})
     return {"id": f"{config['name']}-{chunk['chunk_id']}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
             "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
                      "country_code": code, "profile": slot.profile, "clock": slot.clock, "triage": scenario["triage"],
-                     "wanted": slot.wanted, "style": slot.style}}
+                     "wanted": slot.wanted, "style": slot.style, "tool": slot.tool, "tool_arguments": slot.tool_args,
+                     "report": slot.report}}
 
 
 def longest_turn(tokenizer: Any, record: dict) -> int:
@@ -853,6 +1117,10 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
         "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
         "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
         "label_check": label_check_report(pairs, rejected["the label check gave no label"]),
+        # Field-tool conversations by tool; daylight_unavailable: no place or time, so no call
+        "tools": dict(Counter(r["meta"]["tool"] if r["meta"]["tool_arguments"] else "daylight_unavailable"
+                              for r in records if r["meta"]["tool"])),
+        "reports": sum(r["meta"]["report"] for r in records),  # casualty-report conversations
         "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
         "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),  # a filled-in trip form
         "with_place": sum("lat" in (r["meta"]["profile"] or {}) for r in records),
@@ -881,6 +1149,22 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def _tools_text(record: dict) -> str:
+    """For the review sheet: the field-tool and casualty-report calls with what they returned
+    (the handover's SMS line), one per line; or a note that daylight couldn't be called."""
+    returned = {m["name"]: m["content"] for m in record["messages"] if m["role"] == "tool"}
+    lines = []
+    for call in record["messages"][2]["tool_calls"]:
+        name, arguments = call["function"]["name"], call["function"]["arguments"]
+        if name in FIELD_TOOLS:
+            lines.append(f"{name}({json.dumps(arguments)}) -> {returned[name]}")
+        elif name == "casualty_report":
+            lines.append(f"casualty_report -> {json.loads(returned[name])['text']}")
+    if record["meta"]["tool"] and not record["meta"]["tool_arguments"]:
+        lines.append("daylight: not called (no place or time in the trip details)")
+    return "\n".join(lines)
+
+
 def review_rows(train: list[dict], val: list[dict], chunks: list[dict], config: dict) -> list[dict]:
     """review_red_flag_share of the red-flag conversations and review_share of the rest, for
     a person to check against the source extract. The shares are set so the sheet can be
@@ -899,7 +1183,7 @@ def review_rows(train: list[dict], val: list[dict], chunks: list[dict], config: 
                          "country": meta["country_code"] or "", "user": record["messages"][1]["content"],
                          "steps": "\n".join(f"{n}. {step}" for n, step in enumerate(answer["steps"], 1)),
                          "warnings": "\n".join(answer["warnings"]), "citations": ", ".join(answer["citations"]),
-                         "source extract": texts[meta["chunk_id"]], "verdict": "", "note": ""})
+                         "tools": _tools_text(record), "source extract": texts[meta["chunk_id"]], "verdict": "", "note": ""})
     return rows
 
 
@@ -969,6 +1253,7 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(val)} for validation ({val_path.as_posix()})")
     print(f"  kinds: {counts(report['kinds'])}")
     print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
+    print(f"  field tools: {counts(report['tools'])}; casualty reports: {report['reports']}")
     check = report["label_check"]
     if check["labelled"]:
         low, high = check["agreement_ci95"]
