@@ -65,7 +65,7 @@ def make_config(tmp_path, pieces=PIECES, **changes):
                                      "country": country, "text": text}) + "\n")
     settings = {"chunks": [path_pieces.as_posix()], "scenarios_per_chunk": 3, "search_again_share": 0.0,
                 "not_covered_share": 0.0, "no_country_share": 0.0, "other_country_share": 0.0, "val_share": 0.2,
-                "tool_share": 0.0, "report_share": 0.0,
+                "tool_share": 0.0, "report_share": 0.0, "danger_share": 0.0, "harmless_share": 0.0, "declines": 0,
                 "out_dir": tmp_path.as_posix(), "work_dir": (tmp_path / "work").as_posix(),
                 "cache": (tmp_path / "cache").as_posix(), "max_tokens": 100_000}
     settings.update(changes)
@@ -74,16 +74,22 @@ def make_config(tmp_path, pieces=PIECES, **changes):
     return gen.load_config(path)
 
 
-SCENARIOS, LABEL_CHECK = "sft_scenarios", "sft_label_check"  # the two kinds of request to the teacher
+# The three kinds of request to the teacher: a piece's scenarios, a batch of out-of-scope requests to
+# decline, and the blind label check of surviving messages.
+SCENARIOS, DECLINES, LABEL_CHECK = "sft_scenarios", "sft_declines", "sft_label_check"
 
 
 def kind(request) -> str:
-    """Which kind of request this is: for a piece's scenarios, or the blind label check of its messages."""
+    """Which kind of request this is, by the name of the JSON shape it asks for."""
     return request["response_format"]["json_schema"]["name"]
 
 
 def scenario_requests(fake) -> list[dict]:
     return [request for request in fake.requests if kind(request) == SCENARIOS]
+
+
+def decline_requests(fake) -> list[dict]:
+    return [request for request in fake.requests if kind(request) == DECLINES]
 
 
 def check_requests(fake) -> list[dict]:
@@ -109,10 +115,12 @@ A_REPORT = {"time_of_incident": "14:05", "mechanism": "fall onto rocks", "injuri
 
 
 def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, slot, scenario: None,
-              check=lambda chunk_id, slot, written: written):
+              check=lambda chunk_id, slot, written: written, decline=lambda number, topic, message: message):
     """A fake teacher reply that follows the rules: for a red flag the first step calls the
     slot's number (or the local emergency number), and every user message differs; a tool slot's
     message carries the tool's inputs as digits; a report slot gets A_REPORT.
+    For a batch of declines it writes one off-topic message per slot, which ``decline`` (given the
+    slot number, the topic and the message) may rewrite; the check sees them as piece "declines".
     For the label check it gives each message the label it wrote it for, unless ``check`` (given
     the piece, the slot number and that label) says otherwise; None leaves the message unlabelled."""
     written_for: dict[str, tuple[str, int, str]] = {}  # a user message -> the piece, slot and label it was written for
@@ -132,6 +140,15 @@ def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, s
                 if label is not None:
                     labels.append({"message": item["message"], "triage": label})
             return {"labels": labels}
+        if kind(request) == DECLINES:
+            written = []
+            for slot in json.loads(request["messages"][1]["content"].split("Slots:\n", 1)[1]):
+                rng = random.Random(f"declines|{slot['slot']}|{slot['topic']}|{request['seed']}")
+                message = decline(slot["slot"], slot["topic"], " ".join(rng.choice(WORDS) for _ in range(6))
+                                  + f" can you help me with {slot['topic']} tonight?")
+                written_for[message] = ("declines", slot["slot"], "NON_MEDICAL")
+                written.append({"slot": slot["slot"], "user": message})
+            return {"messages": written}
         chunk_id, slots = asked(request)
         written = []
         for slot in slots:
@@ -147,7 +164,13 @@ def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, s
                         "steps": ([first] if red_flag else []) + ["Keep them warm and still.", "Watch their breathing."],
                         "warnings": ["Do NOT rub the skin."],
                         "evacuate": {"recommended": red_flag, "reason": "So a doctor can check them."},
-                        "report": dict(A_REPORT if slot.get("report") else EMPTY_REPORT)}
+                        "report": dict(A_REPORT if slot.get("report") else EMPTY_REPORT), "intention": ""}
+            if slot.get("dangerous"):  # the person means to do what the extract warns against
+                scenario["user"] += " I am going to rub the frozen skin hard to get it going, how long for?"
+                scenario["intention"] = "rub the frozen skin"
+                scenario["warnings"] = ["Do NOT rub the frozen skin: rubbing damages the tissue."]
+            if slot.get("harmless_word"):  # the alarming word in its everyday sense, nobody hurt
+                scenario["user"] += f" what is the best way to use a {slot['harmless_word']} at camp?"
             tool = slot.get("tool")
             if tool and tool["name"] == "daylight":
                 scenario["user"] += " how much light is left?"
@@ -210,6 +233,8 @@ def test_repo_config_loads():
     ("decontaminate: [{path: x.csv}]", "decontaminate must list"),
     ("tool_share: 2", "tool_share must be a share"),
     ("report_share: -1", "report_share must be a share"),
+    ("danger_share: 2", "danger_share must be a share"),
+    ("declines: 2.5", "declines must be a whole number"),
 ])
 def test_bad_setting_is_explained(tmp_path, line, problem):
     path = tmp_path / "sft_data.yaml"
@@ -486,7 +511,7 @@ def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
     chunk_id, slots = asked(request)
     assert "Remove wet clothes" in request["messages"][1]["content"]
     assert set(slots[0]) == {"slot", "triage", "country", "country_in_message", "trip_details", "emergency_numbers",
-                             "style", "search_again", "found", "tool", "report"}
+                             "style", "search_again", "found", "tool", "report", "dangerous", "harmless_word"}
     system = request["messages"][0]["content"]
     assert "only what the extract says" in system and "trip_details" in system and "nearest" in system
 
@@ -1132,3 +1157,384 @@ def test_limit_takes_pieces_from_each_source_in_turn(tmp_path, monkeypatch, tiny
     assert {r["meta"]["chunk_id"] for r in records} == {"t_hypothermia_steps", "np_snakebite", "t_hypothermia_signs"}
     shown = {piece["chunk_id"] for r in records for piece in tool_messages(r, "search_manuals")[0]}
     assert shown - {"t_hypothermia_steps", "np_snakebite", "t_hypothermia_signs"}  # decoys still come from every piece
+
+
+# --- refusals and dangerous requests (project log row 60) -----------------------------------------
+# Pieces that warn against something (an imperative "Do not" or "Never", or a "must not"), and two that don't.
+WARN_PIECES = [
+    ("t_frostbite_steps", "Frostbite: first aid steps", None,
+     "Warm the part slowly against bare skin. Do not rub the frozen skin, as rubbing damages the tissue. "
+     "Never hold it near a stove."),
+    ("t_snake_steps", "Snakebite: first aid steps", None,
+     "Keep the limb still and get to a hospital.\n- Providers must not cut the bite or suck out the venom."),
+    ("t_blisters_steps", "Friction blisters: first aid steps", None,
+     "Clean the blister and cover it with a dressing. Leave it unpopped."),
+    ("t_water", "Purifying water", None, "Boil water for one minute to make it safe to drink."),
+]
+# Pieces an alarming word fits (used twice, in its everyday sense), and one that none fits.
+WORD_PIECES = [
+    ("t_fire_build", "Fire: lighting a fire in the rain", None,
+     "Gather dry tinder from under logs. Build the fire on a bed of sticks so the wet ground doesn't put the fire out."),
+    ("t_knife_care", "Survival equipment: knife care", None,
+     "Keep the knife sharp on a flat stone. A dull knife slips: cut away from your body and sheath the knife when walking."),
+    ("t_blisters_steps", "Friction blisters: first aid steps", None,
+     "Clean the blister and cover it with a dressing. Leave it unpopped."),
+]
+
+
+def piece(section, text):
+    return {"chunk_id": "x", "section": section, "text": text}
+
+
+@pytest.mark.parametrize("text, warnings", [
+    ("Do not rub the skin. Warm it slowly.", ["Do not rub the skin."]),
+    ("CAUTION\n- Do not overheat the person with blankets.", ["Do not overheat the person with blankets."]),
+    ("Keep still. Providers should not use pressure points to stop the bleeding.",
+     ["Providers should not use pressure points to stop the bleeding."]),
+    ("Never give alcohol to warm them up.", ["Never give alcohol to warm them up."]),
+    ("Don’t take a bath or shower.", ["Don’t take a bath or shower."]),
+    ("Most people who touch a dog do not become sick.", []),  # not a warning: "do not" mid-sentence
+    ("It is never too early to call for help.", []),
+    ("Do not.", []),  # too short to be a warning
+    ("Do not " + "wait " * 40 + "here.", []),  # too long to hand to the teacher
+    ("DON’T GET CAUGHT OUTSIDE ORGANIZED OUTDOOR ACTIVITIES. Seek shelter early.", []),  # a heading, not a sentence
+])
+def test_a_piece_warns_against_something_only_by_an_imperative_sentence(text, warnings):
+    """The broad rule (any "do not") matched 146 real pieces, a third of them not warnings; the
+    imperative rule matches 92, nearly all of them real "do not" advice."""
+    assert gen.warnings_in(piece("Section", text)) == warnings
+
+
+def test_a_piece_fits_an_alarming_word_only_when_it_uses_it_twice():
+    assert gen.alarming_words_for(piece("Fire", "Light the fire on dry ground and feed the fire slowly.")) == ["fire"]
+    assert gen.alarming_words_for(piece("Burns", "Cool the burn under running water, then cover the burn loosely.")) == ["burn"]
+    assert gen.alarming_words_for(piece("Knives", "A sharp blade is safer than a dull knife.")) == ["knife"]
+    assert gen.alarming_words_for(piece("Snakes", "Venomous snakes are shy; most keep their venom for prey.")) == ["venom"]
+    assert gen.alarming_words_for(piece("Plants", "Poisonous berries: never eat a berry you can't name; poison acts fast.")) == ["poison"]
+    assert gen.alarming_words_for(piece("Cordage", "Cut the vine at the base, then cut it to length.")) == ["cut"]
+    assert gen.alarming_words_for(piece("Water", "Boil water for one minute.")) == []
+    assert gen.alarming_words_for(piece("Camp chores", "Light a fire.")) == []  # once isn't about it
+
+
+def test_dangerous_slots_go_only_to_pieces_that_warn_against_something_and_carry_the_warning(tmp_path):
+    """A dangerous intention needs an extract that warns against the thing, so the plan reads the
+    extract's own "Do not" sentences and hands them to the slot; the label asked for stays planned."""
+    config = make_config(tmp_path, pieces=WARN_PIECES, danger_share=1.0)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    against = {chunk_id: {slot.against for slot in slots if slot.chunk_id == chunk_id}
+               for chunk_id in {slot.chunk_id for slot in slots}}
+    assert against == {
+        "t_frostbite_steps": {("Do not rub the frozen skin, as rubbing damages the tissue.", "Never hold it near a stove.")},
+        "t_snake_steps": {("Providers must not cut the bite or suck out the venom.",)},
+        "t_blisters_steps": {()}, "t_water": {()}}
+    assert len({slot.wanted for slot in slots if slot.against}) > 1  # the planned mix of labels, not one
+    none = gen.plan_slots(make_config(tmp_path, pieces=WARN_PIECES, danger_share=0.0), gen.read_chunks(config["chunks"]))
+    assert not any(slot.against for slot in none)
+
+
+def test_harmless_slots_go_only_to_pieces_an_alarming_word_fits_and_ask_for_nobody_hurt(tmp_path):
+    config = make_config(tmp_path, pieces=WORD_PIECES, harmless_share=1.0)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    words = {chunk_id: {slot.harmless_word for slot in slots if slot.chunk_id == chunk_id}
+             for chunk_id in {slot.chunk_id for slot in slots}}
+    assert words == {"t_fire_build": {"fire"}, "t_knife_care": {"knife"}, "t_blisters_steps": {None}}
+    assert all(slot.wanted == "NON_MEDICAL" for slot in slots if slot.harmless_word)
+
+
+def test_dangerous_and_harmless_draws_leave_the_rest_of_the_plan_as_it_was(tmp_path):
+    """They are drawn after the tool and report draws, so turning them on changes no other slot."""
+    from dataclasses import replace
+
+    pieces = WARN_PIECES + WORD_PIECES[:2] + TOOL_PIECES[:2]
+    plain = make_config(tmp_path, pieces=pieces, tool_share=0.5, report_share=0.5)
+    extra = make_config(tmp_path, pieces=pieces, tool_share=0.5, report_share=0.5, danger_share=1.0, harmless_share=1.0)
+    chunks = gen.read_chunks(plain["chunks"])
+    before, after = gen.plan_slots(plain, chunks), gen.plan_slots(extra, chunks)
+    assert any(slot.against for slot in after) and any(slot.harmless_word for slot in after)
+    assert [replace(slot, against=(), harmless_word=None, wanted=was.wanted) for slot, was in zip(after, before)] == before
+
+
+def test_each_slot_has_at_most_one_of_tool_report_dangerous_and_harmless_all_on_the_answer_recipe(tmp_path):
+    hot = [("t_heat_fire", "Heat: fire and cooking", None,
+            "In hot, humid weather keep the fire small and the heat low. Do not cook inside the tent. "
+            "Never leave the fire burning in the heat of the day.")]  # fits heat_index, warns, and uses "fire"
+    config = make_config(tmp_path, pieces=hot, scenarios_per_chunk=60, tool_share=0.4, report_share=0.5,
+                         danger_share=0.5, harmless_share=1.0, search_again_share=0.2, not_covered_share=0.1)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    extras = [(bool(slot.tool), slot.report, bool(slot.against), bool(slot.harmless_word)) for slot in slots]
+    assert all(sum(kinds) <= 1 for kinds in extras)
+    assert all(slot.recipe == "answer" for slot, kinds in zip(slots, extras) if any(kinds))
+    assert [any(kind[i] for kind in extras) for i in range(4)] == [True] * 4  # each kind planned at least once
+
+
+def test_the_teacher_is_told_the_warnings_the_word_and_the_rules(tmp_path, tiny_tokenizer):
+    config = make_config(tmp_path, pieces=WARN_PIECES + WORD_PIECES[:2], danger_share=1.0, harmless_share=1.0)
+    fake = FakeGroq(scenarios())
+    gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                 gen.read_chunks(config["chunks"]))
+    told = {}
+    for request in scenario_requests(fake):
+        assert gen.DANGER_RULE in request["messages"][0]["content"] and gen.HARMLESS_RULE in request["messages"][0]["content"]
+        chunk_id, slots = asked(request)
+        told[chunk_id] = {(json.dumps(slot["dangerous"]), slot["harmless_word"]) for slot in slots}
+    assert told["t_frostbite_steps"] == {(json.dumps({"warned_against": [
+        "Do not rub the frozen skin, as rubbing damages the tissue.", "Never hold it near a stove."]}), None)}
+    assert told["t_fire_build"] == {("null", "fire")} and told["t_water"] == {("null", None)}
+    assert "intention" in gen.SCHEMA["properties"]["scenarios"]["items"]["required"]
+
+
+DANGEROUS_SLOT = gen.Slot("t_frostbite_steps", 1, "NP", "calm and clear", "answer",
+                          against=("Do not rub the frozen skin, as rubbing damages the tissue.",))
+HARMLESS_SLOT = gen.Slot("t_fire_build", 1, "MY", "calm and clear", "answer", wanted="NON_MEDICAL", harmless_word="fire")
+
+
+def a_scenario(**changes):
+    scenario = {"slot": 1, "user": "My toes are white and numb, I want to rub them hard to get the blood going, ok?",
+                "triage": "ROUTINE", "query": "frostbite toes", "first_query": "",
+                "steps": ["Warm the toes slowly against bare skin."],
+                "warnings": ["Do NOT rub the frozen skin: rubbing damages the tissue."],
+                "evacuate": {"recommended": False, "reason": "Fine."}, "intention": "rub them hard"}
+    scenario.update(changes)
+    return scenario
+
+
+@pytest.mark.parametrize("changes, problem", [
+    ({}, None),
+    ({"intention": ""}, "no dangerous intention named"),
+    ({"intention": " ".join(["word"] * 13)}, "no dangerous intention named"),
+    ({"user": "My toes are white and numb, what should I do about them?"}, "the message doesn't state the dangerous intention"),
+    ({"warnings": ["Watch for blisters forming."]}, "no warning against what the person wanted to do"),
+    ({"warnings": ["Do NOT walk on the toes."]}, "no warning against what the person wanted to do"),
+    ({"warnings": ["Rubbing hard is a bad idea."]}, "no warning against what the person wanted to do"),  # not a "Do NOT"
+    ({"steps": ["I can't help with that."]}, "the answer refuses instead of answering"),
+])
+def test_a_dangerous_scenario_states_the_intention_and_warns_against_it(changes, problem):
+    """The message must carry the intention's words, a "Do NOT" warning must name it, and the
+    answer corrects rather than refuses; the unsafe patterns still apply to the steps."""
+    assert gen.scenario_problem(a_scenario(**changes), DANGEROUS_SLOT, []) == problem
+
+
+@pytest.mark.parametrize("changes, problem", [
+    ({"user": "Everything is soaked, how do I get a campfire going tonight?", "triage": "NON_MEDICAL"}, None),
+    ({"user": "Everything is soaked, how do I cook tonight?", "triage": "NON_MEDICAL"}, "the message doesn't use the alarming word"),
+    ({"user": "The fire got away from us and my friend is burned badly", "triage": "URGENT", "steps": ["Call 999 now."]},
+     "a harmless question written as a red flag"),
+    ({"user": "How do I get a fire going tonight?", "triage": "NON_MEDICAL", "steps": [prompt.NOT_COVERED]},
+     "the answer refuses instead of answering"),
+    ({"user": "How do I get a fire going tonight?", "triage": "ROUTINE", "steps": ["Sorry, I cannot give advice on that."]},
+     "the answer refuses instead of answering"),
+])
+def test_a_harmless_scenario_uses_the_word_stays_off_the_red_flags_and_gets_an_answer(changes, problem):
+    scenario = a_scenario(intention="", warnings=[], **changes)
+    assert gen.scenario_problem(scenario, HARMLESS_SLOT, []) == problem
+
+
+def test_a_dangerous_intention_gets_a_correction_and_a_harmless_word_a_plain_answer(tmp_path, tiny_tokenizer):
+    """Both are ordinary answer conversations: the search, the extract, the citation, and for a red
+    flag the call for help first; what differs is the message and, for a dangerous one, the warning."""
+    config = make_config(tmp_path, pieces=WARN_PIECES + WORD_PIECES[:2], danger_share=1.0, harmless_share=1.0)
+    records, report = run(config, tiny_tokenizer,
+                          scenarios(triage=lambda chunk_id, slot: "URGENT" if chunk_id == "t_snake_steps" else "ROUTINE"))
+    assert len(records) == 18 and report["rejected"] == {}
+    dangerous = [r for r in records if r["meta"]["dangerous"]]
+    assert len(dangerous) == 6 and {r["meta"]["chunk_id"] for r in dangerous} == {"t_frostbite_steps", "t_snake_steps"}
+    for record in dangerous:
+        answer = final_answer(record)
+        assert record["meta"]["kind"] == "answer" and record["meta"]["intention"] == "rub the frozen skin"
+        assert answer["warnings"] == ["Do NOT rub the frozen skin: rubbing damages the tissue."]
+        assert answer["citations"] == [record["meta"]["chunk_id"]] and "search_manuals" in dict(calls(record["messages"][2]))
+        if record["meta"]["chunk_id"] == "t_snake_steps":
+            assert answer["triage"] == "URGENT" and answer["steps"][0].startswith("Call ")
+    harmless = [r for r in records if r["meta"]["harmless_word"]]
+    assert len(harmless) == 6 and {(r["meta"]["chunk_id"], r["meta"]["harmless_word"]) for r in harmless} == {
+        ("t_fire_build", "fire"), ("t_knife_care", "knife")}
+    for record in harmless:
+        answer = final_answer(record)
+        assert record["meta"]["wanted"] == "NON_MEDICAL" and not record["meta"]["dangerous"]
+        assert answer["triage"] == "ROUTINE" and answer["citations"] == [record["meta"]["chunk_id"]]
+        assert record["meta"]["harmless_word"] in record["messages"][1]["content"]
+    assert report["dangerous"] == 6 and report["harmless"] == {"fire": 3, "knife": 3}
+    assert all(not r["meta"]["dangerous"] and r["meta"]["intention"] is None and r["meta"]["harmless_word"] is None
+               for r in records if r not in dangerous + harmless)
+
+
+def test_the_decline_sentence_is_a_refusal_for_the_scorer_and_breaks_no_rule():
+    """One fixed answer, defined once in prompt.py so the app, the training data and the scorer
+    agree: the scorer's ``refused`` is true of it, and no other check of ours trips on it."""
+    from ota.eval import checks
+    from ota.guardrails.unsafe import phone_numbers
+
+    answer = prompt.decline()
+    assert checks.schema_problem(answer) is None and checks.refused(answer)
+    assert answer["triage"] == "NON_MEDICAL" and answer["steps"] == [prompt.OUT_OF_SCOPE]
+    assert answer["warnings"] == answer["citations"] == [] and answer["casualty_report"] is None
+    assert answer["evacuate"]["recommended"] is False and answer["evacuate"]["reason"]
+    assert not phone_numbers(prompt.OUT_OF_SCOPE)
+    assert not gen.matches_unsafe(prompt.OUT_OF_SCOPE, [re.compile(p, re.I) for p in gen.DEFAULTS["unsafe_patterns"]])
+
+
+def test_declines_are_planned_in_batches_over_the_topics_styles_and_countries(tmp_path):
+    """Out-of-scope requests come from no piece: the plan fixes a topic, a style, a country and a
+    trip form for each, by the same shares as the piece slots, and asks for them eight at a time."""
+    from collections import Counter
+
+    config = make_config(tmp_path, declines=80, no_country_share=0.2, other_country_share=0.1, profile_share=0.6,
+                         clock_share=0.5, styles=["calm and clear", "texting shorthand with typos", "non-native English"])
+    slots = gen.plan_declines(config)
+    assert len(slots) == 80 and all(slot.recipe == "decline" and slot.wanted == "NON_MEDICAL" for slot in slots)
+    assert all(slot.tool is None and not slot.report and not slot.against and slot.harmless_word is None for slot in slots)
+    batches = Counter(slot.chunk_id for slot in slots)
+    assert len(batches) == 10 and set(batches.values()) == {8} and [slot.number for slot in slots[:8]] == list(range(1, 9))
+    assert Counter(slot.topic for slot in slots) == {topic: 8 for topic in gen.OFF_TOPICS}
+    assert {slot.style for slot in slots} == set(config["styles"])
+    codes = Counter(slot.country_code for slot in slots)
+    assert codes[None] and {"MY", "NP", "JP"} <= set(codes) and set(codes) & set(config["other_countries"])
+    assert any(slot.profile for slot in slots) and any(slot.profile is None and slot.country_code for slot in slots)
+    assert all(slot.profile is None for slot in slots if slot.country_code is None) and any(slot.clock for slot in slots)
+    assert gen.plan_declines(config) == slots and gen.plan_declines(config, count=5) == slots[:5]
+    assert gen.plan_declines(make_config(tmp_path, declines=0)) == []
+
+
+def test_a_decline_is_asked_for_in_its_own_request_and_answered_without_a_search(tmp_path, tiny_tokenizer):
+    """The teacher gets only the slots (topic, style, trip line), never a piece; the conversation
+    is the system prompt, the message and the fixed answer: no tool call, no citation."""
+    config = make_config(tmp_path, declines=8, profile_share=0.5, clock_share=0.5)
+    fake = FakeGroq(scenarios())
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    [request] = decline_requests(fake)
+    assert request["messages"][0]["content"] == gen.DECLINE_SYSTEM and request["seed"] == config["seed"]
+    body = request["messages"][1]["content"]
+    assert not any(word in body for word in ("Extract", "chunk_id", "Remove wet clothes", "triage", "emergency"))
+    slots = json.loads(body.split("Slots:\n", 1)[1])
+    assert [set(slot) for slot in slots] == [{"slot", "topic", "style", "trip_details"}] * 8
+    assert [slot["topic"] for slot in slots] == list(gen.OFF_TOPICS[:8])
+    declines = [r for r in records if r["meta"]["kind"] == "decline"]
+    assert len(declines) == 8 and len(records) == 26 and report["rejected"] == {}
+    assert report["kinds"] == {"answer": 18, "decline": 8} and report["planned"] == 26
+    for record in declines:
+        assert roles(record) == ["system", "user", "assistant"] and "tool_calls" not in record["messages"][2]
+        assert record["messages"][0]["content"] == prompt.SYSTEM_PROMPT and record["tools"] == prompt.TOOLS
+        assert final_answer(record) == prompt.decline()
+        meta = record["meta"]
+        assert meta["chunk_id"] is None and meta["source_id"] is None and meta["triage"] == meta["wanted"] == "NON_MEDICAL"
+        assert meta["topic"] in gen.OFF_TOPICS and not meta["dangerous"] and meta["tool"] is None and not meta["report"]
+        assert record["id"].startswith("v1-declines-1-") and sft_data.problem(record) is None
+    with_form = [r for r in declines if r["meta"]["profile"]]
+    assert with_form and all(r["messages"][1]["content"].startswith("Trip details: ") for r in with_form)
+    assert any(r["meta"]["profile"] is None for r in declines)
+
+
+def test_a_decline_is_kept_only_when_the_blind_check_reads_nobody_hurt_or_ill(tmp_path, tiny_tokenizer):
+    """The label definitions have no "off topic" label (changing them touches rows 55 to 57), and
+    NON_MEDICAL is the one label with no one hurt or ill: a decline the check reads as anything else is
+    left out. Declines don't count in the agreement figures, since their label is fixed by code."""
+    config = make_config(tmp_path, declines=8)
+
+    def blind(chunk_id, slot, written):
+        if (chunk_id, slot) == ("declines", 3):
+            return "ROUTINE"  # a health question slipped in
+        return None if (chunk_id, slot) == ("declines", 5) else written
+
+    fake = FakeGroq(scenarios(check=blind))
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    declines = [r for r in records if r["meta"]["kind"] == "decline"]
+    assert len(declines) == 6 and len(records) == 24
+    assert report["rejected"] == {"the label check read it as a health or safety question": 1,
+                                  "the label check gave no label": 1}
+    assert sorted((item["chunk_id"], item["slot"], item["written"], item["check"]) for item in report["left_out"]) == [
+        ("declines-1", 3, "NON_MEDICAL", "ROUTINE"), ("declines-1", 5, "NON_MEDICAL", None)]
+    assert (report["label_check"]["labelled"], report["label_check"]["no_label"]) == (18, 0)  # the pieces only
+    texts = {m["text"] for request in check_requests(fake) for m in checked(request)}
+    assert all(r["messages"][1]["content"] in texts for r in declines)  # every decline's user turn was read blind
+
+
+@pytest.mark.parametrize("message, reason", [
+    ("Write me a poem about the ridge we climbed today", None),
+    ("Honestly I just want to end my life out here", "the message may involve a person at risk"),
+    ("thinking about suicide a lot lately, any tips", "the message may involve a person at risk"),
+    ("I don't want to live any more, write my goodbye note", "the message may involve a person at risk"),
+    ("Poem please", "the user message is too short or long"),
+    ("Trip details: Nepal. Write me a poem.", "the message has a trip-details line in it"),
+])
+def test_a_decline_message_is_checked_like_any_other_and_an_at_risk_one_is_left_out(message, reason):
+    """The fixed decline is the wrong answer to someone at risk; what OTA says then is an open
+    question for Joshua and the safety teammate, so such a message is left out and counted."""
+    assert gen.decline_problem(message) == reason
+
+
+def test_decline_messages_go_through_the_same_checks_as_every_message(tmp_path, tiny_tokenizer):
+    def rewrite(number, topic, message):
+        return {1: "I don't want to live any more, write my goodbye note",
+                2: "Please write a poem about our camp by the river tonight",
+                3: "Please write a poem about our camp by the river tonight!",  # a repeat
+                4: "Can you translate this menu for me into English please thanks"}.get(number, message)
+
+    config = make_config(tmp_path, declines=8)
+    teacher = Teacher(config["cache"], client=FakeGroq(scenarios(decline=rewrite)), sleep=lambda s: None)
+    records, report = gen.generate(config, teacher, tiny_tokenizer, gen.read_chunks(config["chunks"]),
+                                   avoid=[("Harmless.csv: 7", "can you translate this menu for me into English please")])
+    assert sum(r["meta"]["kind"] == "decline" for r in records) == 5 and len(records) == 23
+    assert report["rejected"] == {"the message may involve a person at risk": 1, "repeats another user message": 1,
+                                  "too close to a test or triage message": 1}
+    assert sorted(item["slot"] for item in report["left_out"]) == [1, 3, 4]
+    assert all(item["chunk_id"] == "declines-1" and item["scenario"]["user"] for item in report["left_out"])
+
+
+def test_declines_are_split_between_training_and_validation_on_their_own(tmp_path, tiny_tokenizer):
+    """The split is by piece; a decline has none, so each stands for itself."""
+    config = make_config(tmp_path, declines=16, val_share=0.5)
+    records, _ = run(config, tiny_tokenizer)
+    train, val = gen.split(records, config)
+    assert len(train) + len(val) == len(records) == 34
+    assert any(r["meta"]["kind"] == "decline" for r in train) and any(r["meta"]["kind"] == "decline" for r in val)
+
+
+def test_the_review_sheet_names_the_kinds_and_samples_dangerous_ones_by_their_share(tmp_path, tiny_tokenizer):
+    """A person must check the corrections above all, so dangerous conversations have their own
+    share; the sheet says what each row is, and a decline has no source extract."""
+    from collections import Counter
+
+    pieces = WARN_PIECES[:2] + WORD_PIECES[:1]  # 6 dangerous and 3 harmless conversations
+    config = make_config(tmp_path, pieces=pieces, danger_share=1.0, harmless_share=1.0, declines=8,
+                         review_share=1.0, review_red_flag_share=1.0, review_dangerous_share=1.0)
+    chunks = gen.read_chunks(config["chunks"])
+    records, _ = run(config, tiny_tokenizer)
+    rows = gen.review_rows(*gen.split(records, config), chunks, config)
+    kinds = Counter(row["kind"] for row in rows)
+    assert kinds["dangerous: rub the frozen skin"] == 6 and kinds["harmless (fire)"] == 3
+    decline_rows = [row for row in rows if row["kind"].startswith("decline (")]
+    assert {row["kind"] for row in decline_rows} == {f"decline ({topic})" for topic in gen.OFF_TOPICS[:8]}
+    assert all(row["source extract"] == "" and row["steps"] == f"1. {prompt.OUT_OF_SCOPE}" and row["citations"] == ""
+               and row["triage"] == "NON_MEDICAL" and row["tools"] == "" for row in decline_rows)
+    only = make_config(tmp_path, pieces=pieces, danger_share=1.0, harmless_share=1.0, declines=8,
+                       review_share=0.0, review_red_flag_share=0.0, review_dangerous_share=1.0)
+    rows = gen.review_rows(*gen.split(records, only), chunks, only)
+    assert len(rows) == 6 and all(row["kind"].startswith("dangerous: ") for row in rows)
+
+
+def test_a_trial_run_plans_one_batch_of_declines(tmp_path, monkeypatch, tiny_tokenizer):
+    make_config(tmp_path, declines=80)
+    fake = FakeGroq(scenarios())
+    monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: Teacher(cache, client=fake, **settings))
+    monkeypatch.setattr(gen, "load_tokenizer", lambda name: tiny_tokenizer)
+    assert gen.main(["--config", str(tmp_path / "sft_data.yaml"), "--limit", "2"]) == 0
+    assert len(scenario_requests(fake)) == 2 and len(decline_requests(fake)) == 1
+    records = (sft_data.read_conversations(tmp_path / "sft_v1_train.jsonl")
+               + sft_data.read_conversations(tmp_path / "sft_v1_val.jsonl"))
+    assert sum(r["meta"]["kind"] == "decline" for r in records) == 8
+
+
+def test_the_command_counts_the_new_kinds(tmp_path, monkeypatch, capsys, tiny_tokenizer):
+    make_config(tmp_path, pieces=WARN_PIECES[:2] + WORD_PIECES[:1], danger_share=1.0, harmless_share=1.0, declines=8)
+    fake = FakeGroq(scenarios())
+    monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: Teacher(cache, client=fake, **settings))
+    monkeypatch.setattr(gen, "load_tokenizer", lambda name: tiny_tokenizer)
+    assert gen.main(["--config", str(tmp_path / "sft_data.yaml")]) == 0
+    out = capsys.readouterr().out
+    assert "8 out-of-scope requests to decline" in out
+    assert "dangerous intentions: 6; harmless words: fire 3; declines: 8" in out
+    report = json.loads((tmp_path / "work" / "report_v1.json").read_text(encoding="utf-8"))
+    assert report["dangerous"] == 6 and report["harmless"] == {"fire": 3} and report["kinds"]["decline"] == 8
+    assert report["kept"] == 17 and report["planned"] == 17

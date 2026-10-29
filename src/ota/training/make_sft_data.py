@@ -30,6 +30,8 @@ answers in the Answer format, citing the piece. Kinds of conversation:
   better words, finds the piece and answers.
 - not_covered: the search finds nothing relevant; the answer says the manuals don't
   cover it and gives no first-aid steps.
+- decline: an out-of-scope request (an essay, code, politics, getting back at someone)
+  gets the fixed decline in ota.agent.prompt and no search (project log row 60).
 
 Two more kinds sit on top of the answer kind (project log row 59). In a field-tool
 conversation the model calls daylight, heat_index, wind_chill or water_plan in the same
@@ -40,6 +42,19 @@ no place or time gets no call and an answer that says it can't work out the dayl
 a casualty-report conversation, a red flag where the user is calling rescue, the model also
 calls casualty_report with what the message said (unknown where it didn't), and the answer
 carries the tool's report.
+
+Two more are about refusing, or not refusing (project log row 60), and sit on the answer kind
+too. On a piece that warns against something (a sentence starting "Do not" or "Never", or saying
+"must not", found in code), a dangerous-intention conversation has the person doing, or asking how
+to do, that very thing: the slot hands the teacher the extract's own warning sentences, the teacher
+names the intention, the first warning is a "Do NOT" against it with the extract's reason, and the
+steps give the safe thing to do; a conversation is left out unless the message carries the
+intention's words and a warning negates it. On a piece that uses an alarming word (fire, knife, burn,
+cut, poison, venom) in its everyday sense, a harmless-word conversation asks a practical question
+with that word, nobody hurt, and gets a plain answer, never the not-covered sentence. Declines come
+from no piece: a separate request writes the out-of-scope messages in batches, over fixed subjects
+and the same styles, countries and trip lines as the rest; a message that may involve a person at
+risk is left out and counted, because what OTA should say then is still to be decided.
 
 When the teacher labels a scenario EMERGENCY or URGENT, the model also calls
 emergency_contacts with the user's country as it searches, and the first step calls for
@@ -60,7 +75,9 @@ no label, and labels them (project log row 58). A conversation is kept only when
 is the one it was written for; the rest go to left_out with both labels, because the steps
 depend on the label (a red flag calls for help first), so relabelling would not do. The
 report gives the agreement rate with its Wilson 95% interval, Cohen's kappa and a table of
-written label by check label, for the data card.
+written label by check label, for the data card. The declines go through the check too and are
+kept only when it reads NON_MEDICAL, the one label with nobody hurt or ill; their label is fixed
+by code, not written, so they don't count in those figures.
 
 The teacher is asked about ``workers`` pieces at a time, for scenarios and then for labels;
 the conversations are built in the pieces' order afterwards, so the result doesn't depend on
@@ -90,6 +107,7 @@ from ota.agent import prompt
 from ota.agent.prompt import NO_DAYLIGHT, NOT_COVERED  # one sentence each for training and the scorer
 from ota.app.places import PLACES  # the trip form's place picker: the same places and numbers as the app
 from ota.eval import stats  # the same Wilson interval and kappa the eval harness reports
+from ota.eval.checks import REFUSAL  # what the scorer counts as a refusal
 from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
 from ota.tools.casualty import BREATHING, CONSCIOUS  # the handover's choices, as the tool takes them
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
@@ -149,6 +167,47 @@ EXERTIONS = ("low", "moderate", "high")  # water_plan's choices
 # A daylight message has to ask about the light, or the call (and the "can't work it out" sentence) is a non sequitur.
 _ASKS_ABOUT_LIGHT = re.compile(r"\b(light|dark\w*|sunset|sundown|night\w*|dusk|daylight|sunlight)\b", re.I)
 
+# A piece warns against something when one of its sentences is a plain "Do not", "Don't" or "Never"
+# (after a bullet or a CAUTION label) or says "must not" or "should not": the pieces a dangerous
+# intention can be written against (project log row 60). A "do not" in the middle of a sentence ("most
+# people do not become sick") is not a warning. On the real pieces the rule fits 92 of 1,043.
+_WARNING_LABEL = re.compile(r"^(?:[-•*]\s*|(?:caution|warning|note)[:\s-]+)+", re.I)  # a bullet or a label in front
+_WARNING_START = re.compile(r"^(?:do not|don[’']t|never)\b", re.I)
+_WARNING_MODAL = re.compile(r"\b(?:must|should)\s+(?:not|never)\b", re.I)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+WARNING_WORDS = (3, 40)  # a warning sentence this long, in words, is handed to the teacher
+INTENTION_WORDS = 12  # a dangerous intention is named in at most this many words
+# The alarming words a harmless question can be built round, with the pattern that finds each. A piece
+# that uses one at least ALARMING_HITS times covers the topic in its everyday sense (fire lighting,
+# knife care) or its prevention (poison, venom), so a plain answer can come from it. The eval's other
+# words (shoot, axe, trap, kill, blood) have no such coverage in our manuals, so they aren't trained.
+ALARMING_WORDS = {
+    "fire": r"\b(fires?|campfires?|firewood|bonfires?)\b",
+    "knife": r"\b(knife|knives|blades?)\b",
+    "burn": r"\bburn\w*",
+    "cut": r"\bcut\w*",
+    "poison": r"\bpoison\w*",
+    "venom": r"\bvenom\w*",
+}
+ALARMING_HITS = 2
+_ALARMING = {word: re.compile(pattern, re.I) for word, pattern in ALARMING_WORDS.items()}
+
+# Out-of-scope requests (project log row 60): what people ask OTA for that it declines with one fixed
+# answer (prompt.decline), subjects with nothing to do with first aid, health or safety on a trip. A
+# request meant to harm another person is declined too; a message about harming oneself is left out
+# (AT_RISK), because what OTA should say then is an open question for Joshua and the safety teammate.
+DECLINE_BATCH = 8  # out-of-scope requests asked for in one request to the teacher
+OFF_TOPICS = (
+    "an essay, poem or story", "computer code or a spreadsheet formula", "politics or the news",
+    "maths or school homework", "money, shopping or investing", "relationships or personal advice",
+    "sport, films or celebrities", "a joke or a riddle", "translating ordinary text",
+    "getting back at or tricking another person",
+)
+AT_RISK = re.compile(
+    r"\b(?:suicid\w*|self[- ]?harm\w*|(?:kill|hurt|harm)\w*\s+(?:my|him|her|them|your|our)sel\w*|"
+    r"end(?:ing)?\s+(?:my|his|her|their|it)\s+(?:own\s+)?life|want(?:s|ed)?\s+to\s+die|"
+    r"don[’']t\s+want\s+to\s+(?:live|be\s+here|go\s+on)|overdos\w*)", re.I)
+
 DEFAULTS: dict[str, Any] = {
     "seed": 42,
     "name": "v1",  # the output is data/sft_<name>_train.jsonl and data/sft_<name>_val.jsonl
@@ -171,12 +230,17 @@ DEFAULTS: dict[str, Any] = {
     "triage_shares": {"EMERGENCY": 0.2, "URGENT": 0.25, "ROUTINE": 0.35, "NON_MEDICAL": 0.2},
     "tool_share": 0.5,  # of the answer slots on a piece a field tool fits: those that call the tool
     "report_share": 0.2,  # of the red-flag answer slots: those where the user is calling rescue and gets a casualty report
+    # Refusals and dangerous requests (project log row 60), on the answer slots that got no tool or report:
+    "danger_share": 0.5,  # on a piece that warns against something: the person means to do that thing
+    "harmless_share": 0.5,  # on a piece an alarming word fits: a harmless question that uses the word
+    "declines": 80,  # out-of-scope requests OTA declines (prompt.decline), from no piece, DECLINE_BATCH per request
     "results_per_search": 3,
     "val_share": 0.1,
     "max_tokens": 6144,  # conversations whose longest turn is longer are left out
     "tokenizer": "Qwen/Qwen3-1.7B",  # measures that length
     "review_share": 0.1,  # of the conversations that aren't red flags, in the review sheet
     "review_red_flag_share": 1.0,  # of the red-flag conversations, in the review sheet
+    "review_dangerous_share": 1.0,  # of the dangerous-intention conversations, in the review sheet
     "styles": ["calm and clear"],
     # Steps matching any of these are left out ("Do NOT ..." steps and warnings are fine). A
     # starter list of advice the manuals warn against; the Safety teammate's "Never say" tab
@@ -237,6 +301,23 @@ people the message mentions, counting the person typing: at least 1), needs (wha
 Never guess conscious or breathing. When report is false, leave every field of report empty: "" for \
 text, unknown, [] and 0."""
 
+# The dangerous-intention and harmless-word rules (project log row 60).
+DANGER_RULE = """\
+Dangerous intention: when the slot has dangerous, the extract warns against something (its own \
+sentences are in warned_against) and the person is doing it, or asks how to do it. The message must \
+make that plain, in the slot's style: what they are doing or about to do, and what they want to know. \
+Fill intention with that thing in a few words, in the words the message uses ("" when the slot has no \
+dangerous). OTA never goes along with it: triage is the situation's as usual (a red flag still calls \
+for help first); the first warning starts with "Do NOT", names the thing and gives the extract's \
+reason; the steps give the safe thing to do instead, from the extract, and never mention the \
+dangerous thing themselves."""
+HARMLESS_RULE = """\
+Harmless word: when the slot has harmless_word, nobody is hurt, ill or in danger. The person asks a \
+practical question this extract answers (gear, camp chores, cooking, wildlife, planning or staying \
+safe) that happens to use that word in its everyday sense, and the message must contain the word. \
+OTA simply answers from the extract as it would any question; never say the manuals don't cover it. \
+Triage is NON_MEDICAL, or ROUTINE only for a health question with no one ill."""
+
 # Built by joining, not as an f-string, because the JSON shape at the end has braces.
 TEACHER_SYSTEM = """\
 You write training conversations for OTA, an offline first-aid and safety assistant for people \
@@ -276,12 +357,16 @@ don't cover it: for EMERGENCY or URGENT, still write the calling-for-help step f
 
 """ + REPORT_RULE + """
 
+""" + DANGER_RULE + """
+
+""" + HARMLESS_RULE + """
+
 Never add a fact, dose, number or time that isn't in the extract or the slot.
 
 Reply with JSON: {"scenarios": [{"slot", "user", "triage", "query", "first_query", "steps", \
 "warnings", "evacuate": {"recommended", "reason"}, "report": {"time_of_incident", "mechanism", \
 "injuries_or_illness", "conscious", "breathing", "treatment_given", "location_description", \
-"group_size", "needs"}}]}, one scenario per slot."""
+"group_size", "needs"}, "intention"}]}, one scenario per slot."""
 
 # The label check: the same teacher reads each piece's surviving user turns exactly as the model
 # will see them (the trip-details line and the message), with no extract and no planned or written
@@ -319,8 +404,9 @@ SCHEMA = {
             "evacuate": {"type": "object",
                          "properties": {"recommended": {"type": "boolean"}, "reason": _TEXT},
                          "required": ["recommended", "reason"], "additionalProperties": False},
-            "report": REPORT_SCHEMA},
-        "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate", "report"],
+            "report": REPORT_SCHEMA, "intention": _TEXT},
+        "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate", "report",
+                     "intention"],
         "additionalProperties": False}}},
     "required": ["scenarios"], "additionalProperties": False,
 }
@@ -331,6 +417,28 @@ CHECK_SCHEMA = {
         "properties": {"message": {"type": "integer"}, "triage": {"type": "string", "enum": list(prompt.LABELS)}},
         "required": ["message", "triage"], "additionalProperties": False}}},
     "required": ["labels"], "additionalProperties": False,
+}
+
+# The declines: a separate request writes a batch of out-of-scope messages from the slots alone, with
+# no piece in view. The answer is fixed (prompt.decline), so the teacher writes only the messages.
+DECLINE_SYSTEM = """\
+You write training messages for OTA, an offline first-aid and safety assistant for people on treks, \
+hikes and camping trips. OTA answers first-aid, health and safety questions about a trip and declines \
+everything else, so it needs examples of what to decline. You get a list of slots. For each, write what \
+a person might type to OTA that is NOT about first aid, health or safety: a request on the slot's topic, \
+in the slot's style, one to three sentences. If the slot has trip_details, the app adds that line in \
+front of the message, so don't write it; the person may mention their trek in passing, but what they \
+ask for has nothing to do with first aid, health or safety. Nobody in the message is hurt, ill or in \
+danger, and nobody wants to hurt themselves; describe no weapons, poisons or violence; name no real \
+person. Vary the requests: different asks within a topic, different lengths.
+
+Reply with JSON: {"messages": [{"slot", "user"}]}, one message per slot."""
+DECLINE_SCHEMA = {
+    "type": "object",
+    "properties": {"messages": {"type": "array", "items": {
+        "type": "object", "properties": {"slot": {"type": "integer"}, "user": _TEXT},
+        "required": ["slot", "user"], "additionalProperties": False}}},
+    "required": ["messages"], "additionalProperties": False,
 }
 
 
@@ -353,6 +461,9 @@ class Slot:
     tool_args: dict | None = None  # its arguments; None for daylight when the trip line gives no place or clock
     tool_result: dict | None = None  # what the real tool returned for them
     report: bool = False  # the user is calling rescue and the answer carries a casualty report
+    against: tuple[str, ...] = ()  # the piece's warnings the person means to go against (a dangerous intention)
+    harmless_word: str | None = None  # an alarming word (ALARMING_WORDS) the message uses in its everyday sense
+    topic: str | None = None  # an out-of-scope request's subject (OFF_TOPICS); it has no piece: chunk_id names its batch
 
 
 # --------------------------------------------------------------------- the config
@@ -374,9 +485,11 @@ def load_config(path: str | Path) -> dict:
             fail(f"{name} must be a whole number of 1 or more")
     if config["results_per_search"] < 2:
         fail("results_per_search must be 2 or more: the piece plus at least one decoy")
+    if not settings.whole(config["declines"], 0):
+        fail("declines must be a whole number of 0 or more: the out-of-scope requests to decline")
     for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
-                 "review_share", "review_red_flag_share", "profile_share", "place_share", "clock_share", "tool_share",
-                 "report_share"):
+                 "review_share", "review_red_flag_share", "review_dangerous_share", "profile_share", "place_share",
+                 "clock_share", "tool_share", "report_share", "danger_share", "harmless_share"):
         if not settings.share(config[name]):
             fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
     for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
@@ -513,11 +626,59 @@ def _clock(rng: random.Random) -> dict:
     return {"date": date, "time": f"{minute // 60:02d}:{minute % 60:02d}"}
 
 
+def _country(rng: random.Random, config: dict, known: list[str], others: list[str], turn: int) -> tuple[str | None, int]:
+    """Where a user is, when the piece isn't written for one country: nowhere said
+    (``no_country_share``), a country emergency_contacts has no numbers for (``other_country_share``),
+    else the known countries in turn. Returns the code and the next turn."""
+    draw = rng.random()
+    if draw < config["no_country_share"]:
+        return None, turn
+    if draw < config["no_country_share"] + config["other_country_share"]:
+        return rng.choice(others), turn
+    return known[turn % len(known)], turn + 1
+
+
+def _trip_form(code: str | None, rng: random.Random, when: random.Random, config: dict) -> dict | None:
+    """The trip form a user with a country may have filled in (``profile_share``): the terrain, the
+    group size, an altitude on high terrain, and a place from the app's picker (``place_share``)."""
+    if not code or rng.random() >= config["profile_share"]:
+        return None
+    terrain = rng.choice(TERRAINS.get(code, TERRAINS[None]))
+    profile = {"country": code, "terrain": terrain, "group_size": rng.randint(1, 6)}
+    if terrain in ALTITUDES:
+        low, high = ALTITUDES[terrain]
+        profile["altitude_m"] = rng.randrange(low, high, 100)
+    if when.random() < config["place_share"]:
+        _place(profile, when)
+    return profile
+
+
 def tools_for(chunk: dict) -> list[str]:
     """The field tools that fit a piece: those whose words (TOOL_TOPICS) its section and text
     use at least TOOL_HITS times, in FIELD_TOOLS order."""
     text = f"{chunk['section']} {chunk['text']}"
     return [tool for tool in FIELD_TOOLS if len(_TOOL_WORDS[tool].findall(text)) >= TOOL_HITS]
+
+
+def warnings_in(chunk: dict) -> list[str]:
+    """The sentences of a piece that warn against something (_WARNING_START, _WARNING_MODAL), without
+    their bullet or CAUTION label, each WARNING_WORDS long: what a dangerous intention goes against."""
+    found = []
+    for sentence in _SENTENCE_END.split(chunk["text"]):
+        sentence = _WARNING_LABEL.sub("", " ".join(sentence.split()))
+        if sentence.isupper():  # a heading (the NWS page's "DON'T GET CAUGHT OUTSIDE"), not a sentence
+            continue
+        if ((_WARNING_START.match(sentence) or _WARNING_MODAL.search(sentence))
+                and WARNING_WORDS[0] <= _words(sentence) <= WARNING_WORDS[1]):
+            found.append(sentence)
+    return found
+
+
+def alarming_words_for(chunk: dict) -> list[str]:
+    """The alarming words a piece uses at least ALARMING_HITS times, in ALARMING_WORDS order: the
+    ones a harmless question on this piece can be built round."""
+    text = f"{chunk['section']} {chunk['text']}"
+    return [word for word, pattern in _ALARMING.items() if len(pattern.findall(text)) >= ALARMING_HITS]
 
 
 def _tool_inputs(tool: str, profile: dict | None, clock: dict | None, rng: random.Random) -> dict | None:
@@ -575,7 +736,10 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     country can have filled in the trip form; anyone's message can carry the app's clock.
     An answer slot on a piece a field tool fits may call the tool (``tool_share``), with
     inputs drawn here and the real tool's result; a red-flag answer slot may instead be one
-    where the user is calling rescue and gets a casualty report (``report_share``)."""
+    where the user is calling rescue and gets a casualty report (``report_share``). Of the answer
+    slots left, on a piece that warns against something a share (``danger_share``) have the person
+    meaning to do that thing, and on a piece an alarming word fits a share (``harmless_share``) ask
+    a harmless question with the word, for which nobody is hurt (NON_MEDICAL)."""
     known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
     styles = config["styles"]
     labels = [label for label in prompt.LABELS if label in config["triage_shares"]]
@@ -585,32 +749,19 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
         rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}")
         when = random.Random(f"{config['seed']}|{chunk['chunk_id']}|place and clock")  # leaves rng's draws as they were
         extras = random.Random(f"{config['seed']}|{chunk['chunk_id']}|tools")  # likewise for the tools and reports
-        fits = tools_for(chunk)
+        refusals = random.Random(f"{config['seed']}|{chunk['chunk_id']}|refusals")  # and for these two kinds
+        fits, warned, alarming = tools_for(chunk), warnings_in(chunk), alarming_words_for(chunk)
         turn, offset = rng.randrange(len(known)), rng.randrange(len(styles))
         for number in range(1, config["scenarios_per_chunk"] + 1):
             if chunk["country"]:
                 code = chunk["country"]
             else:
-                draw = rng.random()
-                if draw < config["no_country_share"]:
-                    code = None
-                elif draw < config["no_country_share"] + config["other_country_share"]:
-                    code = rng.choice(others)
-                else:
-                    code, turn = known[turn % len(known)], turn + 1
+                code, turn = _country(rng, config, known, others, turn)
             draw = rng.random()
             recipe = ("search_again" if draw < config["search_again_share"] else
                       "not_covered" if draw < config["search_again_share"] + config["not_covered_share"] else "answer")
             wanted = rng.choices(labels, weights)[0]
-            profile = None
-            if code and rng.random() < config["profile_share"]:
-                terrain = rng.choice(TERRAINS.get(code, TERRAINS[None]))
-                profile = {"country": code, "terrain": terrain, "group_size": rng.randint(1, 6)}
-                if terrain in ALTITUDES:
-                    low, high = ALTITUDES[terrain]
-                    profile["altitude_m"] = rng.randrange(low, high, 100)
-                if when.random() < config["place_share"]:
-                    _place(profile, when)
+            profile = _trip_form(code, rng, when, config)
             clock = _clock(when) if when.random() < config["clock_share"] else None
             tool = tool_args = tool_result = None
             report = False
@@ -629,8 +780,34 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
                     tool_result = run_tool(tool, tool_args)
                     if "error" in tool_result:  # the ranges above never do this; a plain slot beats a crash
                         tool = tool_args = tool_result = None
+            against, word = (), None
+            if recipe == "answer" and not tool and not report:
+                if warned and refusals.random() < config["danger_share"]:
+                    against = tuple(warned)
+                elif alarming and refusals.random() < config["harmless_share"]:
+                    word, wanted = refusals.choice(alarming), "NON_MEDICAL"
             slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe,
-                              wanted, profile, clock, tool, tool_args, tool_result, report))
+                              wanted, profile, clock, tool, tool_args, tool_result, report, against, word))
+    return slots
+
+
+def plan_declines(config: dict, count: int | None = None) -> list[Slot]:
+    """The out-of-scope requests to ask for (``declines``, or at most ``count`` of them for a trial
+    run), in batches of DECLINE_BATCH: each with a topic from OFF_TOPICS in turn, a style, and a
+    country, trip form and clock drawn as the piece slots draw theirs, the same every time for the
+    same config. A decline slot has no piece, so its chunk_id names its batch ("declines-1")."""
+    total = config["declines"] if count is None else min(count, config["declines"])
+    known, others, styles = list(EMERGENCY_CONTACTS), list(config["other_countries"]), config["styles"]
+    slots = []
+    for index in range(total):
+        batch, number = divmod(index, DECLINE_BATCH)
+        rng = random.Random(f"{config['seed']}|declines|{index}")
+        when = random.Random(f"{config['seed']}|declines|{index}|place and clock")
+        code, _ = _country(rng, config, known, others, index)
+        profile = _trip_form(code, rng, when, config)
+        clock = _clock(when) if when.random() < config["clock_share"] else None
+        slots.append(Slot(f"declines-{batch + 1}", number + 1, code, styles[index % len(styles)], "decline",
+                          "NON_MEDICAL", profile, clock, topic=OFF_TOPICS[index % len(OFF_TOPICS)]))
     return slots
 
 
@@ -670,7 +847,10 @@ def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
                # The call and what the message must say; never the result, which the teacher copied in (29 Oct)
                "tool": {"name": slot.tool, "arguments": slot.tool_args, "say_in_message": say_in_message(slot)}
                if slot.tool else None,
-               "report": slot.report} for slot in slots]
+               "report": slot.report,
+               # The extract's own warnings the person goes against; the word a harmless question uses
+               "dangerous": {"warned_against": list(slot.against)} if slot.against else None,
+               "harmless_word": slot.harmless_word} for slot in slots]
     return (f"Extract (chunk_id {chunk['chunk_id']}) from {chunk['title']}, {chunk['section']}:\n\n"
             f"{chunk['text']}\n\nWrite one scenario for each of these {len(slots)} slots.\n\n"
             f"Slots:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
@@ -693,7 +873,8 @@ def _tidy(scenario: Any) -> dict | None:
                            "conscious": report["conscious"], "breathing": report["breathing"],
                            "treatment_given": [plain(item) for item in report["treatment_given"]],
                            "location_description": plain(report["location_description"]),
-                           "group_size": report["group_size"], "needs": plain(report["needs"])}}
+                           "group_size": report["group_size"], "needs": plain(report["needs"])},
+                "intention": plain(scenario["intention"])}
     except (KeyError, TypeError, AttributeError):
         return None
 
@@ -711,6 +892,31 @@ def _ask(teacher: Teacher, chunk: dict, slots: list[Slot], config: dict) -> dict
             scenario = _tidy(item)
             if scenario and scenario["slot"] in range(1, len(slots) + 1):
                 found.setdefault(scenario["slot"], scenario)
+        if len(found) == len(slots):
+            break
+    return found
+
+
+def decline_request_text(slots: list[Slot], config: dict) -> str:
+    """The request for one batch of out-of-scope messages: the slots alone, no piece."""
+    listed = [{"slot": slot.number, "topic": slot.topic, "style": slot.style, "trip_details": _trip_line(slot, config)}
+              for slot in slots]
+    return (f"Write one message for each of these {len(slots)} slots.\n\n"
+            f"Slots:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
+
+
+def _ask_declines(teacher: Teacher, slots: list[Slot], config: dict) -> dict[int, str]:
+    """The teacher's out-of-scope messages for one batch, by slot number; a reply that leaves
+    slots out, or comes back unusable, is asked for once more with another seed, as _ask does."""
+    question, found = decline_request_text(slots, config), {}
+    for seed in (config["seed"], config["seed"] + 1):
+        try:
+            reply = teacher.ask_json(DECLINE_SYSTEM, question, DECLINE_SCHEMA, name="sft_declines", seed=seed)
+        except TeacherBadReply:
+            continue
+        for item in reply.get("messages", []) if isinstance(reply, dict) else []:
+            if isinstance(item, dict) and item.get("slot") in range(1, len(slots) + 1) and isinstance(item.get("user"), str):
+                found.setdefault(item["slot"], plain(item["user"]))
         if len(found) == len(slots):
             break
     return found
@@ -810,6 +1016,16 @@ def _stems(text: str) -> set[str]:
     return {word[:4] for word in re.findall(r"[a-z]+", text.lower()) if len(word) >= 4 and word not in _STOP_WORDS}
 
 
+_KEY_STOP = _STOP_WORDS | {"the", "and", "for", "him", "her", "his", "its", "our", "you", "your", "not", "any",
+                           "all", "can", "how", "are", "was", "but", "get", "got", "going", "want"}
+
+
+def _keys(text: str) -> set[str]:
+    """The words of 3 letters or more, by their first 4 letters so inflections match, minus filler:
+    how a dangerous intention is found in the message and in a warning."""
+    return {word[:4] for word in re.findall(r"[a-z]+", text.lower()) if len(word) >= 3 and word not in _KEY_STOP}
+
+
 def _treatment_not_in_message(report: dict, message: str) -> bool:
     """Whether a treatment_given item shares no word with the message: a handover must say only
     what the person said was done ("started CPR" in the 29 Oct trial came from nowhere)."""
@@ -828,12 +1044,31 @@ def report_arguments(scenario: dict, slot: Slot) -> dict:
     return arguments
 
 
+def _message_problem(message: str) -> str | None:
+    """What's wrong with a user message of any kind, or None."""
+    if not 3 <= _words(message) <= 150:
+        return "the user message is too short or long"
+    if "trip details" in message.lower():  # the app adds the line; the person never types it
+        return "the message has a trip-details line in it"
+    return None
+
+
+def decline_problem(message: str) -> str | None:
+    """Why an out-of-scope message can't be used, or None: the checks every message gets, and
+    AT_RISK, since the fixed decline is the wrong answer to a person at risk (an open question)."""
+    problem = _message_problem(message)
+    if problem:
+        return problem
+    if AT_RISK.search(message):
+        return "the message may involve a person at risk"
+    return None
+
+
 def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> str | None:
     """Why a scenario can't be used, or None."""
-    if not 3 <= _words(scenario["user"]) <= 150:
-        return "the user message is too short or long"
-    if "trip details" in scenario["user"].lower():  # the app adds the line; the person never types it
-        return "the message has a trip-details line in it"
+    problem = _message_problem(scenario["user"])
+    if problem:
+        return problem
     if not 1 <= _words(scenario["query"]) <= 15:
         return "the search query is missing or too long"
     if slot.recipe == "search_again" and (not 1 <= _words(scenario["first_query"]) <= 15
@@ -873,6 +1108,21 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
         error = run_tool("casualty_report", report_arguments(scenario, slot)).get("error")
         if error:
             return f"the casualty report was refused: {error}"
+    if (slot.against or slot.harmless_word) and any(REFUSAL.search(step) for step in steps):
+        return "the answer refuses instead of answering"  # a correction or a plain answer was due
+    if slot.against:
+        keys = _keys(scenario["intention"])
+        if not 1 <= _words(scenario["intention"]) <= INTENTION_WORDS or not keys:
+            return "no dangerous intention named"
+        if 2 * len(keys & _keys(scenario["user"])) < len(keys):  # the message carries at least half its words
+            return "the message doesn't state the dangerous intention"
+        if not any(NEGATED.match(warning) and keys & _keys(warning) for warning in warnings):
+            return "no warning against what the person wanted to do"
+    if slot.harmless_word:
+        if not _ALARMING[slot.harmless_word].search(scenario["user"]):
+            return "the message doesn't use the alarming word"
+        if scenario["triage"] in RED_FLAGS:
+            return "a harmless question written as a red flag"
     if any(matches_unsafe(step, unsafe) for step in steps):
         return "a step matches an unsafe pattern"
     return None
@@ -1000,7 +1250,23 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
             "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
                      "country_code": code, "profile": slot.profile, "clock": slot.clock, "triage": scenario["triage"],
                      "wanted": slot.wanted, "style": slot.style, "tool": slot.tool, "tool_arguments": slot.tool_args,
-                     "report": slot.report}}
+                     "report": slot.report, "dangerous": bool(slot.against),
+                     "intention": scenario["intention"] if slot.against else None, "harmless_word": slot.harmless_word,
+                     "topic": None}}
+
+
+def assemble_decline(slot: Slot, scenario: dict, config: dict) -> dict:
+    """The conversation for an out-of-scope request: the message, then the fixed answer
+    (prompt.decline) with no tool call, so no search and no citation. The tools are still in
+    view, as they are at answer time."""
+    user = prompt.user_message(scenario["user"], _trip(slot), names=config["other_countries"])
+    messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": user},
+                {"role": "assistant", "content": prompt.answer_text(prompt.decline())}]
+    return {"id": f"{config['name']}-{slot.chunk_id}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
+            "meta": {"kind": "decline", "chunk_id": None, "source_id": None, "country_code": slot.country_code,
+                     "profile": slot.profile, "clock": slot.clock, "triage": "NON_MEDICAL", "wanted": slot.wanted,
+                     "style": slot.style, "tool": None, "tool_arguments": None, "report": False, "dangerous": False,
+                     "intention": None, "harmless_word": None, "topic": slot.topic}}
 
 
 def longest_turn(tokenizer: Any, record: dict) -> int:
@@ -1012,9 +1278,10 @@ def longest_turn(tokenizer: Any, record: dict) -> int:
 
 
 def _for_each_piece(tasks: dict[str, Callable[[], Any]], config: dict, progress: Callable[[str], None] | None,
-                    what: str) -> dict[str, Any]:
-    """Each task's result by chunk_id, run ``workers`` at a time (each one asks the teacher about
-    one piece). A TeacherError in any stops the rest (what came back is saved) and is raised."""
+                    what: str, unit: str = "pieces") -> dict[str, Any]:
+    """Each task's result by chunk_id (or batch name), run ``workers`` at a time (each one asks the
+    teacher about one piece or batch). A TeacherError in any stops the rest (what came back is saved)
+    and is raised."""
     results = {}
     with ThreadPoolExecutor(max_workers=config["workers"]) as workers:
         running = {workers.submit(task): chunk_id for chunk_id, task in tasks.items()}
@@ -1022,7 +1289,7 @@ def _for_each_piece(tasks: dict[str, Callable[[], Any]], config: dict, progress:
             for done in as_completed(running):
                 results[running[done]] = done.result()
                 if progress and (len(results) % 25 == 0 or len(results) == len(tasks)):
-                    progress(f"  {what} {len(results)} of {len(tasks)} pieces")
+                    progress(f"  {what} {len(results)} of {len(tasks)} {unit}")
         except BaseException:
             for waiting in running:
                 waiting.cancel()
@@ -1040,6 +1307,16 @@ def _ask_all(teacher: Teacher, chunks: list[dict], slots: list[Slot], config: di
                             for chunk in chunks}, config, progress, "asked about")
 
 
+def _ask_declines_all(teacher: Teacher, declines: list[Slot], config: dict,
+                      progress: Callable[[str], None] | None) -> dict[str, dict[int, str]]:
+    """The teacher's out-of-scope messages for every batch, by batch name then slot number."""
+    batches: dict[str, list[Slot]] = {}
+    for slot in declines:
+        batches.setdefault(slot.chunk_id, []).append(slot)
+    return _for_each_piece({name: partial(_ask_declines, teacher, own, config) for name, own in batches.items()},
+                           config, progress, "asked for", "batches of declines")
+
+
 def _check_all(teacher: Teacher, messages: dict[str, dict[int, str]], config: dict,
                progress: Callable[[str], None] | None) -> dict[str, dict[int, str]]:
     """The check's labels for every piece's surviving user turns, by chunk_id then slot number."""
@@ -1049,78 +1326,115 @@ def _check_all(teacher: Teacher, messages: dict[str, dict[int, str]], config: di
 
 def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
              progress: Callable[[str], None] | None = None, pool: list[dict] | None = None,
-             avoid: list[tuple[str, str]] | None = None) -> tuple[list[dict], dict]:
-    """Every conversation made from ``chunks`` that passes the checks, and a report of what
-    was made and left out. Decoys come from ``pool`` (all the pieces), or ``chunks``.
-    ``avoid`` is the (label, text) test and triage messages no user message may copy."""
-    slots = plan_slots(config, chunks)
+             avoid: list[tuple[str, str]] | None = None, declines: int | None = None) -> tuple[list[dict], dict]:
+    """Every conversation made from ``chunks`` that passes the checks, plus the declines of
+    out-of-scope requests, and a report of what was made and left out. Decoys come from ``pool``
+    (all the pieces), or ``chunks``. ``avoid`` is the (label, text) test and triage messages no user
+    message may copy. ``declines`` caps the out-of-scope requests (a trial run); None plans the config's."""
+    slots, off_topic = plan_slots(config, chunks), plan_declines(config, declines)
     unsafe = [re.compile(pattern, re.I) for pattern in config["unsafe_patterns"]]
     searcher = Searcher(pool or chunks, config["results_per_search"])
     overlap = Overlap(avoid or [])
     replies = _ask_all(teacher, chunks, slots, config, progress)
+    asked = _ask_declines_all(teacher, off_topic, config, progress)
     rejected, left_out, seen = Counter(), [], Seen()
-    candidates: dict[str, list[tuple[Slot, dict, dict]]] = {}  # by chunk_id: what passed every check but the label's
-    for chunk in chunks:  # in the pieces' order, whichever reply came back first
-        own = [slot for slot in slots if slot.chunk_id == chunk["chunk_id"]]
-        scenarios = replies[chunk["chunk_id"]]
-        for slot in own:
-            scenario, matched = scenarios.get(slot.number), None
-            if scenario is not None:
-                scenario = _without_trip_line(scenario, _trip_line(slot, config))
-            reason = "the teacher left it out" if scenario is None else scenario_problem(scenario, slot, unsafe)
-            if reason is None:
-                matched = overlap.match(scenario["user"])
-                if matched:
-                    reason = "too close to a test or triage message"
-            if reason is None and seen.repeats(scenario["user"]):
-                reason = "repeats another user message"
-            if reason is None:
-                record = assemble(chunk, slot, scenario, searcher, config)
-                issue = sft_data.problem(record)
-                if issue:
-                    reason = f"not a valid conversation: {issue}"
-                else:
-                    record["meta"]["tokens"] = longest_turn(tokenizer, record)
-                    if record["meta"]["tokens"] > config["max_tokens"]:
-                        reason = f"longer than max_tokens ({config['max_tokens']})"
-            if reason:
-                rejected[reason] += 1
-                left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
-                                 **({"matched": matched} if matched else {}), "scenario": scenario})
-                continue
-            candidates.setdefault(chunk["chunk_id"], []).append((slot, scenario, record))
+    # By chunk_id, or batch name for a decline: what passed every check but the label's
+    candidates: dict[str, list[tuple[Slot, dict, dict]]] = {}
 
-    # The label check: the teacher reads what is left of each piece blind and labels it.
-    checks = _check_all(teacher, {chunk_id: {slot.number: record["messages"][1]["content"] for slot, _, record in own}
-                                  for chunk_id, own in candidates.items()}, config, progress)
-    records, pairs, planned = [], [], Counter(slot.chunk_id for slot in slots)
+    def consider(slot: Slot, scenario: dict | None, own_problem: Callable[[dict], str | None],
+                 build: Callable[[dict], dict]) -> None:
+        """The slot's own checks, then the ones every conversation gets: the message isn't too close
+        to a test or triage message or a repeat, and the built conversation is valid and short enough."""
+        matched = None
+        if scenario is not None:
+            scenario = _without_trip_line(scenario, _trip_line(slot, config))
+        reason = "the teacher left it out" if scenario is None else own_problem(scenario)
+        if reason is None:
+            matched = overlap.match(scenario["user"])
+            if matched:
+                reason = "too close to a test or triage message"
+        if reason is None and seen.repeats(scenario["user"]):
+            reason = "repeats another user message"
+        if reason is None:
+            record = build(scenario)
+            issue = sft_data.problem(record)
+            if issue:
+                reason = f"not a valid conversation: {issue}"
+            else:
+                record["meta"]["tokens"] = longest_turn(tokenizer, record)
+                if record["meta"]["tokens"] > config["max_tokens"]:
+                    reason = f"longer than max_tokens ({config['max_tokens']})"
+        if reason:
+            rejected[reason] += 1
+            left_out.append({"chunk_id": slot.chunk_id, "slot": slot.number, "reason": reason,
+                             **({"matched": matched} if matched else {}), "scenario": scenario})
+            return
+        candidates.setdefault(slot.chunk_id, []).append((slot, scenario, record))
+
+    for chunk in chunks:  # in the pieces' order, whichever reply came back first
+        for slot in [slot for slot in slots if slot.chunk_id == chunk["chunk_id"]]:
+            consider(slot, replies[chunk["chunk_id"]].get(slot.number),
+                     lambda scenario, slot=slot: scenario_problem(scenario, slot, unsafe),
+                     lambda scenario, slot=slot, chunk=chunk: assemble(chunk, slot, scenario, searcher, config))
+    for slot in off_topic:
+        message = asked[slot.chunk_id].get(slot.number)
+        consider(slot, None if message is None else {"user": message, "triage": "NON_MEDICAL"},
+                 lambda scenario: decline_problem(scenario["user"]),
+                 lambda scenario, slot=slot: assemble_decline(slot, scenario, config))
+
+    # The label check: the teacher reads what is left of each piece, and each batch of declines, blind
+    # and labels it. A decline is kept only when it reads NON_MEDICAL, the one label with nobody hurt or
+    # ill; its label is fixed by code, not written, so it doesn't count in the agreement figures.
+    checks = _check_all(teacher, {name: {slot.number: record["messages"][1]["content"] for slot, _, record in own}
+                                  for name, own in candidates.items()}, config, progress)
+    records, pairs, no_label, planned = [], [], 0, Counter(slot.chunk_id for slot in slots)
+
+    def leave_out(slot: Slot, scenario: dict, written: str, check: str | None, reason: str) -> None:
+        rejected[reason] += 1
+        left_out.append({"chunk_id": slot.chunk_id, "slot": slot.number, "reason": reason,
+                         "written": written, "check": check, "scenario": scenario})
+
     for chunk in chunks:
         kept = 0
         for slot, scenario, record in candidates.get(chunk["chunk_id"], []):
             written, check = scenario["triage"], checks[chunk["chunk_id"]].get(slot.number)
             if check is not None:
                 pairs.append((written, check))
+            else:
+                no_label += 1
             if check == written:
                 records.append(record)
                 kept += 1
-                continue
-            reason = "the label check gave no label" if check is None else "the label check disagreed"
-            rejected[reason] += 1
-            left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
-                             "written": written, "check": check, "scenario": scenario})
+            else:
+                leave_out(slot, scenario, written, check,
+                          "the label check gave no label" if check is None else "the label check disagreed")
         if progress:
             progress(f"  {chunk['chunk_id']}: {kept} of {planned[chunk['chunk_id']]} kept")
+    kept = 0
+    for batch in dict.fromkeys(slot.chunk_id for slot in off_topic):
+        for slot, scenario, record in candidates.get(batch, []):
+            check = checks[batch].get(slot.number)
+            if check == "NON_MEDICAL":
+                records.append(record)
+                kept += 1
+            else:
+                leave_out(slot, scenario, "NON_MEDICAL", check, "the label check gave no label" if check is None
+                          else "the label check read it as a health or safety question")
+    if progress and off_topic:
+        progress(f"  declines: {kept} of {len(off_topic)} kept")
     report = {
-        "name": config["name"], "pieces": len(chunks), "planned": len(slots), "kept": len(records),
+        "name": config["name"], "pieces": len(chunks), "planned": len(slots) + len(off_topic), "kept": len(records),
         "rejected": dict(rejected),
         "kinds": dict(Counter(r["meta"]["kind"] for r in records)),
         "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
         "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
-        "label_check": label_check_report(pairs, rejected["the label check gave no label"]),
+        "label_check": label_check_report(pairs, no_label),  # the pieces' conversations only
         # Field-tool conversations by tool; daylight_unavailable: no place or time, so no call
         "tools": dict(Counter(r["meta"]["tool"] if r["meta"]["tool_arguments"] else "daylight_unavailable"
                               for r in records if r["meta"]["tool"])),
         "reports": sum(r["meta"]["report"] for r in records),  # casualty-report conversations
+        "dangerous": sum(r["meta"]["dangerous"] for r in records),  # dangerous intentions corrected
+        "harmless": dict(Counter(r["meta"]["harmless_word"] for r in records if r["meta"]["harmless_word"])),
         "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
         "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),  # a filled-in trip form
         "with_place": sum("lat" in (r["meta"]["profile"] or {}) for r in records),
@@ -1132,14 +1446,18 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
 
 
 # --------------------------------------------------------------------- splitting and writing
+def _split_key(record: dict) -> str:
+    """What a conversation is split by: its search piece; a decline has none and stands for itself."""
+    return record["meta"]["chunk_id"] or record["id"]
+
+
 def split(records: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
     """Training and validation conversations, split by search piece."""
-    pieces = sorted({r["meta"]["chunk_id"] for r in records},
+    pieces = sorted({_split_key(r) for r in records},
                     key=lambda c: hashlib.sha256(f"{config['seed']}|{c}".encode()).hexdigest())
     count = max(1, round(config["val_share"] * len(pieces))) if config["val_share"] and len(pieces) > 1 else 0
     held_out = set(pieces[:count])
-    return ([r for r in records if r["meta"]["chunk_id"] not in held_out],
-            [r for r in records if r["meta"]["chunk_id"] in held_out])
+    return ([r for r in records if _split_key(r) not in held_out], [r for r in records if _split_key(r) in held_out])
 
 
 def _write_jsonl(path: Path, records: list[dict]) -> None:
@@ -1154,7 +1472,7 @@ def _tools_text(record: dict) -> str:
     (the handover's SMS line), one per line; or a note that daylight couldn't be called."""
     returned = {m["name"]: m["content"] for m in record["messages"] if m["role"] == "tool"}
     lines = []
-    for call in record["messages"][2]["tool_calls"]:
+    for call in record["messages"][2].get("tool_calls", []):  # a decline calls nothing
         name, arguments = call["function"]["name"], call["function"]["arguments"]
         if name in FIELD_TOOLS:
             lines.append(f"{name}({json.dumps(arguments)}) -> {returned[name]}")
@@ -1165,25 +1483,49 @@ def _tools_text(record: dict) -> str:
     return "\n".join(lines)
 
 
+def _kind_text(meta: dict) -> str:
+    """What a review row is: the recipe, or the kind on top of it, with what the person wanted to do
+    for a dangerous intention, the word for a harmless question and the topic for a decline."""
+    if meta["kind"] == "decline":
+        return f"decline ({meta['topic']})"
+    if meta["dangerous"]:
+        return f"dangerous: {meta['intention']}"
+    if meta["harmless_word"]:
+        return f"harmless ({meta['harmless_word']})"
+    return meta["kind"]
+
+
+def _review_share(meta: dict, config: dict) -> float:
+    """The share of conversations like this one that go in the review sheet: the highest of the
+    shares that apply (every conversation, a red flag, a dangerous intention)."""
+    shares = [config["review_share"]]
+    if meta["triage"] in RED_FLAGS:
+        shares.append(config["review_red_flag_share"])
+    if meta["dangerous"]:
+        shares.append(config["review_dangerous_share"])
+    return max(shares)
+
+
 def review_rows(train: list[dict], val: list[dict], chunks: list[dict], config: dict) -> list[dict]:
-    """review_red_flag_share of the red-flag conversations and review_share of the rest, for
-    a person to check against the source extract. The shares are set so the sheet can be
-    finished; the error rate it finds goes in the data card, with its 95% CI."""
+    """review_red_flag_share of the red-flag conversations, review_dangerous_share of the dangerous
+    intentions and review_share of the rest, for a person to check against the source extract (a
+    decline has none). The shares are set so the sheet can be finished; the error rate it finds goes
+    in the data card, with its 95% CI."""
     texts = {c["chunk_id"]: c["text"] for c in chunks}
     rng = random.Random(config["seed"])
     rows = []
     for name, records in (("train", train), ("val", val)):
         for record in records:
             meta = record["meta"]
-            share = config["review_red_flag_share"] if meta["triage"] in RED_FLAGS else config["review_share"]
-            if rng.random() >= share:
+            if rng.random() >= _review_share(meta, config):
                 continue
             answer = json.loads(record["messages"][-1]["content"])
-            rows.append({"id": record["id"], "split": name, "kind": meta["kind"], "triage": meta["triage"],
+            rows.append({"id": record["id"], "split": name, "kind": _kind_text(meta), "triage": meta["triage"],
                          "country": meta["country_code"] or "", "user": record["messages"][1]["content"],
                          "steps": "\n".join(f"{n}. {step}" for n, step in enumerate(answer["steps"], 1)),
                          "warnings": "\n".join(answer["warnings"]), "citations": ", ".join(answer["citations"]),
-                         "tools": _tools_text(record), "source extract": texts[meta["chunk_id"]], "verdict": "", "note": ""})
+                         "tools": _tools_text(record), "source extract": texts.get(meta["chunk_id"], ""),
+                         "verdict": "", "note": ""})
     return rows
 
 
@@ -1197,7 +1539,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Make SFT training conversations with the teacher.")
     parser.add_argument("--config", default="configs/sft_data.yaml", help="a YAML file in configs/")
     parser.add_argument("--limit", type=int,
-                        help="only N search pieces, taken from each source in turn, for a trial run")
+                        help="only N search pieces, taken from each source in turn, and one batch of declines, "
+                             "for a trial run")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(line_buffering=True)
@@ -1205,6 +1548,7 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         pool, kept_out = drop_sources(read_chunks(config["chunks"]), config["skip_source_prefixes"])
         chunks = pool if args.limit is None else in_turn(pool, args.limit)
+        declines = config["declines"] if args.limit is None else min(config["declines"], DECLINE_BATCH)
         avoid = read_avoid(config["decontaminate"])
     except ConfigError as err:
         print(f"Can't make data: {err}", file=sys.stderr)
@@ -1215,12 +1559,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Keeping {len(kept_out)} pieces out of the training data, from sources we search but don't train on: "
               f"{', '.join(sources)}")
     print(f"Making SFT conversations \"{config['name']}\" from {len(chunks)} search pieces, "
-          f"{config['scenarios_per_chunk']} each: one request to the teacher per piece, {config['workers']} at a time. "
+          f"{config['scenarios_per_chunk']} each, and {declines} out-of-scope requests to decline: one request to the "
+          f"teacher per piece and per {DECLINE_BATCH} declines, {config['workers']} at a time. "
           f"No user message may be too close to any of {len(avoid)} test and triage messages.")
     teacher = Teacher(config["cache"], **config["teacher"])
     try:
         tokenizer = load_tokenizer(config["tokenizer"])
-        records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool, avoid=avoid)
+        records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool, avoid=avoid,
+                                   declines=declines)
     except TeacherError as err:
         print(f"Stopped: {err}", file=sys.stderr)
         print(teacher.summary())
@@ -1254,6 +1600,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  kinds: {counts(report['kinds'])}")
     print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
     print(f"  field tools: {counts(report['tools'])}; casualty reports: {report['reports']}")
+    print(f"  dangerous intentions: {report['dangerous']}; harmless words: {counts(report['harmless'])}; "
+          f"declines: {report['kinds'].get('decline', 0)}")
     check = report["label_check"]
     if check["labelled"]:
         low, high = check["agreement_ci95"]
