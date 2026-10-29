@@ -1,0 +1,13 @@
+# The assistant (Joshua)
+
+The prompt, the model backends and the loop that answers one question. The shared formats are in [docs/INTERFACES.md](../../../docs/INTERFACES.md).
+
+| File | What it does |
+|---|---|
+| `prompt.py` | The tool table, the system prompts and the trip-details line. Three styles: `plain` (B0), `tuned` (the one the model is trained on) and `tuned-fewshot` (B1: the tuned prompt plus one worked example on IFRC's burns steps) |
+| `backends.py` | One model turn at a time: Qwen3 through transformers on the cluster, through Ollama on the laptop, or a scripted stand-in for tests |
+| `loop.py` | Asks for a turn, runs the tool calls through `ota.tools.registry`, adds the replies, and stops at the answer or when the step or search budget is used up |
+
+The prompt file is the one the training data is made with, so a change to it changes what the model is trained on.
+
+The app's `ui.py` still imports the demo assistant. It swaps to this loop on Thu 5 Nov, when everything is wired together for the Wi-Fi-off test.

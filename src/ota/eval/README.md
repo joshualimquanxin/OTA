@@ -1,6 +1,6 @@
 # Eval harness (Joshua)
 
-How we measure the assistant: the questions it is tested on, the checks on every answer, and the numbers with their 95% intervals that go into the report. This is step 1 of 5: scoring a finished run. Generating the answers comes next. The formats everything else reads are in [docs/INTERFACES.md](../../../docs/INTERFACES.md); the plan behind the numbers is `06_Experiment_and_Eval_Plan.md` in the console repo.
+How we measure the assistant: the questions it is tested on, the checks on every answer, and the numbers with their 95% intervals that go into the report. This is step 2 of 5: scoring a finished run, and now generating the answers that get scored. The formats everything else reads are in [docs/INTERFACES.md](../../../docs/INTERFACES.md); the plan behind the numbers is `06_Experiment_and_Eval_Plan.md` in the console repo.
 
 ## What is here
 
@@ -15,6 +15,9 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `score.py` | Scores a run folder into `metrics.json`: rates and means with intervals, the paired comparison with a baseline, pooled escalation recall, the pre-registered verdict; it is also the command | Done |
 | `table.py` | Lays several `metrics.json` files side by side as the report's results table | Done |
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
+| `variants.py` | Reads `configs/eval_models.yaml`: one variant name is the whole recipe (model, adapter, prompt style, budgets). Says in one sentence what is not built yet | Done |
+| `harness.py` | Answers an eval set with one variant and writes the run folder; it is the command the console's eval job runs | Done |
+| `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` (reading the filled sheets back) is not built yet | Done (`score` not yet) |
 
 ## Draft the questions
 
@@ -72,6 +75,56 @@ python -m ota.eval.score --table results/runs/<run1> results/runs/<run2>
 
 One row per run, one column per metric, each cell `value [low, high]`: rates as percentages, means with two decimals, a dash where a metric was not measured. The columns for each experiment are in `keys.py`; an experiment it doesn't know gets every metric the first run has. The judge's columns say `judge not validated` until the judge-check run (a folder `*_j_*` next to the runs, with `"passed": true` in its `metrics.json`) exists.
 
+## Generate answers
+
+On the laptop, with Ollama running and `qwen3:1.7b` pulled (the stand-in variant `dev-b1` is the tuned prompt plus the worked example):
+
+```powershell
+python -m ota.eval.harness --eval-set data/eval/smoke.jsonl --model dev-b1 --limit 2
+```
+
+On the cluster the console's eval job runs, from `~/ota`:
+
+```
+python3 -m ota.eval.harness --eval-set data/eval/<set>.jsonl --model <variant> --generate-only
+```
+
+The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (routing, the guardrail layers, the Groq backend, sampling) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
+
+Other flags: `--limit N` answers the first N items, `--items a,b` answers only those ids, `--resume never` always starts a new folder, `--runs-dir` and `--models` change where run folders and the variants file are. Without `--generate-only` the run is scored at the end, which is the handy way on the laptop.
+
+The answers go to `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
+
+- `config.yaml` and `env.txt`: the recipe, the machine, and the sha256 of the eval set and the pieces file.
+- `outputs.jsonl`: one line per question. `truncated` is true when Ollama's prompt filled `num_ctx`.
+- `traces.jsonl`: one line per tool call.
+- `conversations.jsonl`: the whole conversation of each question, tool results included.
+- `generation_done.json`: written last, once every question is answered.
+
+Each file is flushed after every question. If the cluster pauses the job, "Run again" continues the same folder and answers only the questions with no line yet; `env.txt` gets a `resume_1:` line. A line cut off by the pause stays as one bad line, which the scorer skips, and its question is answered again. A finished run is never continued: the same command makes a new folder. The run's `search_manuals` searches the same pieces file the citations are looked up in (`data/processed/chunks_400.jsonl`, else `data/chunks_400.jsonl`), so uploading the file into `data/` through the console is enough on the cluster.
+
+What to look for: one line per question, like `1/2 smoke-0001: URGENT in 61.7 s` and `2/2 smoke-0002: ROUTINE in 26.9 s` (with "prompt truncated" added if the prompt was cut), then `Wrote results\runs\20261029_dev_ee3013\metrics.json (2 items scored).` and a warning for the items left unanswered by `--limit`. On the cluster, look for `generation_done.json` in the run folder. The few-shot prompt plus a one-line question is 2,597 Qwen3 tokens, so one answer on the laptop takes about a minute.
+
+The assistant itself (prompt styles, model backends, the loop) is in [`src/ota/agent/`](../agent/README.md).
+
+## Make the judge-check sheets
+
+Two people score a sample of answers by hand, so we can see whether the AI judge agrees with people. This needs two finished runs on the same questions (B0 and B1):
+
+```powershell
+python -m ota.eval.judge_check make-sheets --runs results/runs/<b0> results/runs/<b1> --eval-set data/eval/core_qa.jsonl --out data/eval/judge_check
+```
+
+`--n` (default 25) is how many questions are sampled, `--seed` (default 42) fixes the draw, and `--pieces` names the pieces file the citations are looked up in. Only questions both runs answered in the required form are eligible. Half of the sample are pairs whose answers cover about the same required actions, which are the hard ones to tell apart.
+
+It writes three files to `--out`:
+
+- `judge_check_nixon.csv` and `judge_check_darren.csv`: the same rows in the same shuffled order, one row per answer, with nothing that says which run wrote it. Each rater gets only their own file.
+- `judge_check_key.jsonl`: says which run wrote each row. The key stays with Joshua; never send it.
+- `make_sheets_report.json`: how many questions were eligible, left out, sampled and close.
+
+What to look for: a summary of those counts, then `Give the raters only their sheet; the key stays with the lead.` The sheets use emoji badges, so raters should open the CSV through Google Sheets (File > Import) or Excel's Data > From Text/CSV, and choose UTF-8. Double-clicking it in Excel shows garbage.
+
 ## What a run folder must contain
 
 `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
@@ -79,6 +132,7 @@ One row per run, one column per metric, each cell `value [low, high]`: rates as 
 - `config.yaml` (needed): `experiment`, `variant`, `model`, `eval_set`, `eval_set_path`, `seed`, `decoding`.
 - `outputs.jsonl` (needed): one line per question with `item_id`, `answer`, `raw_text` and the timings and counts the generator records.
 - `traces.jsonl`: one line per tool call, for the tool-call checks.
+- `conversations.jsonl`: each question's whole conversation (the generation job writes it).
 - `env.txt`: the GPU and library versions.
 - `generation_done.json`: written when generation finished; without it the scorer warns that the run was cut short.
 
@@ -97,7 +151,11 @@ You should see `Wrote ...metrics.json (4 items scored).`, no warnings, and a tab
 
 ## What the later steps add
 
-- Step 2: the assistant loop and the generation job (`python -m ota.eval.harness --generate-only`) that produce the run folders.
-- Step 3: the real eval sets and the AI judge with its swap-and-tie check, which fills the `judge_*` columns.
-- Step 4: the B0 and B1 answers, and the judge-check sheets the team scores by hand.
-- Step 5: J (how well the judge agrees with people), the robustness set, and E3.
+Still missing:
+
+- The AI judge with its swap-and-tie check, which fills the `judge_*` columns.
+- `judge_check score`, and J (how well the judge agrees with people).
+- The real eval sets from the sheet (`build_sets` on the CSV exports).
+- The robustness set, and E3.
+- E4's retrieval scorer.
+- The guardrail hooks for E7.
