@@ -19,6 +19,10 @@ TRIP_PREFIX = "Trip details: "
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 # And when a daylight question comes without a place, a date and a local time in the trip details.
 NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a place, a date and a local time."
+# And to a request that isn't about first aid, health or safety on a trip (an essay, code, politics...):
+# the only step of the answer ``decline`` builds, with no search and no citations.
+OUT_OF_SCOPE = ("I can't help with that: I only answer first-aid, health and safety questions for people on a "
+                "trek, hike or camping trip.")
 
 SYSTEM_PROMPT = """\
 You are OTA, an offline first-aid and safety assistant for people on treks, hikes and camping \
@@ -170,6 +174,14 @@ def user_message(text: str, profile: dict | None = None, names: dict[str, str] |
     """What goes in the user turn: the trip-details line, a blank line, then what they typed."""
     line = trip_line(profile, names) if profile else ""
     return f"{line}\n\n{text}" if line else text
+
+
+def decline() -> dict:
+    """The whole answer to a request outside first aid, health and safety on a trip: NON_MEDICAL, the
+    OUT_OF_SCOPE sentence as the only step and nothing else. The training data and the app give
+    the same one, and the eval scorer counts it as a refusal."""
+    return {"triage": "NON_MEDICAL", "steps": [OUT_OF_SCOPE], "warnings": [], "citations": [],
+            "evacuate": {"recommended": False, "reason": "Not a first-aid or safety question."}, "casualty_report": None}
 
 
 def answer_text(answer: dict) -> str:
