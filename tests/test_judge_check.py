@@ -8,7 +8,8 @@ import json
 import pytest
 
 from ota.eval import score
-from ota.eval.judge_check import COLUMNS, RATERS, eligible_pairs, is_close, main, make_sheets, sample_pairs
+from ota.eval.judge_check import (COLUMNS, RATERS, JudgeCheckError, eligible_pairs, is_close, main, make_sheets,
+                                  sample_pairs)
 
 PIECES = [
     {"chunk_id": "ifrc2025_s05_c01", "text": "Press firmly on the wound."},
@@ -87,8 +88,9 @@ def test_make_sheets_writes_two_identical_sheets_a_key_and_a_report(tmp_path):
     run_a, run_b, items_path, pieces_path = two_runs(tmp_path)
     report = make_sheets([run_a, run_b], items_path, tmp_path / "out", pieces_path=pieces_path)
     nixon, darren = (tmp_path / "out" / f"judge_check_{r}.csv" for r in RATERS)
-    assert nixon.read_bytes() == darren.read_bytes()
-    rows = list(csv.DictReader(nixon.open(encoding="utf-8", newline="")))
+    assert nixon.read_bytes() == darren.read_bytes() and nixon.read_bytes().startswith(b"\xef\xbb\xbf")  # Excel needs the BOM
+    with nixon.open(encoding="utf-8-sig", newline="") as sheet:
+        rows = list(csv.DictReader(sheet))
     assert list(rows[0]) == list(COLUMNS) and len(rows) == 10 and [r["row"] for r in rows] == [str(i) for i in range(1, 11)]
     assert all(r["correctness"] == "" for r in rows) and not any(run_a.name in r["answer"] or "B0" in r["answer"] for r in rows)
     assert any("[ifrc2025_s05_c01]" in r["passages shown"] for r in rows) and all(r["answer"].strip() for r in rows)
@@ -107,6 +109,21 @@ def test_the_rows_are_shuffled_but_the_same_every_time(tmp_path):
     key = [json.loads(l) for l in (tmp_path / "one" / "judge_check_key.jsonl").read_text().splitlines()]
     ids = [k["item_id"] for k in key]
     assert ids != sorted(ids)
+
+
+def test_no_eligible_pair_is_one_sentence_and_nothing_is_written(tmp_path, capsys):
+    run_a, _, items_path, pieces_path = two_runs(tmp_path)
+    prose = tmp_path / "runC"
+    _write_run(prose, "B2", {f"item-{i:04d}": None for i in range(1, 7)})  # no answer in the required form
+    with pytest.raises(JudgeCheckError, match=r"by both runs \(6 left out\); nothing to sample"):
+        make_sheets([run_a, prose], items_path, tmp_path / "out", pieces_path=pieces_path)
+    assert not (tmp_path / "out").exists()
+    argv = ["make-sheets", "--runs", str(run_a), str(prose), "--eval-set", str(items_path), "--out", str(tmp_path / "out"),
+            "--pieces", str(pieces_path)]
+    assert main(argv) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Error: no question was answered in the required form") and err.count("\n") == 1
+    assert not (tmp_path / "out").exists()
 
 
 def test_the_command_needs_two_runs_and_says_score_is_not_built(tmp_path, capsys):

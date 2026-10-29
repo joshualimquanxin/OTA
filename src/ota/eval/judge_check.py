@@ -151,7 +151,8 @@ def _save(path: Path, data: bytes) -> None:
 
 def make_sheets(run_dirs: list[Path], eval_set: Path, out: Path, *, n: int = 25, seed: int = 42,
                 pieces_path: Path | None = None, raters: Sequence[str] = RATERS) -> dict:
-    """Write the rater sheets, the key and the report into ``out``; returns the report."""
+    """Write the rater sheets, the key and the report into ``out``; returns the report. No eligible
+    question is a ``JudgeCheckError``, raised before anything is written."""
     if len(run_dirs) != 2:
         raise JudgeCheckError("make-sheets needs exactly two run folders")
     if n < 1:
@@ -168,6 +169,9 @@ def make_sheets(run_dirs: list[Path], eval_set: Path, out: Path, *, n: int = 25,
     pieces = {p["chunk_id"]: p for p in search.read_pieces(pieces_path or harness.pieces_file())}
 
     pairs, excluded = eligible_pairs(items, loaded)
+    if not pairs:
+        raise JudgeCheckError(f"no question was answered in the required form by both runs ({len(excluded)} left out); "
+                              "nothing to sample")
     sample = sample_pairs(pairs, n, seed)
     rows, key = sheet_rows(sample, pieces, seed, variants)
 
@@ -175,7 +179,7 @@ def make_sheets(run_dirs: list[Path], eval_set: Path, out: Path, *, n: int = 25,
     writer = csv.DictWriter(buffer, fieldnames=COLUMNS, lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
-    sheet = buffer.getvalue().encode("utf-8")
+    sheet = buffer.getvalue().encode("utf-8-sig")  # the byte-order mark makes Excel read UTF-8 (the emoji badges)
 
     per_category: dict[str, int] = {}
     for pair in sample:

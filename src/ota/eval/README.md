@@ -123,7 +123,7 @@ It writes three files to `--out`:
 - `judge_check_key.jsonl`: says which run wrote each row. The key stays with Joshua; never send it.
 - `make_sheets_report.json`: how many questions were eligible, left out, sampled and close.
 
-What to look for: a summary of those counts, then `Give the raters only their sheet; the key stays with the lead.` The sheets use emoji badges, so raters should open the CSV through Google Sheets (File > Import) or Excel's Data > From Text/CSV, and choose UTF-8. Double-clicking it in Excel shows garbage.
+What to look for: a summary of those counts, then `Give the raters only their sheet; the key stays with the lead.` If no question was answered in the required form by both runs, the command says so in one sentence and writes nothing. The sheets start with a UTF-8 byte-order mark, so they open as they are in Excel (double-click) and in Google Sheets (File > Import), emoji badges included.
 
 ## What a run folder must contain
 
