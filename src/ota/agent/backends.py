@@ -39,7 +39,7 @@ class Turn:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     ttft_s: float | None = None     # time to read the prompt (Ollama's prompt_eval_duration); None on HF
-    gen_s: float | None = None      # time spent writing the answer (Ollama's eval_duration; HF: wall time of generate)
+    gen_s: float | None = None      # time spent writing the answer (Ollama's eval_duration); None on HF (see HFBackend.complete)
     truncated: bool = False         # Ollama: the prompt filled num_ctx, so its start was cut
 
 
@@ -175,8 +175,8 @@ class HFBackend:
                                                   tokenize=False, **extra)
 
     def complete(self, messages: list[dict]) -> Turn:
-        import time
-
+        """One turn. ``gen_s`` stays None: generate's wall time includes reading the prompt, so dividing
+        by it would understate the writing speed (``gen_tokens_per_s`` is measured on Ollama only)."""
         import torch
         from transformers import GenerationConfig
 
@@ -184,10 +184,8 @@ class HFBackend:
         batch = tokenizer(self.render(messages), return_tensors="pt", add_special_tokens=False).to(self.device)
         settings = GenerationConfig(max_new_tokens=self.max_new_tokens, do_sample=False,
                                     pad_token_id=tokenizer.pad_token_id, eos_token_id=tokenizer.eos_token_id)
-        started = time.perf_counter()
         with torch.no_grad():
             output = self.model.generate(**batch, generation_config=settings)
-        gen_s = time.perf_counter() - started
         prompt_tokens = batch["input_ids"].shape[1]
         new = output[0, prompt_tokens:].tolist()
         if tokenizer.eos_token_id in new:
@@ -195,7 +193,7 @@ class HFBackend:
         raw_text = tokenizer.decode(new, skip_special_tokens=False).split(tokenizer.eos_token)[0]
         text, calls = parse_tool_calls(raw_text)
         return Turn(text=text, raw_text=raw_text, tool_calls=calls, prompt_tokens=prompt_tokens,
-                    completion_tokens=len(new), gen_s=gen_s)
+                    completion_tokens=len(new))
 
     def describe(self) -> dict[str, str]:
         from ota import runs

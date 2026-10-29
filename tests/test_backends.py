@@ -87,7 +87,7 @@ def test_the_hf_backend_returns_a_turn_of_the_right_shape(tiny_model_dir):
     backend = HFBackend(str(tiny_model_dir), max_new_tokens=8, device="cpu")
     turn = backend.complete([{"role": "user", "content": "Hi"}])
     assert isinstance(turn, Turn) and 0 < turn.completion_tokens <= 8 and turn.prompt_tokens > 0
-    assert "<|im_end|>" not in turn.raw_text and turn.gen_s >= 0
+    assert "<|im_end|>" not in turn.raw_text and turn.gen_s is None  # HF's wall time includes reading the prompt
 
 
 def test_the_thinking_switch_is_left_out_when_the_template_has_none(tiny_model_dir, tmp_path):
