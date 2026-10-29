@@ -5,7 +5,7 @@ command the cluster console's eval job runs. It loads the variant (``configs/eva
 each item with the assistant loop, and writes ``results/runs/<YYYYMMDD>_<experiment>_<hash>/``:
 
 - ``config.yaml``: the variant's recipe, the eval set and the pieces file, what the scorer reads;
-- ``env.txt``: where it ran, the model, and the eval set's and pieces file's sha256;
+- ``env.txt``: where it ran, the model, the embedding model, and the eval set's and pieces file's sha256;
 - ``outputs.jsonl``: one line per item (docs/INTERFACES.md, "Run folder");
 - ``traces.jsonl``: the loop's trace lines, each with ``run_id`` and ``item_id``;
 - ``conversations.jsonl``: each item's whole conversation, tool results included;
@@ -20,9 +20,9 @@ The run's ``search_manuals`` searches the same pieces file the citations are loo
 (``data/processed/chunks_400.jsonl``, else ``data/chunks_400.jsonl``), which is why uploading the file
 into ``data/`` through the console is enough on the cluster.
 
-Every check (the variant, the eval set, ``--items``, the pieces file) runs before a model loads,
-since loading one on the cluster takes minutes. Without ``--generate-only`` the run scores itself
-at the end (``ota.eval.score``), which is the handy way on the laptop.
+Every check (the variant, the eval set, ``--items``, the pieces file, one warm-up search) runs before
+a model loads, since loading one on the cluster takes minutes. Without ``--generate-only`` the run
+scores itself at the end (``ota.eval.score``), which is the handy way on the laptop.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ from ota.agent.backends import BackendError, ChatBackend
 from ota.eval import score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
-from ota.retrieval.search import read_pieces
+from ota.retrieval.search import EMBEDDING_MODEL, read_pieces
 from ota.tools import registry
 
 PIECES = (Path("data/processed/chunks_400.jsonl"), Path("data/chunks_400.jsonl"))  # the console uploads only into data/
@@ -158,14 +158,25 @@ def tools_for(pieces_path: Path) -> Callable[[str, Any], Any]:
     return lambda name, arguments: registry.run_tool(name, arguments, functions=functions)
 
 
+def warm_up(tools: Callable[[str, Any], Any], item: dict) -> None:
+    """One search before the model loads. It stops the run when search can't work (on a compute node
+    without the embedder every item would get an error instead of pieces, and the run would still
+    finish), and it loads the embedder and the index, so the first item's timings don't carry them."""
+    result = tools("search_manuals", {"query": item["user_message"][:60], "k": 1})
+    if isinstance(result, dict) and "error" in result:
+        raise HarnessError(f"the first search failed ({result['error']}); if the embedder is missing on this machine: "
+                           f"console → Setup actions → Download a Hugging Face model ({EMBEDDING_MODEL})")
+
+
 def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], ChatBackend], *, eval_set_path: Path,
              runs_dir: Path = runs.RUNS_DIR, resume: bool = True, today: str | None = None,
              pieces_path: Path | None = None, tools: Callable[[str, Any], Any] | None = None,
              progress: Callable[[str], None] | None = None) -> Path:
     """Answer every item that has no line yet and return the run folder.
 
-    ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared before
-    ``backend_factory`` is called, so nothing that can be checked waits for a model to load. An
+    ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared, and one warm-up
+    search runs (``warm_up``), before ``backend_factory`` is called, so nothing that can be checked
+    waits for a model to load; the warm-up runs only when an item is left to answer. An
     error while answering an item (a ``BackendError``, a crash) comes through; the lines already
     written stay, so the folder can be continued.
     """
@@ -218,10 +229,12 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
 
     answered = 0
     if todo:
+        warm_up(tools, todo[0])
         backend = backend_factory()
         if not resumed:
-            runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "pieces_sha256": pieces_sha256,
-                                     "eval_set_sha256": eval_set_sha256, "machine": platform.node()})
+            runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,
+                                     "pieces_sha256": pieces_sha256, "eval_set_sha256": eval_set_sha256,
+                                     "machine": platform.node()})
         with ((run_dir / OUTPUTS).open("a", encoding="utf-8", newline="\n") as outputs,
               (run_dir / TRACES).open("a", encoding="utf-8", newline="\n") as traces,
               (run_dir / CONVERSATIONS).open("a", encoding="utf-8", newline="\n") as conversations):

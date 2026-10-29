@@ -95,13 +95,13 @@ Other flags: `--limit N` answers the first N items, `--items a,b` answers only t
 
 The answers go to `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
 
-- `config.yaml` and `env.txt`: the recipe, the machine, and the sha256 of the eval set and the pieces file.
+- `config.yaml` and `env.txt`: the recipe, the machine, the embedding model, and the sha256 of the eval set and the pieces file.
 - `outputs.jsonl`: one line per question. `truncated` is true when Ollama's prompt filled `num_ctx`.
 - `traces.jsonl`: one line per tool call.
 - `conversations.jsonl`: the whole conversation of each question, tool results included.
 - `generation_done.json`: written last, once every question is answered.
 
-Each file is flushed after every question. If the cluster pauses the job, "Run again" continues the same folder and answers only the questions with no line yet; `env.txt` gets a `resume_1:` line. A line cut off by the pause stays as one bad line, which the scorer skips, and its question is answered again. A finished run is never continued: the same command makes a new folder. The run's `search_manuals` searches the same pieces file the citations are looked up in (`data/processed/chunks_400.jsonl`, else `data/chunks_400.jsonl`), so uploading the file into `data/` through the console is enough on the cluster.
+Each file is flushed after every question. If the cluster pauses the job, "Run again" continues the same folder and answers only the questions with no line yet; `env.txt` gets a `resume_1:` line. A line cut off by the pause stays as one bad line, which the scorer skips, and its question is answered again. A finished run is never continued: the same command makes a new folder. The run's `search_manuals` searches the same pieces file the citations are looked up in (`data/processed/chunks_400.jsonl`, else `data/chunks_400.jsonl`), so uploading the file into `data/` through the console is enough on the cluster. Before the model loads, one search runs: if it fails (on a compute node, usually because `sentence-transformers/all-MiniLM-L6-v2` is not in the cache), the run stops with one sentence naming the console's download, instead of answering every question with no pieces.
 
 What to look for: one line per question, like `1/2 smoke-0001: URGENT in 61.7 s` and `2/2 smoke-0002: ROUTINE in 26.9 s` (with "prompt truncated" added if the prompt was cut), then `Wrote results\runs\20261029_dev_ee3013\metrics.json (2 items scored).` and a warning for the items left unanswered by `--limit`. On the cluster, look for `generation_done.json` in the run folder. The few-shot prompt plus a one-line question is 2,597 Qwen3 tokens, so one answer on the laptop takes about a minute.
 

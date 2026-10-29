@@ -12,6 +12,7 @@ from ota.eval import harness, score
 from ota.eval.harness import DONE, HarnessError, generate, main, output_line, pieces_file
 from ota.eval.sets import read_items
 from ota.eval.variants import load_variant
+from ota.retrieval.search import EMBEDDING_MODEL
 from ota.training.make_sft_data import Overlap
 from test_loop import GOOD, PIECES, FakeTools, answer_turn, call_turn
 from test_prompt import avoid_list
@@ -127,6 +128,7 @@ def test_a_finished_run_is_never_continued(tmp_path):
 
 def test_limit_and_items_pick_the_items_and_an_unknown_item_stops_before_the_model_loads(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(harness, "pieces_file", lambda: pieces(tmp_path))
+    monkeypatch.setattr(harness, "tools_for", lambda pieces_path: FakeTools())
     monkeypatch.setattr(harness.variants, "make_backend", lambda variant: FakeBackend([answer_turn(GOOD)] * 3))
     items, runs_dir = items_file(tmp_path, 3), tmp_path / "runs"
     common = ["--model", "t", "--models", str(write_variants(tmp_path)), "--runs-dir", str(runs_dir), "--generate-only"]
@@ -148,6 +150,7 @@ def test_limit_and_items_pick_the_items_and_an_unknown_item_stops_before_the_mod
 
 def test_without_generate_only_the_run_is_scored(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(harness, "pieces_file", lambda: pieces(tmp_path))
+    monkeypatch.setattr(harness, "tools_for", lambda pieces_path: FakeTools())
     monkeypatch.setattr(harness.variants, "make_backend", lambda variant: FakeBackend([answer_turn(GOOD)] * 3))
     runs_dir = tmp_path / "runs"
     command = ["--eval-set", str(items_file(tmp_path, 3)), "--model", "t", "--models", str(write_variants(tmp_path)),
@@ -192,17 +195,62 @@ def test_search_reads_the_pieces_file_the_run_uses(tmp_path, monkeypatch):
     searched = []
 
     def recorder(query, k=3, country=None, method="dense", chunks_file=None):
-        searched.append(chunks_file)
+        searched.append((k, chunks_file))
         return [dict(piece) for piece in PIECES]
 
     monkeypatch.setattr("ota.retrieval.search.search", recorder)
     items_path, pieces_path = items_file(tmp_path, 1), pieces(tmp_path)
     run_dir = generate(fake_variant(tmp_path), read_items(items_path), FakeBackend, eval_set_path=items_path,
                        runs_dir=tmp_path / "runs", pieces_path=pieces_path, tools=None, progress=lambda line: None)
-    assert searched == [pieces_path]  # the default fake searches once per item
+    assert searched == [(1, pieces_path), (3, pieces_path)]  # the warm-up, then the default fake's one search per item
     retrieved = score.load_run(run_dir).outputs["item-0001"]["retrieved"]
     assert [(r["chunk_id"], r["char_start"], r["char_end"]) for r in retrieved] == \
         [("ifrc2025_s05_c01", 0, 100), ("ifrc2025_s05_c02", 100, 200), ("ifrc2025_s05_c03", 200, 300)]
+
+
+def test_one_warm_up_search_runs_before_the_model_loads_and_before_the_first_item(tmp_path):
+    order = []
+    fake_tools = FakeTools()
+
+    def tools(name, arguments):
+        order.append((name, arguments))
+        return fake_tools(name, arguments)
+
+    def factory():
+        order.append(("model", None))
+        return FakeBackend()
+
+    items_path = items_file(tmp_path, 2)
+    run_dir = generate(fake_variant(tmp_path), read_items(items_path), factory, eval_set_path=items_path,
+                       runs_dir=tmp_path / "runs", pieces_path=pieces(tmp_path), tools=tools, progress=lambda line: None)
+    assert order[:2] == [("search_manuals", {"query": "A snake bit my ankle 1 hours ago", "k": 1}), ("model", None)]
+    assert [(name, arguments["k"]) for name, arguments in order[2:]] == [("search_manuals", 3), ("search_manuals", 3)]
+    assert f"embedding_model: {EMBEDDING_MODEL}" in (run_dir / "env.txt").read_text(encoding="utf-8")
+
+
+def test_a_failing_first_search_stops_the_run_before_the_model_loads(tmp_path):
+    def tools(name, arguments):
+        return {"error": "search_manuals failed: OSError: all-MiniLM-L6-v2 isn't in the cache"}
+
+    items_path = items_file(tmp_path, 2)
+    with pytest.raises(HarnessError, match="Download a Hugging Face model") as stopped:
+        generate(fake_variant(tmp_path), read_items(items_path), lambda: pytest.fail("the model was loaded"),
+                 eval_set_path=items_path, runs_dir=tmp_path / "runs", pieces_path=pieces(tmp_path), tools=tools)
+    assert "isn't in the cache" in str(stopped.value) and EMBEDDING_MODEL in str(stopped.value)
+
+
+def test_a_run_with_nothing_left_to_answer_neither_searches_nor_loads_the_model(tmp_path):
+    run_dir = generate_in(tmp_path)
+    (run_dir / DONE).unlink()  # paused after the last line was written, before generation_done.json
+
+    def tools(name, arguments):
+        raise AssertionError("searched with nothing left to answer")
+
+    items_path = items_file(tmp_path, 3)
+    again = generate(fake_variant(tmp_path), read_items(items_path), lambda: pytest.fail("the model was loaded"),
+                     eval_set_path=items_path, runs_dir=tmp_path / "runs", today="20261030", pieces_path=pieces(tmp_path),
+                     tools=tools, progress=lambda line: None)
+    assert again == run_dir and json.loads((run_dir / DONE).read_text(encoding="utf-8"))["answered_now"] == 0
 
 
 def test_the_smoke_set_reads_and_copies_no_test_message():
