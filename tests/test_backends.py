@@ -59,3 +59,13 @@ def test_a_scripted_fake_pops_its_turns_then_complains():
     assert fake.complete([]).text == "hi"
     with pytest.raises(BackendError, match="ran out"):
         fake.complete([])
+
+
+def test_seen_keeps_what_each_call_received_even_if_the_caller_keeps_growing_its_list():
+    fake = FakeBackend()
+    messages = [{"role": "user", "content": "A snake bite"}]
+    fake.complete(messages)
+    messages.append({"role": "tool", "name": "search_manuals", "content": "[]"})
+    messages[0]["content"] = "changed"
+    fake.complete(messages)
+    assert len(fake.seen[0]) == 1 and fake.seen[0][0]["content"] == "A snake bite" and len(fake.seen[1]) == 2

@@ -9,6 +9,7 @@ Ollama backends live here too; they arrive in the next two tasks.
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from dataclasses import dataclass
@@ -122,7 +123,7 @@ class FakeBackend:
         self.seen: list[list[dict]] = []
 
     def complete(self, messages: list[dict]) -> Turn:
-        self.seen.append(messages)
+        self.seen.append(copy.deepcopy(messages))
         if self.turns is not None:
             if not self.turns:
                 raise BackendError("the fake backend's script ran out")
