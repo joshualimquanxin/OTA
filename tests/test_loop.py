@@ -86,6 +86,19 @@ def test_a_fourth_search_is_not_run_and_the_item_is_budget_exhausted():
     assert tools.calls["search_manuals"] == 3 and result.trace[-1]["error"].startswith("retrieval budget exhausted")
 
 
+def test_a_broken_search_never_runs_so_it_does_not_count_against_the_search_budget():
+    search = call_turn(ToolCall("search_manuals", {"query": "x"}))
+    broken = ToolCall("search_manuals", None, error="the tool call isn't valid JSON: x",
+                      raw='{"name": "search_manuals", "arguments": {"query": }')
+    mixed = Turn(text="", raw_text="...", tool_calls=[broken, ToolCall("search_manuals", {"query": "y"})],
+                 prompt_tokens=100, completion_tokens=20)
+    tools = FakeTools()
+    result = answer("q", None, FakeBackend([search, search, mixed, answer_turn(GOOD)]), TUNED, tools=tools)
+    assert (result.budget_exhausted, result.retrieval_calls, tools.calls["search_manuals"]) == (False, 3, 3)
+    assert result.answer["triage"] == "URGENT"
+    assert [(t["step"], t["tool"], t["ok"]) for t in result.trace[2:4]] == [(3, "search_manuals", False), (3, "search_manuals", True)]
+
+
 def test_six_turns_without_an_answer_exhaust_the_budget():
     heat = call_turn(ToolCall("heat_index", {"temp_c": 33, "rh": 80}))
     result = answer("q", None, FakeBackend([heat] * 7), TUNED, tools=FakeTools())

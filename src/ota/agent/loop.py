@@ -131,7 +131,8 @@ def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Sett
                                result=final[:RESULT_CHARS]))
             break
 
-        searches = sum(1 for call in turn.tool_calls if call.name == SEARCH)
+        # Only the searches that would run: a broken call is never run, so it can't use the budget.
+        searches = sum(1 for call in turn.tool_calls if call.name == SEARCH and not call.error)
         if retrieval_calls + searches > settings.max_retrieval_calls:
             budget_exhausted = True
             final = turn.text or None
