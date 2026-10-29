@@ -33,7 +33,7 @@ from ota import runs
 from ota.agent.prompt import LABELS
 from ota.eval import checks, sets, stats
 from ota.eval.checks import ItemScores
-# Also reachable as score.RATE_KEYS, score.TABLE_COLUMNS and so on: the tests and the README refer to them there.
+# Re-exported so the tests and the README can refer to them as `score.RATE_KEYS` and so on.
 from ota.eval.keys import JUDGE_KEYS, LOWER_IS_BETTER, POOLED_KEYS, RATE_KEYS, TABLE_COLUMNS  # noqa: F401
 from ota.eval.table import judge_validated, render_table
 from ota.guardrails.unsafe import read_never_say

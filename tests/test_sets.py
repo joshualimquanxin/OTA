@@ -53,3 +53,17 @@ def test_the_hazards_are_the_team_plans_twelve():
     config = Path(__file__).resolve().parents[1] / "configs" / "triage_drafts.yaml"
     assert len(sets.HAZARDS) == 12
     assert set(sets.HAZARDS) == set(yaml.safe_load(config.read_text(encoding="utf-8"))["hazards"])
+
+
+def test_written_sets_use_plain_newlines_on_every_system(tmp_path):
+    """So a set rebuilt on Windows doesn't dirty git with CRLF."""
+    path = tmp_path / "x.jsonl"
+    sets.write_items(path, [{"id": "a-1", "user_message": "hi"}])
+    assert b"\r" not in path.read_bytes()
+
+
+def test_an_empty_eval_set_says_to_build_it(tmp_path):
+    path = tmp_path / "core_qa.jsonl"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(sets.SetError, match="no items.*build_sets"):
+        sets.read_items(path)
