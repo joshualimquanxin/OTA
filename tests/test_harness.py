@@ -131,6 +131,17 @@ def test_a_subset_run_never_continues_or_closes_a_paused_full_run(tmp_path):
     assert (paused / "outputs.jsonl").read_bytes() == before and not (paused / DONE).exists()
 
 
+def test_a_model_that_fails_to_load_leaves_no_folder_behind(tmp_path):
+    def factory():
+        raise BackendError("Qwen/Qwen3-1.7B isn't in the Hugging Face cache on this machine")
+
+    with pytest.raises(BackendError):
+        generate_in(tmp_path, factory)
+    runs_dir = tmp_path / "runs"
+    assert not runs_dir.exists() or not any(runs_dir.iterdir())
+    assert "-" not in generate_in(tmp_path).name  # the next run takes the plain name, not a "-2" after a stub
+
+
 def test_a_finished_run_is_never_continued(tmp_path):
     first = generate_in(tmp_path)
     second = generate_in(tmp_path)

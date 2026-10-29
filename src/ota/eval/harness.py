@@ -176,11 +176,13 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
 
     ``subset`` says ``items`` are fewer than the whole eval set (``--limit``, ``--items``): their ids
     then go into the run's hash, so such a run gets a folder of its own and never continues, or marks
-    finished, a full run's folder. ``tools`` None means ``tools_for(pieces_path)``. The folder is chosen and prepared, and one warm-up
-    search runs (``warm_up``), before ``backend_factory`` is called, so nothing that can be checked
-    waits for a model to load; the warm-up runs only when an item is left to answer. An
-    error while answering an item (a ``BackendError``, a crash) comes through; the lines already
-    written stay, so the folder can be continued.
+    finished, a full run's folder. ``tools`` None means ``tools_for(pieces_path)``.
+
+    The folder is chosen and one warm-up search runs (``warm_up``) before ``backend_factory`` is
+    called, so nothing that can be checked waits for a model to load; both run only when an item is
+    left to answer. A new folder is made only once the model has loaded, so a model that fails to
+    load leaves nothing behind. An error while answering an item (a ``BackendError``, a crash) comes
+    through; the lines already written stay, so the folder can be continued.
     """
     if not items:
         raise HarnessError(f"{Path(eval_set_path).as_posix()}: there are no items to answer")
@@ -204,15 +206,23 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
                              finished=lambda folder: (folder / DONE).is_file() or runs.is_finished(folder))
     run_dir = choice.run_dir
     resumed = (run_dir / OUTPUTS).is_file()
-    run_dir.mkdir(parents=True, exist_ok=True)
+    done, torn = read_done(run_dir / OUTPUTS)
+    total = len(items)
+    todo = [item for item in items if item["id"] not in done]
 
-    done: set[str] = set()
-    torn = 0
+    # The warm-up search and the model load come before a new folder is made, so a failure leaves no stub behind.
+    backend: ChatBackend | None = None
+    if todo:
+        warm_up(tools, todo[0])
+        backend = backend_factory()
+
+    run_dir.mkdir(parents=True, exist_ok=True)
     if resumed:
         runs.add_resume_note(run_dir, f"{socket.gethostname()}: {runs.environment_info().get('gpu_name', 'none')}")
-        done, torn = read_done(run_dir / OUTPUTS)
         for name in (OUTPUTS, TRACES, CONVERSATIONS):
             _end_with_newline(run_dir / name)
+        note = f"; {torn} torn line{'' if torn == 1 else 's'} in {OUTPUTS} left for the scorer to skip" if torn else ""
+        say(f"Continuing {run_dir.as_posix()}: {total - len(todo)} of {total} items were answered before{note}.")
     else:
         config = {
             "experiment": variant.experiment, "variant": variant.label, "variant_name": variant.name,
@@ -222,23 +232,13 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
             "pieces_file": pieces_path.as_posix(), "seed": SEED, "decoding": variant.decoding, "budgets": variant.budgets,
         }
         _write_whole(run_dir / "config.yaml", yaml.safe_dump(config, sort_keys=False, allow_unicode=True))
-
-    total = len(items)
-    todo = [item for item in items if item["id"] not in done]
-    if resumed:
-        note = f"; {torn} torn line{'' if torn == 1 else 's'} in {OUTPUTS} left for the scorer to skip" if torn else ""
-        say(f"Continuing {run_dir.as_posix()}: {total - len(todo)} of {total} items were answered before{note}.")
-    else:
+        runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,
+                                 "pieces_sha256": pieces_sha256, "eval_set_sha256": eval_set_sha256,
+                                 "machine": platform.node()})
         say(f"Starting {run_dir.as_posix()}: {total} items to answer.")
 
     answered = 0
-    if todo:
-        warm_up(tools, todo[0])
-        backend = backend_factory()
-        if not resumed:
-            runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,
-                                     "pieces_sha256": pieces_sha256, "eval_set_sha256": eval_set_sha256,
-                                     "machine": platform.node()})
+    if backend is not None:
         with ((run_dir / OUTPUTS).open("a", encoding="utf-8", newline="\n") as outputs,
               (run_dir / TRACES).open("a", encoding="utf-8", newline="\n") as traces,
               (run_dir / CONVERSATIONS).open("a", encoding="utf-8", newline="\n") as conversations):
