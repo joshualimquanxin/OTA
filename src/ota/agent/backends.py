@@ -2,7 +2,7 @@
 
 The loop asks a backend for one model turn (``complete``) and gets back a ``Turn``: what the
 model wrote, the tool calls it asked for, and its token counts and timings. This file holds
-that shared shape, the reader for Qwen3's ``<tool_call>`` blocks and the four backends:
+that shared shape, the reader for Qwen3's ``<tool_call>`` blocks and the three backends:
 ``FakeBackend`` plays a fixed script so the tests of everything above it need no model,
 ``HFBackend`` runs Qwen3 through transformers on the cluster, and ``OllamaBackend`` runs it
 through Ollama on the laptop.

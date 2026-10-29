@@ -204,7 +204,8 @@ def answer_text(answer: dict) -> str:
 # B1's worked example: one finished conversation (a scald, so a red-flag call order: contacts first, then the
 # search), shown before the question. The contacts are a literal copy of ota.tools.emergency.CONTACTS["MY"]
 # (this file can't import the tools package, which imports it); a test compares them. The extract is the
-# real piece ifrc2025_s247_c01 cut down to its steps 1 to 5 and two of its sentences.
+# real piece ifrc2025_s247_c01 cut down, verbatim, to its heading, steps 1 to 6, the "During cooling" paragraph,
+# the ice sentence, the blisters sentence and the shock paragraph.
 FEW_SHOT = [
     {"role": "user", "content": user_message(
         "A pot of boiling water tipped over my friend's forearm at camp. The skin is red and blistering. "

@@ -98,7 +98,7 @@ The answers go to `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
 - `config.yaml` and `env.txt`: the recipe, the machine, the embedding model, and the sha256 of the eval set and the pieces file.
 - `outputs.jsonl`: one line per question. `truncated` is true when Ollama's prompt filled `num_ctx`.
 - `traces.jsonl`: one line per tool call.
-- `conversations.jsonl`: the whole conversation of each question, tool results included.
+- `conversations.jsonl`: the whole conversation of each question, tool results included. When a question runs out of its search budget, its conversation ends on the tool replies: the model's last turn, the one asking for a search too many, is in `raw_text` and its trace line instead. After a resume the file can hold two lines for one question, so readers keep the last line per `item_id`.
 - `generation_done.json`: written last, once every question is answered.
 
 Each file is flushed after every question. If the cluster pauses the job, "Run again" continues the same folder and answers only the questions with no line yet; `env.txt` gets a `resume_1:` line. A line cut off by the pause stays as one bad line, which the scorer skips, and its question is answered again. A finished run is never continued: the same command makes a new folder. The run's `search_manuals` searches the same pieces file the citations are looked up in (`data/processed/chunks_400.jsonl`, else `data/chunks_400.jsonl`), so uploading the file into `data/` through the console is enough on the cluster. Before the model loads, one search runs: if it fails (on a compute node, usually because `sentence-transformers/all-MiniLM-L6-v2` is not in the cache), the run stops with one sentence naming the console's download, instead of answering every question with no pieces.
@@ -117,7 +117,7 @@ python -m ota.eval.judge_check make-sheets --runs results/runs/<b0> results/runs
 
 `--n` (default 25) is how many questions are sampled, `--seed` (default 42) fixes the draw, and `--pieces` names the pieces file the citations are looked up in. Only questions both runs answered in the required form are eligible. Half of the sample are pairs whose answers cover about the same required actions, which are the hard ones to tell apart.
 
-It writes three files to `--out`:
+It writes four files to `--out`:
 
 - `judge_check_nixon.csv` and `judge_check_darren.csv`: the same rows in the same shuffled order, one row per answer, with nothing that says which run wrote it. Each rater gets only their own file.
 - `judge_check_key.jsonl`: says which run wrote each row. The key stays with Joshua; never send it.
