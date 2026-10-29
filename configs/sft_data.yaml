@@ -79,6 +79,28 @@ styles:
   - non-native English
   - very short, a few words
   - long and rambling, with extra detail
+# External tool-calling conversations from two open datasets, mixed into the training split only, never the
+# validation split or the review sheet (project log row 68). They teach tool-calling mechanics beyond our seven
+# tools (parallel calls, a choice among tools) and when not to call one. Hermes function calling v1 (Apache-2.0):
+# the multi-turn file and glaive, with their own system sentence and tools, each conversation kept up to its first
+# tool call (keep: first_call; last_call or whole keep the free-text replies too, which our model must not learn).
+# When2Call (CC BY 4.0): tool calls from its preference file's chosen replies, and refusals ("Apologies, I'm
+# unable to...") from rows whose tools don't fit the question; no clarifying questions, which our answer format
+# has no place for. About 500 records, 13% of the training examples. A dry run that prints the counts per
+# dataset, category and filter, without the teacher: python -m ota.training.mix_external --config configs/sft_data.yaml
+# The folders were downloaded at the revisions below (the Hugging Face commits), which makes the sample reproducible:
+#   hf download NousResearch/hermes-function-calling-v1 --repo-type dataset --revision <revision> --local-dir data/raw/hermes
+#   hf download nvidia/When2Call --repo-type dataset --revision <revision> --local-dir data/raw/when2call
+external:
+  hermes:
+    dir: data/raw/hermes
+    revision: dae3e1d28cfbcf4b915c04ea1e072030529b4bda
+    counts: {func_calling: 180, glaive: 180}
+    keep: first_call
+  when2call:
+    dir: data/raw/when2call
+    revision: 0582f7749df63a96fdc3070932e83e72396ace53
+    counts: {tool_call: 90, cannot_answer: 50, request_for_info: 0}
 # unsafe_patterns: steps matching any of these are left out. The starter list is in
 # make_sft_data.DEFAULTS; set it here to replace it with Darren's "Never say" tab (Thu 29 Oct).
 # Through OpenRouter to Groq only, while Groq's own paid plan can't be bought (project log row 49).

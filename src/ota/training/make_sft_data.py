@@ -83,6 +83,11 @@ The teacher is asked about ``workers`` pieces at a time, for scenarios and then 
 the conversations are built in the pieces' order afterwards, so the result doesn't depend on
 which reply came back first. Its replies are saved (ota.training.teacher), so changing the
 system prompt, the tools or this assembly and running again costs nothing.
+
+Last, external tool-calling conversations from two open datasets (``external`` in the config;
+ota.training.mix_external; project log row 68) are appended to the training split, never the
+validation split or the review sheet, so the model also learns tool-calling mechanics beyond
+our seven tools and when not to call one. The report counts them under ``external``.
 """
 
 from __future__ import annotations
@@ -113,8 +118,9 @@ from ota.tools.casualty import BREATHING, CONSCIOUS  # the handover's choices, a
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
 from ota.tools.registry import run_tool  # the real field tools, so the model trains on what they return
-from ota.training import sft_data
+from ota.training import mix_external, sft_data
 from ota.training.dedupe import Seen, normal, same
+from ota.training.mix_external import MixError
 from ota.training.teacher import DEFAULT_MODEL, PROVIDERS, Teacher, TeacherBadReply, TeacherError, plain
 
 RECIPES = ("answer", "search_again", "not_covered")
@@ -256,6 +262,9 @@ DEFAULTS: dict[str, Any] = {
     ],
     "teacher": {"model": DEFAULT_MODEL, "reasoning_effort": "medium", "temperature": 1.0,
                 "max_completion_tokens": 8192, "provider": "groq"},
+    # External tool-calling conversations appended to the training split (mix_external; project log row 68):
+    # the downloaded folder, the Hugging Face commit it was downloaded at, how many of each subset or category.
+    "external": mix_external.DEFAULTS,
     "out_dir": "data",
     "work_dir": "data/sft",
     "cache": "data/teacher_cache",
@@ -526,6 +535,7 @@ def load_config(path: str | Path) -> dict:
             and all(isinstance(entry[key], str) and entry[key] for key in entry) for entry in avoid):
         fail("decontaminate must list the files of test and triage messages to keep out of the training data, "
              "each as {path: data/triage/triage_drafts.csv, column: message}")
+    mix_external.check_config(config["external"], fail)
     teacher = config["teacher"]
     if teacher["provider"] not in PROVIDERS:
         fail("teacher.provider must be groq or openrouter")
@@ -1563,8 +1573,16 @@ def main(argv: list[str] | None = None) -> int:
           f"teacher per piece and per {DECLINE_BATCH} declines, {config['workers']} at a time. "
           f"No user message may be too close to any of {len(avoid)} test and triage messages.")
     teacher = Teacher(config["cache"], **config["teacher"])
+    tokenizer = load_tokenizer(config["tokenizer"])
+    try:  # the external mix first: it needs no teacher, and a missing folder should stop the run before any request
+        external, mixed = mix_external.sample(config, tokenizer, Overlap(avoid), limit=args.limit is not None)
+    except MixError as err:
+        print(f"Can't make data: {err}", file=sys.stderr)
+        return 2
+    if external:
+        print(f"Mixing in {len(external)} external tool-calling conversations ({mix_external.counts_line(mixed)}) "
+              f"into the training split only (project log row 68).")
     try:
-        tokenizer = load_tokenizer(config["tokenizer"])
         records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool, avoid=avoid,
                                    declines=declines)
     except TeacherError as err:
@@ -1573,11 +1591,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     train, val = split(records, config)
+    rows = review_rows(train, val, chunks, config)  # our conversations only: the external ones aren't ours to correct
+    train += external  # the training split only; the trainer shuffles the file
     out, work = Path(config["out_dir"]), Path(config["work_dir"])
     train_path, val_path = out / f"sft_{config['name']}_train.jsonl", out / f"sft_{config['name']}_val.jsonl"
     _write_jsonl(train_path, train)
     _write_jsonl(val_path, val)
-    rows = review_rows(train, val, chunks, config)
     review_path, report_path = work / f"review_{config['name']}.csv", work / f"report_{config['name']}.json"
     _write_jsonl(work / f"left_out_{config['name']}.jsonl", report.pop("left_out"))
     with review_path.open("w", encoding="utf-8", newline="") as handle:
@@ -1586,7 +1605,7 @@ def main(argv: list[str] | None = None) -> int:
         writer.writerows(rows)
     usage = teacher.usage
     report.update(train=len(train), val=len(val), pieces_kept_out_of_training=len(kept_out),
-                  avoided_messages=len(avoid), teacher={
+                  avoided_messages=len(avoid), external=mixed, teacher={
         "model": teacher.model, "provider": teacher.provider, "requests": usage.calls,
         "from_saved_replies": usage.cached, "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens, "paid_plan_cost_usd": usage.cost(teacher.model)})
@@ -1595,8 +1614,9 @@ def main(argv: list[str] | None = None) -> int:
     def counts(table: dict) -> str:
         return ", ".join(f"{key} {value}" for key, value in sorted(table.items(), key=lambda item: -item[1])) or "none"
 
-    print(f"Wrote {len(records)} conversations: {len(train)} for training ({train_path.as_posix()}), "
-          f"{len(val)} for validation ({val_path.as_posix()})")
+    print(f"Wrote {len(records)} conversations: {len(train) - len(external)} for training ({train_path.as_posix()}), "
+          f"{len(val)} for validation ({val_path.as_posix()})"
+          + (f", plus {len(external)} external ones in the training file" if external else ""))
     print(f"  kinds: {counts(report['kinds'])}")
     print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
     print(f"  field tools: {counts(report['tools'])}; casualty reports: {report['reports']}")
@@ -1614,6 +1634,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  countries: {counts(report['countries'])}; {report['with_trip_details']} with a trip-details line")
     print(f"  left out: {sum(report['rejected'].values())} ({counts(report['rejected'])})")
     print(f"  longest: {report['longest_tokens']:,} tokens (max_tokens {config['max_tokens']:,})")
+    if external:
+        left_out = sum(n for source in ("hermes", "when2call") for stats in mixed.get(source, {}).values()
+                       if isinstance(stats, dict) for n in stats.get("left_out", {}).values())
+        print(f"  external: {mix_external.counts_line(mixed)}; {mixed['examples']} training examples; "
+              f"{left_out} left out (python -m ota.training.mix_external shows why)")
     print(teacher.summary())
     print(f"Next: check the {len(rows)} conversations in {review_path.as_posix()} against their source extract, "
           f"putting OK or wrong in verdict. The report is {report_path.as_posix()}; what was left out, and why, "
