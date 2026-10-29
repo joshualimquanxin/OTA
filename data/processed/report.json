@@ -1,0 +1,354 @@
+{
+  "ifrc2025": {
+    "pages": 412,
+    "characters": 364318,
+    "sections": 657,
+    "sections_dropped": 836,
+    "pieces": {
+      "200": 843,
+      "400": 690,
+      "800": 659
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 401,
+      "800": 801
+    }
+  },
+  "atp3-50-21": {
+    "pages": 94,
+    "characters": 196407,
+    "sections": 82,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 305,
+      "400": 176,
+      "800": 110
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 404,
+      "800": 799
+    }
+  },
+  "np_snakebite_2019": {
+    "pages": 88,
+    "characters": 98338,
+    "sections": 30,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 174,
+      "400": 92,
+      "800": 54
+    },
+    "longest_piece_tokens": {
+      "200": 205,
+      "400": 408,
+      "800": 813
+    }
+  },
+  "who_searo_2016": {
+    "pages": 193,
+    "characters": 379148,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 696,
+      "400": 332,
+      "800": 168
+    },
+    "longest_piece_tokens": {
+      "200": 220,
+      "400": 435,
+      "800": 849
+    }
+  },
+  "cdc_yb2026_heat": {
+    "pages": 8,
+    "characters": 26523,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 44,
+      "400": 20,
+      "800": 9
+    },
+    "longest_piece_tokens": {
+      "200": 203,
+      "400": 408,
+      "800": 803
+    }
+  },
+  "cdc_yb2026_altitude": {
+    "pages": 9,
+    "characters": 30289,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 55,
+      "400": 24,
+      "800": 12
+    },
+    "longest_piece_tokens": {
+      "200": 206,
+      "400": 409,
+      "800": 792
+    }
+  },
+  "cdc_yb2026_zoonotic": {
+    "pages": 6,
+    "characters": 19910,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 35,
+      "400": 15,
+      "800": 7
+    },
+    "longest_piece_tokens": {
+      "200": 209,
+      "400": 413,
+      "800": 831
+    }
+  },
+  "cdc_yb2026_poisonings": {
+    "pages": 10,
+    "characters": 39693,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 64,
+      "400": 30,
+      "800": 13
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 401,
+      "800": 807
+    }
+  },
+  "cdc_yb2026_injury": {
+    "pages": 6,
+    "characters": 22766,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 34,
+      "400": 16,
+      "800": 7
+    },
+    "longest_piece_tokens": {
+      "200": 204,
+      "400": 405,
+      "800": 813
+    }
+  },
+  "cdc_yb2026_water": {
+    "pages": 6,
+    "characters": 23629,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 36,
+      "400": 16,
+      "800": 8
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 412,
+      "800": 812
+    }
+  },
+  "cdc_yb2026_nepal": {
+    "pages": 6,
+    "characters": 19309,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 32,
+      "400": 15,
+      "800": 7
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 400,
+      "800": 799
+    }
+  },
+  "nws_lightning": {
+    "pages": 2,
+    "characters": 5018,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 7,
+      "400": 4,
+      "800": 2
+    },
+    "longest_piece_tokens": {
+      "200": 197,
+      "400": 396,
+      "800": 763
+    }
+  },
+  "jp_moe_heat": {
+    "pages": 2,
+    "characters": 1919,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 3,
+      "400": 2,
+      "800": 1
+    },
+    "longest_piece_tokens": {
+      "200": 189,
+      "400": 296,
+      "800": 485
+    }
+  },
+  "fcdo_my": {
+    "pages": 12,
+    "characters": 17097,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 22,
+      "400": 11,
+      "800": 5
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 403,
+      "800": 808
+    }
+  },
+  "fcdo_np": {
+    "pages": 12,
+    "characters": 17737,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 25,
+      "400": 12,
+      "800": 6
+    },
+    "longest_piece_tokens": {
+      "200": 203,
+      "400": 404,
+      "800": 798
+    }
+  },
+  "fcdo_jp": {
+    "pages": 13,
+    "characters": 19505,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 27,
+      "400": 13,
+      "800": 6
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 407,
+      "800": 802
+    }
+  },
+  "wms_heat_2024": {
+    "pages": 16,
+    "characters": 79687,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 128,
+      "400": 60,
+      "800": 28
+    },
+    "longest_piece_tokens": {
+      "200": 204,
+      "400": 404,
+      "800": 805
+    }
+  },
+  "wms_hypothermia_2019": {
+    "pages": 23,
+    "characters": 103710,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 171,
+      "400": 79,
+      "800": 38
+    },
+    "longest_piece_tokens": {
+      "200": 201,
+      "400": 404,
+      "800": 800
+    }
+  },
+  "wms_altitude_2024": {
+    "pages": 18,
+    "characters": 94194,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 157,
+      "400": 73,
+      "800": 34
+    },
+    "longest_piece_tokens": {
+      "200": 217,
+      "400": 425,
+      "800": 807
+    }
+  },
+  "wms_water_2024": {
+    "pages": 22,
+    "characters": 113709,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 191,
+      "400": 90,
+      "800": 44
+    },
+    "longest_piece_tokens": {
+      "200": 247,
+      "400": 489,
+      "800": 803
+    }
+  },
+  "wms_lightning_2014": {
+    "pages": 10,
+    "characters": 43602,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 68,
+      "400": 32,
+      "800": 16
+    },
+    "longest_piece_tokens": {
+      "200": 203,
+      "400": 402,
+      "800": 807
+    }
+  },
+  "my_snakebite_2017": {
+    "pages": 113,
+    "characters": 154536,
+    "sections": 1,
+    "sections_dropped": 0,
+    "pieces": {
+      "200": 286,
+      "400": 141,
+      "800": 67
+    },
+    "longest_piece_tokens": {
+      "200": 246,
+      "400": 476,
+      "800": 815
+    }
+  }
+}

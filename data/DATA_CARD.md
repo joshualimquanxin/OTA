@@ -18,7 +18,7 @@ Every source we use, one row each. The files themselves stay out of git: the PDF
 | `atp3-50-21` | US Army ATP 3-50.21 *Survival*, September 2018 (the current edition) | https://irp.fas.org/doddir/army/atp3-50-21.pdf (official source: armypubs.army.mil) | 23 Oct 2026 | US government work; "Approved for public release; distribution is unlimited" | Survival skills only: chapters 3 and 5 to 8 (water, fire, shelter, navigation, equipment). Search, training data | Pages 55 to 70 and 117 to 194 only. Chapter 2 (first aid; its snakebite advice is dangerous) and chapter 4 are dropped |
 | `np_snakebite_2019` | National Guidelines for Snakebite Management in Nepal (2019), Epidemiology and Disease Control Division, Government of Nepal | https://cdn.who.int/media/docs/default-source/nepal-documents/communicable-disease_nepal/national-guidelines-for-snakebite-management-in-nepal-(2019).pdf | 23 Oct 2026 | Government guideline, no licence stated; treated as all rights reserved | Search (country `NP`) and answer key only | Pages 13 on (the chapters); sections from the numbered headings. `country: "NP"` on every piece |
 | `who_searo_2016` | WHO Regional Office for South-East Asia, *Guidelines for the management of snakebites*, 2nd edition (2016) | https://www.who.int/publications/i/item/9789290225300 | 23 Oct 2026 | WHO: all rights reserved | Search and answer key only (covers South-East Asia, Malaysia included) | Pages 16 on; one section for now (its numbered lists look like headings); `extraction: plain` for its two columns |
-| `my_snakebite_2017` | *Guideline: Management of Snakebite*, Ministry of Health Malaysia (2017) | https://moh.gov.my/moh/resources/Penerbitan/Garis%20Panduan/Garis%20Panduan%20Umum(KKM)/Guideline%20Management%20Of%20Snakebite.pdf | 27 Oct 2026 | Unknown; treated as all rights reserved | Search (country `MY`) and answer key only | Pages 1 to 113; whole guideline; `sections: none` for now; `country: "MY"` on every piece |
+| `my_snakebite_2017` | *Guideline: Management of Snakebite*, Ministry of Health Malaysia (2017) | https://moh.gov.my/moh/resources/Penerbitan/Garis%20Panduan/Garis%20Panduan%20Umum(KKM)/Guideline%20Management%20Of%20Snakebite.pdf | 27 Oct 2026 | Unknown; treated as all rights reserved | Search (country `MY`) and answer key only | Pages 1 to 113; whole guideline (includes hospital/antivenom management; pre-hospital and first-aid content is present throughout and the guideline is kept whole to preserve context for search/answer key use in this scope); `sections: none` for now; `country: "MY"` on every piece |
 | `cdc_yb2026_heat` | CDC Yellow Book 2026: Heat and Cold Illness in Travelers | https://www.cdc.gov/yellow-book/hcp/environmental-hazards-risks/heat-and-cold-illness-in-travelers.html | 27 Oct 2026 | US government work, public domain | Search, answer key, training data | Pages 1 to 8; one chapter; `sections: none` for now |
 | `cdc_yb2026_altitude` | CDC Yellow Book 2026: High-Altitude Travel and Altitude Illness | https://www.cdc.gov/yellow-book/hcp/environmental-hazards-risks/high-altitude-travel-and-altitude-illness.html | 27 Oct 2026 | US government work, public domain | Search, answer key, training data | Pages 1 to 9; one chapter; `sections: none` for now |
 | `cdc_yb2026_zoonotic` | CDC Yellow Book 2026: Zoonotic Exposures: Bites, Scratches, and Other Hazards | https://www.cdc.gov/yellow-book/hcp/environmental-hazards-risks/zoonotic-exposures.html | 27 Oct 2026 | US government work, public domain | Search, answer key, training data | Pages 1 to 6; one chapter; `sections: none` for now |
@@ -27,7 +27,7 @@ Every source we use, one row each. The files themselves stay out of git: the PDF
 | `cdc_yb2026_water` | CDC Yellow Book 2026: Water Disinfection for Travelers | https://www.cdc.gov/yellow-book/hcp/preparing-international-travelers/water-disinfection-for-travelers.html | 27 Oct 2026 | US government work, public domain | Search, answer key, training data | Pages 1 to 6; one chapter; `sections: none` for now |
 | `cdc_yb2026_nepal` | CDC Yellow Book 2026: Nepal destination page | https://www.cdc.gov/yellow-book/hcp/asia/nepal.html | 27 Oct 2026 | US government work, public domain | Search (country `NP`), answer key, training data | Pages 1 to 6; one destination page; `country: "NP"`; `sections: none` |
 | `nws_lightning` | US National Weather Service, Lightning Safety (two-page brochure) | https://www.weather.gov/safety/lightning | 27 Oct 2026 | US government work (NOAA/NWS), public domain | Search, answer key, training data. The NWS heat index and wind chill formulas are also the basis of two tools | Pages 1 to 2; saved brochure, not the full web page; `sections: none` |
-| `jp_moe_heat` | Japan Ministry of the Environment, Heat Illness Prevention Information: About heat illness (English) | https://www.wbgt.env.go.jp/en/doc_prevention.php | 27 Oct 2026 | Public Data License 1.0 (PDL 1.0); cite MOE; see https://www.wbgt.env.go.jp/en/tos.php | Search (country `JP`), answer key, training data | Pages 1 to 4; "About heat illness" text; `sections: none`. First Aid image (`heatillness_checksheet.png`) kept separately |
+| `jp_moe_heat` | Japan Ministry of the Environment, Heat Illness Prevention Information: About heat illness (English) | https://www.wbgt.env.go.jp/en/doc_prevention.php | 27 Oct 2026 | Public Data License 1.0 (PDL 1.0); cite MOE; see https://www.wbgt.env.go.jp/en/tos.php | Search (country `JP`), answer key, training data | Pages 1 to 2; "About heat illness" text; `sections: none`. First Aid image (`heatillness_checksheet.png`) kept separately. Source: "Source: Ministry of the Environment Heat Illness Prevention Information website (https://www.wbgt.env.go.jp/en/doc_prevention.php)". Created by editing Heat Illness Prevention Information (Ministry of the Environment) (same URL); edited by the OTA team. |
 | `fcdo_my` | UK FCDO travel advice for Malaysia: Safety and security; Health | https://www.gov.uk/foreign-travel-advice/malaysia/safety-and-security and https://www.gov.uk/foreign-travel-advice/malaysia/health | 27 Oct 2026 | Open Government Licence v3.0 | Search (country `MY`), answer key, training data | Pages 1 to 12; Safety and security + Health merged; `sections: none` |
 | `fcdo_np` | UK FCDO travel advice for Nepal: Safety and security; Health | https://www.gov.uk/foreign-travel-advice/nepal/safety-and-security and https://www.gov.uk/foreign-travel-advice/nepal/health | 27 Oct 2026 | Open Government Licence v3.0 | Search (country `NP`), answer key, training data | Pages 1 to 12; Safety and security + Health merged; `sections: none` |
 | `fcdo_jp` | UK FCDO travel advice for Japan: Safety and security; Health | https://www.gov.uk/foreign-travel-advice/japan/safety-and-security and https://www.gov.uk/foreign-travel-advice/japan/health | 27 Oct 2026 | Open Government Licence v3.0 | Search (country `JP`), answer key, training data | Pages 1 to 13; Safety and security + Health merged; `sections: none` |
@@ -35,7 +35,7 @@ Every source we use, one row each. The files themselves stay out of git: the PDF
 | `wms_hypothermia_2019` | Wilderness Medical Society clinical practice guidelines: Out-of-Hospital Evaluation and Treatment of Accidental Hypothermia, 2019 update | https://doi.org/10.1016/j.wem.2019.10.002 | 27 Oct 2026 | Journal copyright, all rights reserved (© Wilderness Medical Society / SAGE) | Search and answer key only; never training data | Pages 1 to 23; `extraction: plain` (two columns); `sections: none`; file stays in the team Drive |
 | `wms_altitude_2024` | Wilderness Medical Society clinical practice guidelines: Prevention, Diagnosis, and Treatment of Acute Altitude Illness, 2024 update | https://doi.org/10.1016/j.wem.2023.05.013 | 27 Oct 2026 | Journal copyright, all rights reserved (© Wilderness Medical Society / SAGE) | Search and answer key only; never training data | Pages 1 to 18; `extraction: plain` (two columns); `sections: none`; file stays in the team Drive |
 | `wms_water_2024` | Wilderness Medical Society clinical practice guidelines: Water Treatment for Wilderness, International Travel, and Austere Situations, 2024 update | https://doi.org/10.1177/10806032231218722 | 27 Oct 2026 | Journal copyright, all rights reserved (© Wilderness Medical Society / SAGE) | Search and answer key only; never training data | Pages 1 to 22; `extraction: plain` (two columns); `sections: none`; file stays in the team Drive |
-| `wms_lightning_2014` | Wilderness Medical Society practice guidelines: Prevention and Treatment of Lightning Injuries, 2014 update | https://doi.org/10.1016/j.wem.2014.05.004 | 27 Oct 2026 | Journal copyright, all rights reserved (© Wilderness Medical Society / SAGE) | Search and answer key only; never training data | Pages 1 to 10; `extraction: plain` (two columns); `sections: none`; file stays in the team Drive |
+| `wms_lightning_2014` | Wilderness Medical Society practice guidelines: Prevention and Treatment of Lightning Injuries, 2014 update | https://doi.org/10.1016/j.wem.2014.08.011 | 27 Oct 2026 | Journal copyright, all rights reserved (© Wilderness Medical Society / SAGE) | Search and answer key only; never training data | Pages 1 to 10; `extraction: plain` (two columns); `sections: none`; file stays in the team Drive |
 
 **Considered and not used:** IFRC 2020 (replaced by 2025); ATP 3-50.21 chapters 2 and 4; WMS acute pain 2024 (drug dosing is out of scope for a first-aid assistant); first-aid and triage question-answer sets on Hugging Face (ChatGPT-written, scraped from doctor sites or unlicensed; FirstAidQA's answers scored 3.7/5 on safety by clinicians); MIMIC-based triage data; any question-answer website.
 
@@ -46,9 +46,27 @@ Every source we use, one row each. The files themselves stay out of git: the PDF
 | `ifrc2025` | 412 | 657 (836 education and research sections) | 843 / 690 / 659 |
 | `atp3-50-21` | 94 | 82 | 305 / 176 / 110 |
 | `np_snakebite_2019` | 88 | 30 | 174 / 92 / 54 |
-| `who_searo_2016` | 193 | 1 | 701 / 338 / 175 |
+| `who_searo_2016` | 193 | 1 | 696 / 332 / 168 |
+| `my_snakebite_2017` | 113 | 1 (0) | 286 / 141 / 67 |
+| `cdc_yb2026_heat` | 8 | 1 (0) | 44 / 20 / 9 |
+| `cdc_yb2026_altitude` | 9 | 1 (0) | 55 / 24 / 12 |
+| `cdc_yb2026_zoonotic` | 6 | 1 (0) | 35 / 15 / 7 |
+| `cdc_yb2026_poisonings` | 10 | 1 (0) | 64 / 30 / 13 |
+| `cdc_yb2026_injury` | 6 | 1 (0) | 34 / 16 / 7 |
+| `cdc_yb2026_water` | 6 | 1 (0) | 36 / 16 / 8 |
+| `cdc_yb2026_nepal` | 6 | 1 (0) | 32 / 15 / 7 |
+| `nws_lightning` | 2 | 1 (0) | 7 / 4 / 2 |
+| `jp_moe_heat` | 2 | 1 (0) | 3 / 2 / 1 |
+| `fcdo_my` | 12 | 1 (0) | 22 / 11 / 5 |
+| `fcdo_np` | 12 | 1 (0) | 25 / 12 / 6 |
+| `fcdo_jp` | 13 | 1 (0) | 27 / 13 / 6 |
+| `wms_heat_2024` | 16 | 1 (0) | 128 / 60 / 28 |
+| `wms_hypothermia_2019` | 23 | 1 (0) | 171 / 79 / 38 |
+| `wms_altitude_2024` | 18 | 1 (0) | 157 / 73 / 34 |
+| `wms_water_2024` | 22 | 1 (0) | 191 / 90 / 44 |
+| `wms_lightning_2014` | 10 | 1 (0) | 68 / 32 / 16 |
 
-Token counts are Qwen3's. The 18 S1 PDFs were collected on 27 Oct 2026; they are not cut yet, so their piece counts go here after S2.
+Token counts are Qwen3's. All 22 sources are cut (pieces in `data/processed/`, indexed by `python -m ota.retrieval.chunk` or the saved index).
 
 ## Emergency numbers (the `emergency_contacts` tool)
 

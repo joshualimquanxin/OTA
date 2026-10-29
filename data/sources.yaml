@@ -87,6 +87,7 @@ sources:
     title: "US National Weather Service, Lightning Safety"
     file: nws_lightning.pdf
     sections: none
+    extraction: plain         # two columns: layout mode would read across both
 
   # S1 (Xavier): Japan Ministry of the Environment. "About heat illness" (4 pages) is
   # the text source; the First Aid page is one image and is kept separately with the
@@ -96,6 +97,7 @@ sources:
     file: jp_moe_heat.pdf
     country: JP
     sections: none
+    extraction: plain
 
   # S1 (Xavier): UK FCDO travel advice, "Safety and security" and "Health" merged per country.
   - id: fcdo_my
