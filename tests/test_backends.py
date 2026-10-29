@@ -1,8 +1,12 @@
+import shutil
+
 import pytest
+from transformers import AutoTokenizer
 
 from ota.agent import prompt
-from ota.agent.backends import BackendError, FakeBackend, Turn, parse_tool_calls
+from ota.agent.backends import BackendError, FakeBackend, HFBackend, Turn, parse_tool_calls
 from ota.eval import checks
+from ota.training import sft_data
 
 ONE_CALL = '<tool_call>\n{"name": "search_manuals", "arguments": {"query": "burn", "k": 3, "country": "MY"}}\n</tool_call>'
 TWO_CALLS = ('<tool_call>\n{"name": "emergency_contacts", "arguments": {"country_code": "MY"}}\n</tool_call>\n'
@@ -69,3 +73,38 @@ def test_seen_keeps_what_each_call_received_even_if_the_caller_keeps_growing_its
     messages[0]["content"] = "changed"
     fake.complete(messages)
     assert len(fake.seen[0]) == 1 and fake.seen[0][0]["content"] == "A snake bite" and len(fake.seen[1]) == 2
+
+
+def test_the_hf_backend_renders_with_the_tools_and_thinking_off(tiny_model_dir):
+    backend = HFBackend(str(tiny_model_dir), max_new_tokens=8, device="cpu")
+    text = backend.render([{"role": "system", "content": "S"}, {"role": "user", "content": "U"}])
+    assert text.endswith(sft_data.THINKING_OFF) and "<tools>" in text and '"name": "search_manuals"' in text
+
+
+def test_the_hf_backend_returns_a_turn_of_the_right_shape(tiny_model_dir):
+    backend = HFBackend(str(tiny_model_dir), max_new_tokens=8, device="cpu")
+    turn = backend.complete([{"role": "user", "content": "Hi"}])
+    assert isinstance(turn, Turn) and 0 < turn.completion_tokens <= 8 and turn.prompt_tokens > 0
+    assert "<|im_end|>" not in turn.raw_text and turn.gen_s >= 0
+
+
+def test_the_thinking_switch_is_left_out_when_the_template_has_none(tiny_model_dir, tmp_path):
+    copy = tmp_path / "no-think"
+    shutil.copytree(tiny_model_dir, copy)
+    tokenizer = AutoTokenizer.from_pretrained(copy)
+    tokenizer.chat_template = tokenizer.chat_template.replace("enable_thinking", "no_such_flag")
+    tokenizer.save_pretrained(copy)
+    assert "enable_thinking" not in (AutoTokenizer.from_pretrained(copy).chat_template or "")
+    backend = HFBackend(str(copy), max_new_tokens=4, device="cpu")
+    assert backend.thinking_switch is False and not backend.render([{"role": "user", "content": "U"}]).endswith(sft_data.THINKING_OFF)
+
+
+def test_a_model_that_is_not_cached_says_how_to_download_it(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(BackendError, match="Download a Hugging Face model"):
+        HFBackend("Qwen/No-Such-Model-1B", device="cpu")
+
+
+def test_the_hf_backend_describes_its_model_and_adapter(tiny_model_dir):
+    info = HFBackend(str(tiny_model_dir), max_new_tokens=4, device="cpu").describe()
+    assert info["adapter"] == "none" and info["thinking_switch"] == "True" and info["model"] == str(tiny_model_dir)

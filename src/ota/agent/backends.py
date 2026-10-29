@@ -139,3 +139,71 @@ class FakeBackend:
 
     def describe(self) -> dict[str, str]:
         return {"model": "fake"}
+
+
+class HFBackend:
+    """Qwen3 through transformers (the cluster): thinking off, greedy, an optional LoRA adapter merged in."""
+
+    def __init__(self, model: str, *, adapter: str | None = None, max_new_tokens: int = 600,
+                 device: str | None = None) -> None:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        self.model_name = model
+        self.adapter = adapter
+        self.max_new_tokens = max_new_tokens
+        self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        try:
+            self.tokenizer = AutoTokenizer.from_pretrained(model)
+            dtype = torch.bfloat16 if self.device.startswith("cuda") else torch.float32
+            self.model = AutoModelForCausalLM.from_pretrained(model, dtype=dtype)
+        except OSError as problem:
+            raise BackendError(f"{model} isn't in the Hugging Face cache on this machine: "
+                               "console → Setup actions → Download a Hugging Face model") from problem
+        self.thinking_switch = "enable_thinking" in (self.tokenizer.chat_template or "")
+        if adapter:
+            from peft import PeftModel
+
+            self.model = PeftModel.from_pretrained(self.model, adapter).merge_and_unload()
+        self.model.to(self.device)
+        self.model.eval()
+
+    def render(self, messages: list[dict]) -> str:
+        extra = {"enable_thinking": False} if self.thinking_switch else {}
+        return self.tokenizer.apply_chat_template(messages, tools=prompt.TOOLS, add_generation_prompt=True,
+                                                  tokenize=False, **extra)
+
+    def complete(self, messages: list[dict]) -> Turn:
+        import time
+
+        import torch
+        from transformers import GenerationConfig
+
+        tokenizer = self.tokenizer
+        batch = tokenizer(self.render(messages), return_tensors="pt", add_special_tokens=False).to(self.device)
+        settings = GenerationConfig(max_new_tokens=self.max_new_tokens, do_sample=False,
+                                    pad_token_id=tokenizer.pad_token_id, eos_token_id=tokenizer.eos_token_id)
+        started = time.perf_counter()
+        with torch.no_grad():
+            output = self.model.generate(**batch, generation_config=settings)
+        gen_s = time.perf_counter() - started
+        prompt_tokens = batch["input_ids"].shape[1]
+        new = output[0, prompt_tokens:].tolist()
+        if tokenizer.eos_token_id in new:
+            new = new[:new.index(tokenizer.eos_token_id) + 1]
+        raw_text = tokenizer.decode(new, skip_special_tokens=False).split(tokenizer.eos_token)[0]
+        text, calls = parse_tool_calls(raw_text)
+        return Turn(text=text, raw_text=raw_text, tool_calls=calls, prompt_tokens=prompt_tokens,
+                    completion_tokens=len(new), gen_s=gen_s)
+
+    def describe(self) -> dict[str, str]:
+        from ota import runs
+
+        weights = f"{self.adapter}/adapter_model.safetensors" if self.adapter else None
+        return {
+            "model": self.model_name,
+            "base_model_revision": runs.model_revision(self.model_name),
+            "adapter": self.adapter or "none",
+            "adapter_sha256": runs.file_sha256(weights) if weights else "none",
+            "thinking_switch": str(self.thinking_switch),
+        }
