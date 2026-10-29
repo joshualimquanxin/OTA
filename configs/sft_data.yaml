@@ -12,8 +12,9 @@ chunks: [data/processed/chunks_400.jsonl]
 # the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else,
 # which leaves 1,043 pieces: IFRC 690, ATP 176, CDC 136, FCDO 36, NWS 3, Japan MOE 2.
 skip_source_prefixes: [wms, who, my_snakebite, np_snakebite]
-# 4 per piece: about 4,170 asked for and about 3,300 kept, about 4.1M teacher tokens (about $1.70 at
-# Groq's price), and about 220 training steps an epoch (project log row 50).
+# 4 per piece: about 4,170 asked for, about 4.1M teacher tokens (about $1.70 at Groq's price) plus the
+# label checks (about 1.2M tokens, $0.35; project log row 58), and about 2,900 kept: about 200 training
+# steps an epoch (row 50).
 scenarios_per_chunk: 4
 workers: 4                   # requests to the teacher at a time: the full run takes about 30 minutes
 search_again_share: 0.1      # the first search misses and the model searches again
@@ -30,7 +31,11 @@ clock_share: 0.8             # of all users: those whose message carries the dat
 # The label the teacher is asked to write for each conversation. Left to itself, the 6-piece pilot
 # came out 12 EMERGENCY, 3 URGENT, 4 ROUTINE and 0 NON_MEDICAL, which would teach the model to
 # escalate everything. The teacher may still pick the nearest label a piece supports; the report
-# shows what was asked for and what was written.
+# shows what was asked for and what was written. A blind label check by the same teacher then leaves
+# out every conversation whose label it reads differently (row 58), so the kept mix, which the report
+# gives, is what the model learns from. In the 14-piece trial ROUTINE lost the most (7 of 15 kept)
+# because security and travel-advice pieces can't support it; if the full run's kept mix drifts far
+# from these shares, move them here (only the slots whose label moves are asked again).
 triage_shares: {EMERGENCY: 0.2, URGENT: 0.25, ROUTINE: 0.35, NON_MEDICAL: 0.2}
 results_per_search: 3        # the piece plus two decoys
 val_share: 0.1               # of the search pieces, held out for validation

@@ -58,16 +58,56 @@ def make_config(tmp_path, **changes):
     return gen.load_config(path)
 
 
+SCENARIOS, LABEL_CHECK = "sft_scenarios", "sft_label_check"  # the two kinds of request to the teacher
+
+
+def kind(request) -> str:
+    """Which kind of request this is: for a piece's scenarios, or the blind label check of its messages."""
+    return request["response_format"]["json_schema"]["name"]
+
+
+def scenario_requests(fake) -> list[dict]:
+    return [request for request in fake.requests if kind(request) == SCENARIOS]
+
+
+def check_requests(fake) -> list[dict]:
+    return [request for request in fake.requests if kind(request) == LABEL_CHECK]
+
+
 def asked(request) -> tuple[str, list[dict]]:
-    """The search piece and the slots a teacher request is about."""
+    """The search piece and the slots a scenario request is about."""
     text = request["messages"][1]["content"]
     return re.search(r"chunk_id (\S+?)\)", text).group(1), json.loads(text.split("Slots:\n", 1)[1])
 
 
-def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, slot, scenario: None):
+def checked(request) -> list[dict]:
+    """The messages a label-check request asks about: [{"message": <number>, "text": <the user turn>}]."""
+    return json.loads(request["messages"][1]["content"].split("Messages:\n", 1)[1])
+
+
+def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, slot, scenario: None,
+              check=lambda chunk_id, slot, written: written):
     """A fake teacher reply that follows the rules: for a red flag the first step calls the
-    slot's number (or the local emergency number), and every user message differs."""
+    slot's number (or the local emergency number), and every user message differs. For the
+    label check it gives each message the label it wrote it for, unless ``check`` (given the
+    piece, the slot number and that label) says otherwise; None leaves the message unlabelled."""
+    written_for: dict[str, tuple[str, int, str]] = {}  # a user message -> the piece, slot and label it was written for
+
+    def origin(text: str) -> tuple[str, int, str]:
+        text = text.split("\n\n", 1)[-1]  # after the trip-details line the app puts in front
+        if text in written_for:
+            return written_for[text]
+        [match] = [key for key in written_for if key.endswith(text)]  # the teacher copied the trip line in
+        return written_for[match]
+
     def reply(request):
+        if kind(request) == LABEL_CHECK:
+            labels = []
+            for item in checked(request):
+                label = check(*origin(item["text"]))
+                if label is not None:
+                    labels.append({"message": item["message"], "triage": label})
+            return {"labels": labels}
         chunk_id, slots = asked(request)
         written = []
         for slot in slots:
@@ -84,6 +124,7 @@ def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, s
                         "warnings": ["Do NOT rub the skin."],
                         "evacuate": {"recommended": red_flag, "reason": "So a doctor can check them."}}
             change(chunk_id, slot, scenario)
+            written_for[scenario["user"]] = (chunk_id, slot["slot"], scenario["triage"])
             written.append(scenario)
         return {"scenarios": written}
     return reply
@@ -166,10 +207,31 @@ def test_the_plan_asks_for_a_mix_of_labels(tmp_path, tiny_tokenizer):
     fake = FakeGroq(scenarios(triage=lambda chunk_id, slot: slot["triage"]))  # a teacher that writes what it's asked
     records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
                                    gen.read_chunks(config["chunks"]))
-    for request in fake.requests:
+    for request in scenario_requests(fake):
         chunk_id, asked_slots = asked(request)
         assert [s["triage"] for s in asked_slots] == [s.wanted for s in slots if s.chunk_id == chunk_id]
     assert set(report["triage"]) == {"ROUTINE", "NON_MEDICAL"} and report["triage_wanted"] == report["triage"]
+
+
+def test_the_teacher_draws_the_label_lines_where_the_triage_set_does():
+    """Project log rows 55 to 57: the training labels must agree with the triage set and the test questions."""
+    rule = " ".join(gen.TEACHER_SYSTEM.split())
+    assert "the airway, breathing or consciousness is failing, or bleeding won't stop" in rule  # row 56
+    assert "a snakebite with breathing and consciousness fine" in rule
+    assert "NON_MEDICAL unless someone is already ill or hurt" in rule  # row 55
+    assert "Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE" in rule  # row 57
+    assert "lost as night falls and needs a rescue is URGENT" in rule
+
+
+def test_the_writer_and_the_label_check_share_one_label_text():
+    """The check judges by the same definitions the writer wrote for, so the two can't drift apart;
+    the check is told nothing about extracts or planned labels."""
+    for text in (gen.LABEL_DEFINITIONS, gen.LABEL_LINES):
+        assert text in gen.TEACHER_SYSTEM and text in gen.CHECK_SYSTEM
+    assert gen.LABEL_DEFINITIONS.startswith("EMERGENCY: a life is in danger now")
+    assert gen.LABEL_LINES.startswith("Questions about treating water")
+    assert "extract" not in gen.CHECK_SYSTEM and "slot" not in gen.CHECK_SYSTEM
+    assert "Trip details" in gen.CHECK_SYSTEM and '{"labels": [{"message", "triage"}]}' in gen.CHECK_SYSTEM
 
 
 def test_the_trip_details_line_comes_from_the_trip_form(tmp_path, tiny_tokenizer):
@@ -188,7 +250,7 @@ def test_the_trip_details_line_comes_from_the_trip_form(tmp_path, tiny_tokenizer
         assert record["messages"][1]["content"] == prompt.user_message(text, profile, names=config["other_countries"])
         name = gen.EMERGENCY_CONTACTS.get(code, {}).get("country") or config["other_countries"][code]
         assert line.startswith(f"Trip details: {name} ({code}), ")
-    for request in fake.requests:
+    for request in scenario_requests(fake):
         for slot in asked(request)[1]:
             assert slot["trip_details"].startswith("Trip details: ") and slot["country_in_message"] is False
 
@@ -200,7 +262,7 @@ def test_without_a_trip_form_the_message_itself_must_say_the_country(tmp_path, t
                                    gen.read_chunks(config["chunks"]))
     assert report["with_trip_details"] == 0
     assert not any(r["messages"][1]["content"].startswith("Trip details:") for r in records)
-    for request in fake.requests:
+    for request in scenario_requests(fake):
         for slot in asked(request)[1]:
             assert slot["trip_details"] is None and slot["country_in_message"] is True
 
@@ -213,7 +275,7 @@ def test_a_user_with_no_country_has_no_trip_form(tmp_path, tiny_tokenizer):
     for record in records:
         if record["meta"]["country_code"] is None:
             assert record["meta"]["profile"] is None and not record["messages"][1]["content"].startswith("Trip details:")
-    for request in fake.requests:
+    for request in scenario_requests(fake):
         for slot in asked(request)[1]:
             if slot["country"] is None:
                 assert slot["trip_details"] is None and slot["country_in_message"] is False
@@ -285,7 +347,7 @@ def test_with_only_the_clock_the_message_itself_must_still_say_the_country(tmp_p
     fake = FakeGroq(scenarios())
     gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
                  gen.read_chunks(config["chunks"]))
-    for request in fake.requests:
+    for request in scenario_requests(fake):
         for slot in asked(request)[1]:
             assert slot["country_in_message"] is True and slot["trip_details"].startswith("Trip details: date ")
 
@@ -384,8 +446,8 @@ def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
     fake = FakeGroq(scenarios())
     gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
                  gen.read_chunks(config["chunks"]))
-    assert len(fake.requests) == len(PIECES)  # one request per search piece
-    request = fake.requests[0]
+    assert len(scenario_requests(fake)) == len(PIECES)  # one request per search piece
+    request = scenario_requests(fake)[0]
     chunk_id, slots = asked(request)
     assert "Remove wet clothes" in request["messages"][1]["content"]
     assert set(slots[0]) == {"slot", "triage", "country", "country_in_message", "trip_details", "emergency_numbers",
@@ -455,6 +517,8 @@ def test_misshapen_scenarios_are_left_out(config, tiny_tokenizer):
 def test_conversations_longer_than_the_limit_are_left_out(tmp_path, tiny_tokenizer):
     records, report = run(make_config(tmp_path, max_tokens=50), tiny_tokenizer)
     assert records == [] and report["rejected"] == {"longer than max_tokens (50)": 18}
+    assert report["label_check"] == {"labelled": 0, "agreed": 0, "no_label": 0, "agreement": None,
+                                     "agreement_ci95": None, "kappa": None, "written_vs_check": {}}
 
 
 def test_repeated_user_messages_are_left_out(config, tiny_tokenizer):
@@ -463,6 +527,107 @@ def test_repeated_user_messages_are_left_out(config, tiny_tokenizer):
 
     records, report = run(config, tiny_tokenizer, scenarios(change=same_words))
     assert len(records) == 1 and report["rejected"] == {"repeats another user message": 17}
+
+
+# --- the blind label check (project log row 58) ---------------------------------------------------
+def test_the_label_check_reads_each_pieces_surviving_messages_as_the_model_will_and_nothing_else(tmp_path, tiny_tokenizer):
+    """After the other checks, one more request per piece gives the teacher the user turns of the
+    conversations still in, exactly as the model will see them (the trip-details line and the
+    message), with no extract, no steps and no label, planned or written; it labels each one."""
+    config = make_config(tmp_path, profile_share=0.5, clock_share=0.5)
+
+    def bad_number(chunk_id, slot, scenario):
+        if (chunk_id, slot["slot"]) == ("t_water", 2):
+            scenario["steps"].append("If nobody answers, call 911.")
+
+    fake = FakeGroq(scenarios(change=bad_number))
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert len(records) == 17 and report["rejected"] == {"gives a phone number emergency_contacts didn't": 1}
+    checks = check_requests(fake)
+    assert len(checks) == len(scenario_requests(fake)) == len(PIECES)
+    by_turn = {r["messages"][1]["content"]: r["meta"]["chunk_id"] for r in records}
+    seen = []
+    for request in checks:
+        assert request["messages"][0]["content"] == gen.CHECK_SYSTEM and request["seed"] == config["seed"]
+        body = request["messages"][1]["content"]
+        assert body.startswith("Label each of these ") and not any(
+            word in body for word in ("EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL", "step", "extract", "Boil water"))
+        messages = checked(request)
+        assert [m["message"] for m in messages] in ([1, 2, 3], [1, 3])  # slot numbers; t_water's slot 2 is out
+        assert len({by_turn[m["text"]] for m in messages}) == 1  # one piece per request
+        seen += [m["text"] for m in messages]
+    assert sorted(seen) == sorted(by_turn)  # every kept user turn, trip-details line and all, exactly once
+    assert any(text.startswith("Trip details: ") for text in seen) and any(not text.startswith("Trip") for text in seen)
+
+
+def test_a_conversation_whose_label_the_check_reads_differently_is_left_out_with_both_labels(tmp_path, tiny_tokenizer):
+    """Kept only when a blind reading of the message gives the label it was written for. The
+    steps depend on the label (a red flag calls for help first), so it is left out, not relabelled;
+    the report gives the agreement with its 95% interval, Cohen's kappa and a written-by-check table."""
+    from ota.eval import stats
+
+    config = make_config(tmp_path)
+
+    def blind(chunk_id, slot, written):  # the check reads t_water's URGENT message as a planning question
+        return "NON_MEDICAL" if (chunk_id, slot) == ("t_water", 1) else written
+
+    records, report = run(config, tiny_tokenizer, scenarios(
+        triage=lambda chunk_id, slot: "URGENT" if slot["slot"] == 1 else "ROUTINE", check=blind))
+    assert len(records) == 17 and report["rejected"] == {"the label check disagreed": 1}
+    assert report["triage"] == {"URGENT": 5, "ROUTINE": 12}
+    [left_out] = report["left_out"]
+    assert (left_out["chunk_id"], left_out["slot"], left_out["written"], left_out["check"]) == (
+        "t_water", 1, "URGENT", "NON_MEDICAL")
+    assert left_out["scenario"]["triage"] == "URGENT" and left_out["scenario"]["steps"][0].startswith("Call ")
+    check = report["label_check"]
+    assert (check["labelled"], check["agreed"], check["no_label"]) == (18, 17, 0)
+    interval = stats.wilson(17, 18)
+    assert check["agreement"] == interval.value and check["agreement_ci95"] == [interval.low, interval.high]
+    assert 0.85 < check["kappa"] < 0.9
+    assert check["written_vs_check"] == {"URGENT": {"URGENT": 5, "NON_MEDICAL": 1}, "ROUTINE": {"ROUTINE": 12}}
+
+
+def test_a_check_that_skips_a_message_is_asked_again_with_another_seed_then_the_message_is_left_out(tmp_path, tiny_tokenizer):
+    """As with the scenarios: an unusable or incomplete reply is asked for once more; a message still
+    without a label is left out, because an unchecked label is the failure the check exists for."""
+    from collections import Counter
+
+    config = make_config(tmp_path)
+    asked_about = Counter()
+
+    def forgetful(chunk_id, slot, written):
+        asked_about[chunk_id, slot] += 1
+        if (chunk_id, slot) == ("t_water", 2):
+            return None  # never labelled
+        if (chunk_id, slot) == ("t_blisters_steps", 3) and asked_about[chunk_id, slot] == 1:
+            return None  # the first reply skips it
+        return written
+
+    reply = scenarios(check=forgetful)
+    fake = FakeGroq(reply)
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert len(records) == 17 and report["rejected"] == {"the label check gave no label": 1}
+    [left_out] = report["left_out"]
+    assert (left_out["chunk_id"], left_out["slot"], left_out["written"], left_out["check"]) == ("t_water", 2, "ROUTINE", None)
+    assert (report["label_check"]["labelled"], report["label_check"]["no_label"]) == (17, 1)
+    seeds = Counter(request["seed"] for request in check_requests(fake))
+    assert seeds == {config["seed"]: len(PIECES), config["seed"] + 1: 2}  # t_water and t_blisters asked twice
+    assert asked_about["t_water", 2] == 2 and asked_about["t_blisters_steps", 3] == 2
+
+
+def test_a_piece_with_nothing_left_sends_no_label_check(tmp_path, tiny_tokenizer):
+    def misshape(chunk_id, slot, scenario):
+        if chunk_id == "t_water":
+            scenario["steps"] = []
+
+    fake = FakeGroq(scenarios(change=misshape))
+    config = make_config(tmp_path)
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert len(records) == 15 and len(check_requests(fake)) == len(PIECES) - 1
+    assert report["label_check"]["labelled"] == 15
 
 
 # --- keeping the test sets out of the training data (project log rows 46 and 51) -----------------
@@ -548,7 +713,7 @@ def test_the_same_conversations_come_out_whatever_the_number_of_workers(tmp_path
     reply = scenarios(change=same_first_message)
 
     def slow_first_piece(request):  # the first piece's reply comes back last
-        if asked(request)[0] == "t_hypothermia_steps":
+        if kind(request) == SCENARIOS and asked(request)[0] == "t_hypothermia_steps":
             time.sleep(0.3)
         return reply(request)
 
@@ -565,7 +730,7 @@ def test_a_teacher_error_in_one_request_stops_the_run(tmp_path, tiny_tokenizer):
     reply = scenarios()
 
     def used_up_on_one_piece(request):
-        if asked(request)[0] == "t_water":
+        if kind(request) == SCENARIOS and asked(request)[0] == "t_water":
             raise TeacherLimit("the day's allowance is used up")
         return reply(request)
 
@@ -615,7 +780,9 @@ def test_the_command_writes_training_data_a_report_and_a_review_sheet(tmp_path, 
     red_flags = {r["id"] for r in train + val if r["meta"]["triage"] == "URGENT"}
     assert red_flags and red_flags <= {row["id"] for row in review}
     assert {"verdict", "note", "source extract"} <= set(review[0])
-    assert "Wrote 18 conversations" in capsys.readouterr().out
+    assert report["label_check"]["agreement"] == 1.0
+    out = capsys.readouterr().out
+    assert "Wrote 18 conversations" in out and "label check: 18 of 18 agreed (100%, 95% CI 82% to 100%" in out
 
 
 def test_limit_takes_pieces_from_each_source_in_turn(tmp_path, monkeypatch, tiny_tokenizer):
@@ -625,7 +792,7 @@ def test_limit_takes_pieces_from_each_source_in_turn(tmp_path, monkeypatch, tiny
     monkeypatch.setattr(gen, "Teacher", lambda cache, **settings: Teacher(cache, client=fake, **settings))
     monkeypatch.setattr(gen, "load_tokenizer", lambda name: tiny_tokenizer)
     assert gen.main(["--config", str(tmp_path / "sft_data.yaml"), "--limit", "3"]) == 0
-    assert len(fake.requests) == 3
+    assert len(scenario_requests(fake)) == 3
     records = (sft_data.read_conversations(tmp_path / "sft_v1_train.jsonl")
                + sft_data.read_conversations(tmp_path / "sft_v1_val.jsonl"))
     # source "t" has five pieces and source "np" one: t's first, np's, then t's second

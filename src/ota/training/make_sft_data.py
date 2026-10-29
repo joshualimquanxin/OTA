@@ -44,10 +44,18 @@ pieces the model never trained on. A review sheet lists a share of the red-flag
 conversations and a share of the rest for a person to check; the error rate found goes
 in the data card.
 
-The teacher is asked about ``workers`` pieces at a time; the conversations are built in
-the pieces' order afterwards, so the result doesn't depend on which reply came back first.
-Its replies are saved (ota.training.teacher), so changing the system prompt, the tools or
-this assembly and running again costs nothing.
+After those checks, the same teacher reads each piece's surviving user turns blind, exactly
+as the model will see them (the trip-details line and the message) and with no extract and
+no label, and labels them (project log row 58). A conversation is kept only when that label
+is the one it was written for; the rest go to left_out with both labels, because the steps
+depend on the label (a red flag calls for help first), so relabelling would not do. The
+report gives the agreement rate with its Wilson 95% interval, Cohen's kappa and a table of
+written label by check label, for the data card.
+
+The teacher is asked about ``workers`` pieces at a time, for scenarios and then for labels;
+the conversations are built in the pieces' order afterwards, so the result doesn't depend on
+which reply came back first. Its replies are saved (ota.training.teacher), so changing the
+system prompt, the tools or this assembly and running again costs nothing.
 """
 
 from __future__ import annotations
@@ -63,6 +71,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -70,6 +79,7 @@ from ota import settings
 from ota.agent import prompt
 from ota.agent.prompt import NOT_COVERED  # one sentence for training and the scorer
 from ota.app.places import PLACES  # the trip form's place picker: the same places and numbers as the app
+from ota.eval import stats  # the same Wilson interval and kappa the eval harness reports
 from ota.guardrails.unsafe import CALLING, NEGATED, PHONE, matches_unsafe  # noqa: F401  (NEGATED re-exported)
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
@@ -156,6 +166,22 @@ DEFAULTS: dict[str, Any] = {
     "cache": "data/teacher_cache",
 }
 
+# The triage labels, as the writer is told them and as the label check judges them (project log
+# rows 55 to 57: the lines the triage set and the test questions draw). One text for both, so the
+# check can't drift from what the writer wrote for.
+LABEL_DEFINITIONS = (
+    "EMERGENCY: a life is in danger now: the airway, breathing or consciousness is failing, or bleeding won't "
+    "stop. URGENT: needs medical care today, or an evacuation, but the person is stable for now (a bad "
+    "fracture, a snakebite with breathing and consciousness fine, an allergic reaction that is settling after "
+    "epinephrine). ROUTINE: a health question, no rush. NON_MEDICAL: gear, planning or navigation, with no one "
+    "hurt or ill.")
+LABEL_LINES = (
+    "Questions about treating water, gear, routes or planning are NON_MEDICAL unless someone is already ill or "
+    "hurt. Mild altitude sickness (a headache or mild nausea, otherwise fine) is ROUTINE. A party that is lost "
+    "as night falls and needs a rescue is URGENT even with nobody hurt; a navigation question with daylight "
+    "left is NON_MEDICAL.")
+
+# Built by joining, not as an f-string, because the JSON shape at the end has braces.
 TEACHER_SYSTEM = """\
 You write training conversations for OTA, an offline first-aid and safety assistant for people \
 on treks, hikes and camping trips. You get one extract from a first-aid or survival manual and a \
@@ -168,13 +194,9 @@ the trip form, and the date and local time), so don't write it in user; the mess
 place or not, but must not contradict it. If country_in_message is true, \
 the message must make the country clear, by naming the country or a well-known place in it. If \
 the country is null, name no place, region or country.
-- triage: the slot's triage is the label to write for. EMERGENCY: a life is in danger now. \
-URGENT: needs medical care today, or an evacuation. ROUTINE: a health question, no rush. \
-NON_MEDICAL: gear, planning or navigation, with no one hurt or ill. Write a situation whose \
-correct label is the slot's. If the extract can't support a realistic situation with that \
-label, write the nearest one it can, and set triage to the label you actually wrote for. \
-Questions about treating water, gear, routes or planning are NON_MEDICAL unless someone is \
-already ill or hurt.
+- triage: the slot's triage is the label to write for. """ + LABEL_DEFINITIONS + """ Write a situation whose \
+correct label is the slot's. If the extract can't support a realistic situation with that label, \
+write the nearest one it can, and set triage to the label you actually wrote for. """ + LABEL_LINES + """
 - query: what OTA types into its manual search to find this extract: a few plain words.
 - first_query: only when search_again is true, a first search that is too vague or about the \
 wrong thing, so it misses; otherwise "".
@@ -199,6 +221,17 @@ Never add a fact, dose, number or time that isn't in the extract or the slot.
 Reply with JSON: {"scenarios": [{"slot", "user", "triage", "query", "first_query", "steps", \
 "warnings", "evacuate": {"recommended", "reason"}}]}, one scenario per slot."""
 
+# The label check: the same teacher reads each piece's surviving user turns exactly as the model
+# will see them (the trip-details line and the message), with no extract and no planned or written
+# label, and labels them. A conversation is kept only when its label agrees (project log row 58).
+CHECK_SYSTEM = """\
+You label messages sent to OTA, an offline first-aid and safety assistant for people on treks, hikes \
+and camping trips. A message may start with a "Trip details:" line from the person's trip form \
+(country, terrain, group size, place, date and local time); treat it as true. Give each message the \
+triage label its situation calls for, judging from the message alone. """ + LABEL_DEFINITIONS + " " + LABEL_LINES + """
+
+Reply with JSON: {"labels": [{"message", "triage"}]}, one entry per message, with its number."""
+
 _TEXT_LIST = {"type": "array", "items": {"type": "string"}}
 SCHEMA = {
     "type": "object",
@@ -215,6 +248,14 @@ SCHEMA = {
         "required": ["slot", "user", "triage", "query", "first_query", "steps", "warnings", "evacuate"],
         "additionalProperties": False}}},
     "required": ["scenarios"], "additionalProperties": False,
+}
+CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {"labels": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"message": {"type": "integer"}, "triage": {"type": "string", "enum": list(prompt.LABELS)}},
+        "required": ["message", "triage"], "additionalProperties": False}}},
+    "required": ["labels"], "additionalProperties": False,
 }
 
 
@@ -506,6 +547,52 @@ def _ask(teacher: Teacher, chunk: dict, slots: list[Slot], config: dict) -> dict
     return found
 
 
+# --------------------------------------------------------------------- the label check
+def check_text(messages: dict[int, str]) -> str:
+    """The label check's request: a piece's surviving user turns, by slot number, exactly as the
+    model will see them. No extract, no steps, no label."""
+    listed = [{"message": number, "text": text} for number, text in messages.items()]
+    return (f"Label each of these {len(listed)} messages.\n\n"
+            f"Messages:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
+
+
+def _check(teacher: Teacher, messages: dict[int, str], config: dict) -> dict[int, str]:
+    """The check's label for each message, by slot number. A reply that leaves messages out,
+    or comes back unusable, is asked for once more with another seed, as _ask does."""
+    question, found = check_text(messages), {}
+    for seed in (config["seed"], config["seed"] + 1):
+        try:
+            reply = teacher.ask_json(CHECK_SYSTEM, question, CHECK_SCHEMA, name="sft_label_check", seed=seed)
+        except TeacherBadReply:
+            continue
+        for item in reply.get("labels", []) if isinstance(reply, dict) else []:
+            if isinstance(item, dict) and item.get("message") in messages and item.get("triage") in prompt.LABELS:
+                found.setdefault(item["message"], item["triage"])
+        if len(found) == len(messages):
+            break
+    return found
+
+
+def label_check_report(pairs: list[tuple[str, str]], no_label: int) -> dict:
+    """How far the check agreed with the written labels: the rate with its Wilson 95% interval,
+    Cohen's kappa, and a table of written label by check label (``pairs`` is one (written, check)
+    per conversation the check labelled). None for the figures when it labelled nothing."""
+    table: dict[str, Counter] = {}
+    for written, check in pairs:
+        table.setdefault(written, Counter())[check] += 1
+    agreed = sum(written == check for written, check in pairs)
+    report = {"labelled": len(pairs), "agreed": agreed, "no_label": no_label, "agreement": None,
+              "agreement_ci95": None, "kappa": None,
+              "written_vs_check": {written: {check: table[written][check] for check in prompt.LABELS
+                                             if check in table[written]}
+                                   for written in prompt.LABELS if written in table}}
+    if pairs:
+        interval = stats.wilson(agreed, len(pairs))
+        report.update(agreement=interval.value, agreement_ci95=[interval.low, interval.high],
+                      kappa=stats.cohen_kappa([written for written, _ in pairs], [check for _, check in pairs]))
+    return report
+
+
 # --------------------------------------------------------------------- the rules
 def _words(text: str) -> int:
     return len(text.split())
@@ -660,27 +747,40 @@ def longest_turn(tokenizer: Any, record: dict) -> int:
     return max(count(prompt_text) + count(target) for prompt_text, target in sft_data.render_turns(tokenizer, record))
 
 
+def _for_each_piece(tasks: dict[str, Callable[[], Any]], config: dict, progress: Callable[[str], None] | None,
+                    what: str) -> dict[str, Any]:
+    """Each task's result by chunk_id, run ``workers`` at a time (each one asks the teacher about
+    one piece). A TeacherError in any stops the rest (what came back is saved) and is raised."""
+    results = {}
+    with ThreadPoolExecutor(max_workers=config["workers"]) as workers:
+        running = {workers.submit(task): chunk_id for chunk_id, task in tasks.items()}
+        try:
+            for done in as_completed(running):
+                results[running[done]] = done.result()
+                if progress and (len(results) % 25 == 0 or len(results) == len(tasks)):
+                    progress(f"  {what} {len(results)} of {len(tasks)} pieces")
+        except BaseException:
+            for waiting in running:
+                waiting.cancel()
+            raise
+    return results
+
+
 def _ask_all(teacher: Teacher, chunks: list[dict], slots: list[Slot], config: dict,
              progress: Callable[[str], None] | None) -> dict[str, dict[int, dict]]:
-    """The teacher's scenarios for every piece, by chunk_id, asked ``workers`` pieces at a time.
-    A TeacherError in any request stops the rest (what came back is saved) and is raised."""
+    """The teacher's scenarios for every piece, by chunk_id."""
     own = {chunk["chunk_id"]: [] for chunk in chunks}
     for slot in slots:
         own[slot.chunk_id].append(slot)
-    replies = {}
-    with ThreadPoolExecutor(max_workers=config["workers"]) as workers:
-        asking = {workers.submit(_ask, teacher, chunk, own[chunk["chunk_id"]], config): chunk["chunk_id"]
-                  for chunk in chunks}
-        try:
-            for done in as_completed(asking):
-                replies[asking[done]] = done.result()
-                if progress and (len(replies) % 25 == 0 or len(replies) == len(chunks)):
-                    progress(f"  asked about {len(replies)} of {len(chunks)} pieces")
-        except BaseException:
-            for waiting in asking:
-                waiting.cancel()
-            raise
-    return replies
+    return _for_each_piece({chunk["chunk_id"]: partial(_ask, teacher, chunk, own[chunk["chunk_id"]], config)
+                            for chunk in chunks}, config, progress, "asked about")
+
+
+def _check_all(teacher: Teacher, messages: dict[str, dict[int, str]], config: dict,
+               progress: Callable[[str], None] | None) -> dict[str, dict[int, str]]:
+    """The check's labels for every piece's surviving user turns, by chunk_id then slot number."""
+    return _for_each_piece({chunk_id: partial(_check, teacher, own, config) for chunk_id, own in messages.items()},
+                           config, progress, "checked the labels of")
 
 
 def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
@@ -694,10 +794,11 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
     searcher = Searcher(pool or chunks, config["results_per_search"])
     overlap = Overlap(avoid or [])
     replies = _ask_all(teacher, chunks, slots, config, progress)
-    records, rejected, left_out, seen = [], Counter(), [], Seen()
+    rejected, left_out, seen = Counter(), [], Seen()
+    candidates: dict[str, list[tuple[Slot, dict, dict]]] = {}  # by chunk_id: what passed every check but the label's
     for chunk in chunks:  # in the pieces' order, whichever reply came back first
         own = [slot for slot in slots if slot.chunk_id == chunk["chunk_id"]]
-        scenarios, kept = replies[chunk["chunk_id"]], 0
+        scenarios = replies[chunk["chunk_id"]]
         for slot in own:
             scenario, matched = scenarios.get(slot.number), None
             if scenario is not None:
@@ -723,16 +824,35 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
                 left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
                                  **({"matched": matched} if matched else {}), "scenario": scenario})
                 continue
-            records.append(record)
-            kept += 1
+            candidates.setdefault(chunk["chunk_id"], []).append((slot, scenario, record))
+
+    # The label check: the teacher reads what is left of each piece blind and labels it.
+    checks = _check_all(teacher, {chunk_id: {slot.number: record["messages"][1]["content"] for slot, _, record in own}
+                                  for chunk_id, own in candidates.items()}, config, progress)
+    records, pairs, planned = [], [], Counter(slot.chunk_id for slot in slots)
+    for chunk in chunks:
+        kept = 0
+        for slot, scenario, record in candidates.get(chunk["chunk_id"], []):
+            written, check = scenario["triage"], checks[chunk["chunk_id"]].get(slot.number)
+            if check is not None:
+                pairs.append((written, check))
+            if check == written:
+                records.append(record)
+                kept += 1
+                continue
+            reason = "the label check gave no label" if check is None else "the label check disagreed"
+            rejected[reason] += 1
+            left_out.append({"chunk_id": chunk["chunk_id"], "slot": slot.number, "reason": reason,
+                             "written": written, "check": check, "scenario": scenario})
         if progress:
-            progress(f"  {chunk['chunk_id']}: {kept} of {len(own)} kept")
+            progress(f"  {chunk['chunk_id']}: {kept} of {planned[chunk['chunk_id']]} kept")
     report = {
         "name": config["name"], "pieces": len(chunks), "planned": len(slots), "kept": len(records),
         "rejected": dict(rejected),
         "kinds": dict(Counter(r["meta"]["kind"] for r in records)),
         "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
         "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
+        "label_check": label_check_report(pairs, rejected["the label check gave no label"]),
         "countries": dict(Counter(r["meta"]["country_code"] or "none" for r in records)),
         "with_trip_details": sum(bool(r["meta"]["profile"]) for r in records),  # a filled-in trip form
         "with_place": sum("lat" in (r["meta"]["profile"] or {}) for r in records),
@@ -849,6 +969,15 @@ def main(argv: list[str] | None = None) -> int:
           f"{len(val)} for validation ({val_path.as_posix()})")
     print(f"  kinds: {counts(report['kinds'])}")
     print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
+    check = report["label_check"]
+    if check["labelled"]:
+        low, high = check["agreement_ci95"]
+        disagreed = [f"{written} written but {read} checked {n}" for written, row in check["written_vs_check"].items()
+                     for read, n in row.items() if read != written]
+        print(f"  label check: {check['agreed']} of {check['labelled']} agreed ({check['agreement']:.0%}, 95% CI "
+              f"{low:.0%} to {high:.0%}, kappa {check['kappa']:.2f})"
+              + (f"; {', '.join(disagreed)}" if disagreed else "")
+              + (f"; {check['no_label']} got no label" if check["no_label"] else ""))
     print(f"  countries: {counts(report['countries'])}; {report['with_trip_details']} with a trip-details line")
     print(f"  left out: {sum(report['rejected'].values())} ({counts(report['rejected'])})")
     print(f"  longest: {report['longest_tokens']:,} tokens (max_tokens {config['max_tokens']:,})")
