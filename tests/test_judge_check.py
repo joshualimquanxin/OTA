@@ -74,9 +74,13 @@ def test_only_pairs_where_both_answers_parsed_are_eligible(tmp_path):
 def test_close_pairs_come_first_and_categories_take_turns(tmp_path):
     pairs, _ = _pairs(tmp_path)
     assert {p.item["id"] for p in pairs if is_close(p)} == {"item-0001", "item-0002", "item-0004"}
-    sample = sample_pairs(pairs, 4, seed=42)
+    sample = sample_pairs(pairs, 3, seed=42)
     assert sum(is_close(p) for p in sample) >= 2 and {p.item["category"] for p in sample} == {"a", "b"}
-    assert sample_pairs(pairs, 25, seed=42) == sample_pairs(pairs, 25, seed=42) and len(sample_pairs(pairs, 25, seed=42)) == 5
+    assert [p.item["id"] for p in sample] == [p.item["id"] for p in sample_pairs(pairs, 3, seed=42)]
+    # n=4 wants 2 close pairs first, taken one per category in turn: the first two come from a and from b.
+    four = sample_pairs(pairs, 4, seed=42)
+    assert all(is_close(p) for p in four[:2]) and {p.item["category"] for p in four[:2]} == {"a", "b"}
+    assert len(sample_pairs(pairs, 25, seed=42)) == 5
 
 
 def test_make_sheets_writes_two_identical_sheets_a_key_and_a_report(tmp_path):
