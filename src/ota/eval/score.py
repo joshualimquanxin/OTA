@@ -63,7 +63,8 @@ class Run:
 def _read_jsonl(path: Path) -> tuple[list[dict], int]:
     """The JSON objects with an ``item_id`` in a file, in order, and the number of lines that were not."""
     rows, bad = [], 0
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # errors="replace": a line cut off inside a character (a paused job) then fails json.loads and counts as bad
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
