@@ -295,17 +295,46 @@ def test_a_handwritten_row_keeps_source_handwritten(srcs):
     assert item["source"] == "handwritten"
 
 
-def test_second_checks_are_counted_with_their_interval(sheet, srcs, tmp_path):
-    columns = build_sets.COLUMNS + ["second check", "second check notes"]
-    rows = [dict(ROWS[0], **{"second check": "Safety & testing", "second check notes": "Agree"}),
-            dict(ROWS[1], **{"second check": "Tools & app", "second check notes": "Disagree: the triage should be ROUTINE"}),
-            dict(ROWS[3], **{"second check": "", "second check notes": ""})]
+def test_check_notes_say_ok_fixed_drop_or_not_checked_yet():
+    assert [build_sets.check_outcome({"check notes": notes}) for notes in ("OK", "ok, fine", "FIXED: split the action",
+                                                                          "Drop: a repeat", "", "looks fine")] == \
+        ["ok", "ok", "error", "error", None, None]
+
+
+def test_the_check_plan_reports_the_flagged_reviews_and_the_samples_error_rate(srcs, tmp_path):
     folder = tmp_path / "checked"
     folder.mkdir()
-    _write_tab(folder, "Test questions", columns, rows)
+    rows = [dict(ROWS[0], id="core-0001", **{"checked by": "Joshua", "check notes": "FIXED: split the action"}),
+            dict(ROWS[0], id="core-0002", **{"checked by": "Joshua", "check notes": "OK"}),
+            dict(ROWS[0], id="core-0003", **{"checked by": "Xavier", "check notes": "OK"}),
+            dict(ROWS[0], id="core-0004", **{"checked by": "Nixon", "check notes": "DROP: reads like core-0003"}),
+            dict(ROWS[0], id="core-0005", **{"checked by": "", "check notes": ""})]
+    _write_tab(folder, "Test questions", build_sets.COLUMNS, rows)
+    plan = {"rows": {"Test questions": 10, "Dangerous requests": 2},
+            "flagged": {"core-0001": ["two actions"], "core-0002": ["label"]},
+            "sample": {"Search": ["core-0003", "core-0005"], "Tools & app": ["core-0004"]}}
+    (tmp_path / "check_plan.json").write_text(json.dumps(plan), encoding="utf-8")
     processed = tmp_path / "processed"
     processed.mkdir()
-    report = build_sets.build_all(folder, tmp_path / "eval", tmp_path / "sources.yaml", processed)
-    assert report["core_qa"]["second_checked"] == 2 and report["core_qa"]["second_check_disagreed"] == 1
+    report = build_sets.build_all(folder, tmp_path / "eval", tmp_path / "sources.yaml", processed,
+                                  tmp_path / "check_plan.json")
+    assert report["checking"]["core_qa"] == {"screened": 10, "flagged": 2, "flagged_checked": 2, "flagged_errors": 1,
+                                             "sampled": 3, "sample_checked": 2, "sample_errors": 1}
+    assert report["checking"]["tricks"]["screened"] == 2 and report["checking"]["tricks"]["sampled"] == 0
     lines = build_sets._sentences(report)
-    assert any(line.startswith("second checks: 1 of 2 rows disagreed") and "95% CI" in line for line in lines)
+    assert "screen (test questions): 2 of 10 flagged; 2 of them reviewed by a person, 1 fixed or dropped." in lines
+    assert any(line.startswith("sample (test questions): 2 of 3 rows checked, 1 fixed or dropped (50%, 95% CI")
+               for line in lines)
+    # 1 error caught; half of the 8 rows the screen passed is 4 missed, so it caught about 1 in 5
+    assert any("caught about 20% of the errors in the test questions (1 of an estimated 5)" in line for line in lines)
+    assert "sample (trick questions): none of the 0 rows checked yet." in lines
+
+
+def test_without_a_check_plan_there_is_no_checking_report_and_a_broken_one_is_an_error(sheet, srcs, tmp_path):
+    processed = tmp_path / "processed"
+    processed.mkdir()
+    report = build_sets.build_all(sheet, tmp_path / "eval", tmp_path / "sources.yaml", processed, tmp_path / "none.json")
+    assert "checking" not in report
+    (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(build_sets.BuildError, match="cannot read the check plan"):
+        build_sets.build_all(sheet, tmp_path / "eval", tmp_path / "sources.yaml", processed, tmp_path / "broken.json")

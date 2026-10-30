@@ -1,5 +1,7 @@
 # E2: what does QLoRA cost or save? LoRA vs QLoRA, both r=16, trained on one pinned GPU type.
-# The first experiment to cut if we fall behind (team plan, section 9).
+# The first experiment to cut if we fall behind (team plan, section 9). Project log row 66: a fixed-cost try on
+# Sun 1 Nov, after the LoRA run: at most 30 minutes for bitsandbytes 0.50.2 (requirements-e2.txt) and one QLoRA
+# job on the same whole GPU type; if the install or the first steps fail, E2 is dropped and logged.
 experiment: E2
 baseline: LoRA
 decision: >

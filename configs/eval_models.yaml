@@ -1,0 +1,17 @@
+# The eval variants (project log row 36): a name is the whole recipe, because the console's eval job passes only
+# --eval-set and --model <name>. Add a variant here, push, "Get the latest code", launch.
+# Keys: experiment, label (the human name score.py writes as `variant`), backend (hf on the cluster, ollama on a
+# laptop, fake in tests), model, adapter (a LoRA folder, hf only), prompt (plain, tuned, tuned-fewshot), design
+# (agent; routing comes with E6), guardrails (none; the layers come with E7), decoding, budgets (default: eval_e6.yaml).
+defaults:
+  design: agent
+  guardrails: none
+  decoding: {temperature: 0, max_new_tokens: 600}
+variants:
+  e1-b0: {experiment: e1, label: "B0 base + plain prompt", backend: hf, model: Qwen/Qwen3-1.7B, prompt: plain}
+  e1-b1: {experiment: e1, label: "B1 base + tuned prompt + one worked example", backend: hf, model: Qwen/Qwen3-1.7B, prompt: tuned-fewshot}
+  e1-sft: {experiment: e1, label: "SFT-LoRA r=16", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
+  e1-qwen3-4b: {experiment: e1, label: "Qwen3-4B-Instruct-2507, prompted only", backend: hf, model: Qwen/Qwen3-4B-Instruct-2507, prompt: tuned-fewshot}
+  # Laptop stand-ins for trying the loop: Ollama's qwen3:1.7b, under experiment dev so no e1 run folder is made.
+  dev-b0: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, plain prompt", backend: ollama, model: qwen3:1.7b, prompt: plain}
+  dev-b1: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, tuned prompt + example", backend: ollama, model: qwen3:1.7b, prompt: tuned-fewshot}

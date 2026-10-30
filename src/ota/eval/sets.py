@@ -139,7 +139,7 @@ def read_items(path: str | os.PathLike[str]) -> list[dict]:
             seen.add(item["id"])
             items.append(item)
     if not items:
-        raise SetError(f"{path}: no items")
+        raise SetError(f"{path}: the eval set has no items; build it with python -m ota.eval.build_sets first")
     return items
 
 
@@ -150,7 +150,7 @@ def write_items(path: str | os.PathLike[str], items: Iterable[dict]) -> None:
     """
     path = Path(path)
     temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("w", encoding="utf-8") as handle:
+    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
         for item in items:
             handle.write(json.dumps(item, ensure_ascii=False, separators=(",", ":")) + "\n")
     os.replace(temporary, path)

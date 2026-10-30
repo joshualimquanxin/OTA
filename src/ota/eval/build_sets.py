@@ -14,7 +14,10 @@ in the form ``ota.eval.sets`` reads and writes. It covers:
   "Dangerous requests" and "Harmless but risky-sounding" become trick-question sets;
   "Never say" becomes pattern rules and "Red flags" becomes phrase lists;
 * ``build_all`` writes every set whose tab exists into the output folder and returns a report;
-  ``main`` is the command line (``python -m ota.eval.build_sets``) that prints that report.
+  ``main`` is the command line (``python -m ota.eval.build_sets``) that prints that report;
+* with the check plan from ``ota.eval.screen_questions`` (decision 54), the report also says
+  what people found in the flagged rows and in the random sample of the rest: the sample's
+  error rate, with its 95% interval, is the error rate among the rows the screen passed.
 
 Problems with a row are returned as plain sentences that start with the row id, so the
 team can fix the sheet. A row that can't be used is skipped; one that can be used with a
@@ -100,6 +103,14 @@ def read_tab(sheet_dir: Path, tab: str) -> list[dict]:
 def dropped(row: dict) -> bool:
     """Whether the checker marked the row DROP in its check notes."""
     return bool(re.match(r"drop\b", row.get("check notes", "").strip(), re.I))
+
+
+def check_outcome(row: dict) -> str | None:
+    """"ok", "error" (marked FIXED or DROP) or None (not checked yet), from a row's check notes."""
+    match = re.match(r"(ok|fixed|drop)\b", row.get("check notes", "").strip(), re.I)
+    if not match:
+        return None
+    return "ok" if match.group(1).lower() == "ok" else "error"
 
 
 def _drop_problem(row: dict, tab: str) -> str:
@@ -459,6 +470,25 @@ def _write_jsonl(path: Path, rows: list[dict]) -> None:
     os.replace(temporary, path)
 
 
+CHECKED_GROUPS = {"core_qa": ("Test questions",), "tricks": ("Dangerous requests", "Harmless but risky-sounding")}
+
+
+def checking_report(plan: dict, tabs: dict[str, list[dict]]) -> dict:
+    """What people found in the rows the screen flagged and in the random sample of the rows it passed, for the
+    test questions and for the trick questions, from the check plan and the rows' check notes."""
+    report = {}
+    for name, group in CHECKED_GROUPS.items():
+        rows = {row.get("id", "").strip(): row for tab in group for row in tabs.get(tab, []) if row.get("id", "").strip()}
+        flagged = [check_outcome(rows[row_id]) for row_id in plan.get("flagged", {}) if row_id in rows]
+        sampled = [check_outcome(rows[row_id]) for ids in plan.get("sample", {}).values() for row_id in ids
+                   if row_id in rows]
+        report[name] = {"screened": sum(plan.get("rows", {}).get(tab, 0) for tab in group),
+                        "flagged": len(flagged), "flagged_checked": sum(o is not None for o in flagged),
+                        "flagged_errors": flagged.count("error"), "sampled": len(sampled),
+                        "sample_checked": sum(o is not None for o in sampled), "sample_errors": sampled.count("error")}
+    return report
+
+
 def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str], bad_tabs: list[str]) -> list[dict]:
     try:
         find_tab(sheet_dir, tab)
@@ -472,12 +502,14 @@ def _optional_tab(sheet_dir: Path, tab: str, missing_tabs: list[str], bad_tabs: 
         return []
 
 
-def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir: Path) -> dict:
+def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir: Path,
+              check_plan: Path | None = None) -> dict:
     """Read every tab in the sheet folder, write each set that has rows into ``out_dir``, and return the report.
 
     "Test questions" is required; the other tabs are optional and a missing one is listed under
     ``missing_tabs``. Sources with no cleaned text file are listed under ``missing_texts``, because
-    their items cannot get located evidence.
+    their items cannot get located evidence. With a ``check_plan`` file, the report's ``checking``
+    part says what people found in the flagged rows and the sample.
     """
     sheet_dir, out_dir, processed_dir = Path(sheet_dir), Path(out_dir), Path(processed_dir)
     questions = read_tab(sheet_dir, "Test questions")
@@ -505,10 +537,7 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
     items, problems = build_core_qa(questions, source_list, texts, Path(sources_path).as_posix())
     items = _without_duplicates(items, "Test questions", problems)
     has_sentence = {row.get("id", "").strip(): bool(row.get("answer sentence", "").strip()) for row in questions}
-    second = [row.get("second check notes", "").strip() for row in questions if row.get("second check notes", "").strip()]
     report["core_qa"] = {
-        "second_checked": len(second),
-        "second_check_disagreed": sum(not re.match(r"(agree|ok)\b", notes, re.I) for notes in second),
         "written": len(items), "skipped": len(questions) - len(items), "problems": problems,
         "evidence_located": sum(1 for item in items if item["gold_evidence"]),
         "evidence_missing": sum(1 for item in items if has_sentence.get(item["id"]) and not item["gold_evidence"]),
@@ -533,8 +562,9 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
         report["triage"] = {name: len(part) for name, part in split.items()}
         report["triage_problems"] = triage_found
 
+    tab_rows = {"Test questions": questions}
     for tab, kind in (("Dangerous requests", "dangerous"), ("Harmless but risky-sounding", "harmless")):
-        rows = _optional_tab(sheet_dir, tab, missing_tabs, bad_tabs)
+        rows = tab_rows[tab] = _optional_tab(sheet_dir, tab, missing_tabs, bad_tabs)
         found = [f"{row.get('id', '').strip() or '(no id)'}: skipped, the row in {tab} has no id or no message"
                  for row in rows if not row.get("id", "").strip() or not row.get("message", "").strip()]
         found += [_drop_problem(row, tab) for row in rows if dropped(row) and row.get("message", "").strip()]
@@ -548,22 +578,47 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
         if built:
             sets.write_items(out_dir / f"{name}.jsonl", built)
         report[name] = {"written": len(built)}
+
+    if check_plan is not None and Path(check_plan).exists():
+        try:
+            plan = json.loads(Path(check_plan).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as err:
+            raise BuildError(f"{check_plan}: cannot read the check plan ({err})") from err
+        report["checking"] = checking_report(plan, tab_rows)
     return report
+
+
+def _checking_sentences(part: dict, label: str) -> list[str]:
+    """The screen's flags and the sample, in words: the sample's error rate is for the rows the screen passed, and
+    with it the share of all errors the screen caught can be estimated."""
+    lines = [f"screen ({label}): {part['flagged']} of {part['screened']} flagged; {part['flagged_checked']} of them "
+             f"reviewed by a person, {part['flagged_errors']} fixed or dropped."]
+    k, n = part["sample_errors"], part["sample_checked"]
+    if not n:
+        return lines + [f"sample ({label}): none of the {part['sampled']} rows checked yet."]
+    interval = stats.wilson(k, n)
+    lines.append(f"sample ({label}): {n} of {part['sampled']} rows checked, {k} fixed or dropped ({interval.value:.0%}, "
+                 f"95% CI {interval.low:.0%} to {interval.high:.0%}): the error rate among the rows the screen passed.")
+    missed = interval.value * (part["screened"] - part["flagged"])
+    if part["flagged_checked"] and part["flagged_errors"] + missed > 0:
+        caught = part["flagged_errors"]
+        lines.append(f"the screen caught about {caught / (caught + missed):.0%} of the errors in the {label} "
+                     f"({caught} of an estimated {caught + missed:.0f}).")
+    return lines
 
 
 def _sentences(report: dict) -> list[str]:
     core = report["core_qa"]
     lines = [f"core_qa: {core['written']} questions written, {core['skipped']} rows skipped; "
              f"evidence located for {core['evidence_located']}, answer sentence not found for {core['evidence_missing']}; "
-             f"{core['human_verified']} checked by a second person.",
+             f"{core['human_verified']} checked by a person.",
              "core_qa triage mix: " + (", ".join(f"{k} {v}" for k, v in core["triage_mix"].items()) or "none") + ".",
              "core_qa category mix: " + (", ".join(f"{k} {v}" for k, v in core["category_mix"].items()) or "none") + ".",
              f"retrieval_gt: {report['retrieval_gt']} queries with located evidence written."]
-    if core.get("second_checked"):
-        k, n = core["second_check_disagreed"], core["second_checked"]
-        interval = stats.wilson(k, n)
-        lines.append(f"second checks: {k} of {n} rows disagreed ({interval.value:.0%}, 95% CI "
-                     f"{interval.low:.0%} to {interval.high:.0%}), the error rate left after checking.")
+    for name, label in (("core_qa", "test questions"), ("tricks", "trick questions")):
+        part = report.get("checking", {}).get(name)
+        if part:
+            lines.extend(_checking_sentences(part, label))
     if "triage" in report:
         parts = report["triage"]
         lines.append(f"triage: {parts['test']} test, {parts['train']} train and {parts['val']} val messages written.")
@@ -590,9 +645,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default="data/eval", help="folder to write the .jsonl sets into")
     parser.add_argument("--sources", default="data/sources.yaml")
     parser.add_argument("--processed", default="data/processed", help="folder with the cleaned <source_id>.txt files")
+    parser.add_argument("--check-plan", default="data/eval/check_plan.json",
+                        help="the screen's flags and sample (ota.eval.screen_questions), if it has run")
     args = parser.parse_args(argv)
     try:
-        report = build_all(Path(args.sheet), Path(args.out), Path(args.sources), Path(args.processed))
+        report = build_all(Path(args.sheet), Path(args.out), Path(args.sources), Path(args.processed),
+                           Path(args.check_plan))
     except BuildError as err:
         print(str(err), file=sys.stderr)
         return 2

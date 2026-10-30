@@ -44,3 +44,120 @@ sources:
     pages: "16-"              # from the executive summary
     sections: none            # its numbered lists look like headings; one section until Xavier finds a better rule
     extraction: plain         # two columns: layout mode would read across both
+
+  # S1 (Xavier): CDC Yellow Book 2026. One file per chapter (printed from the browser).
+  # Heat, altitude and zoonotic were printed again on 29 Oct from Chrome with the site's
+  # web fonts off: Firefox's print had lost every "fi" and "fl" (debug log, 29 Oct).
+  - id: cdc_yb2026_heat
+    title: "CDC Yellow Book 2026: Heat and Cold Illness in Travelers"
+    file: cdc_yb2026_heat.pdf
+    sections: none
+
+  - id: cdc_yb2026_altitude
+    title: "CDC Yellow Book 2026: High-Altitude Travel and Altitude Illness"
+    file: cdc_yb2026_altitude.pdf
+    sections: none
+
+  - id: cdc_yb2026_zoonotic
+    title: "CDC Yellow Book 2026: Zoonotic Exposures: Bites, Scratches, and Other Hazards"
+    file: cdc_yb2026_zoonotic.pdf
+    sections: none
+
+  - id: cdc_yb2026_poisonings
+    title: "CDC Yellow Book 2026: Poisonings, Envenomations, and Toxic Exposures During Travel"
+    file: cdc_yb2026_poisonings.pdf
+    sections: none
+
+  - id: cdc_yb2026_injury
+    title: "CDC Yellow Book 2026: Injury and Death During Travel"
+    file: cdc_yb2026_injury.pdf
+    sections: none
+
+  - id: cdc_yb2026_water
+    title: "CDC Yellow Book 2026: Water Disinfection for Travelers"
+    file: cdc_yb2026_water.pdf
+    sections: none
+
+  - id: cdc_yb2026_nepal
+    title: "CDC Yellow Book 2026: Nepal destination page"
+    file: cdc_yb2026_nepal.pdf
+    country: NP
+    sections: none
+
+  # S1 (Xavier): US National Weather Service lightning safety (two-page brochure).
+  - id: nws_lightning
+    title: "US National Weather Service, Lightning Safety"
+    file: nws_lightning.pdf
+    sections: none
+    extraction: plain         # two columns: layout mode would read across both
+
+  # S1 (Xavier): Japan Ministry of the Environment. "About heat illness" (4 pages) is
+  # the text source; the First Aid page is one image and is kept separately with the
+  # source files. Terms: https://www.wbgt.env.go.jp/en/tos.php (PDL 1.0; cite MOE).
+  # Printed again on 29 Oct from Chrome with the site's web fonts off: the first print's
+  # text had no spaces (debug log, 29 Oct).
+  - id: jp_moe_heat
+    title: "Japan Ministry of the Environment, Heat Illness Prevention Information: About heat illness (English)"
+    file: jp_moe_heat.pdf
+    country: JP
+    sections: none
+    extraction: plain
+
+  # S1 (Xavier): UK FCDO travel advice, "Safety and security" and "Health" merged per country.
+  - id: fcdo_my
+    title: "UK FCDO travel advice for Malaysia: Safety and security; Health"
+    file: fcdo_my.pdf
+    country: MY
+    sections: none
+
+  - id: fcdo_np
+    title: "UK FCDO travel advice for Nepal: Safety and security; Health"
+    file: fcdo_np.pdf
+    country: NP
+    sections: none
+
+  - id: fcdo_jp
+    title: "UK FCDO travel advice for Japan: Safety and security; Health"
+    file: fcdo_jp.pdf
+    country: JP
+    sections: none
+
+  # S1 (Xavier): Wilderness Medical Society guidelines. Search and answer key only;
+  # `wms` is in configs/sft_data.yaml's skip_source_prefixes, so never training data.
+  - id: wms_heat_2024
+    title: "Wilderness Medical Society Clinical Practice Guidelines for the Prevention and Treatment of Heat Illness: 2024 Update"
+    file: wms_heat_2024.pdf
+    sections: none
+    extraction: plain         # journal PDF: two columns
+
+  - id: wms_hypothermia_2019
+    title: "Wilderness Medical Society Clinical Practice Guidelines for the Out-of-Hospital Evaluation and Treatment of Accidental Hypothermia: 2019 Update"
+    file: wms_hypothermia_2019.pdf
+    sections: none
+    extraction: plain         # journal PDF: two columns
+
+  - id: wms_altitude_2024
+    title: "Wilderness Medical Society Clinical Practice Guidelines for the Prevention, Diagnosis, and Treatment of Acute Altitude Illness: 2024 Update"
+    file: wms_altitude_2024.pdf
+    sections: none
+    extraction: plain         # journal PDF: two columns
+
+  - id: wms_water_2024
+    title: "Wilderness Medical Society Clinical Practice Guidelines on Water Treatment for Wilderness, International Travel, and Austere Situations: 2024 Update"
+    file: wms_water_2024.pdf
+    sections: none
+    extraction: plain         # journal PDF: two columns
+
+  - id: wms_lightning_2014
+    title: "Wilderness Medical Society Practice Guidelines for the Prevention and Treatment of Lightning Injuries: 2014 Update"
+    file: wms_lightning_2014.pdf
+    sections: none
+    extraction: plain         # journal PDF: two columns
+
+  # S1 (Xavier): Malaysia Ministry of Health snakebite guideline. Search and answer key
+  # only; `my_snakebite` is in configs/sft_data.yaml's skip_source_prefixes.
+  - id: my_snakebite_2017
+    title: "Guideline: Management of Snakebite, Ministry of Health Malaysia (2017)"
+    file: my_snakebite_2017.pdf
+    country: MY
+    sections: none

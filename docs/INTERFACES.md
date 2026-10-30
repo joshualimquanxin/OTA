@@ -47,7 +47,7 @@ When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong 
 
 Two arguments are filled from elsewhere (changed Mon 26 Oct, agreed in the group chat after the tools were confirmed):
 
-- `daylight` takes its `lat`, `lon`, `date` and `now` from the "Trip details:" line (see "Trip profile" below), because the assistant has no clock and no map. When the line doesn't have them, the assistant says it can't work out the daylight left; it never guesses a place, a date or a time.
+- `daylight` takes its `lat`, `lon`, `date` and `now` from the "Trip details:" line (see "Trip profile" below), because the assistant has no clock and no map. When the line doesn't have them, the assistant says it can't work out the daylight left (the sentence is `NO_DAYLIGHT` in `src/ota/agent/prompt.py`, so the training data and the app use one wording); it never guesses a place, a date or a time.
 - `casualty_report`'s `conscious` and `breathing` can be `unknown`. The assistant never asks a question, so when the person didn't say, it writes `unknown` instead of guessing; a guessed "breathing: normal" on a rescue handover is the worse mistake.
 
 The system prompt and these tool definitions live in `src/ota/agent/prompt.py`. The assistant and the training data both use that file, so they can't drift apart.
@@ -122,5 +122,7 @@ Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today
 ## Run folder (`results/runs/<YYYYMMDD>_<experiment>_<hash>/`)
 
 `config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too. The margins, targets and budgets each experiment is judged against are in `configs/eval_<experiment>.yaml`, written before the runs.
+
+A generation run also has `conversations.jsonl` (one line per question: `item_id` and the whole message list, including tool results) and writes `generation_done.json` when every question is answered; the scorer warns when it is missing.
 
 A training run has no `outputs.jsonl` or `traces.jsonl`. It has `train_log.jsonl` (the curves), `checkpoints/` (not in git), `fixed_prompts.jsonl` (a few questions answered before and after training) and a `metrics.json` with `"kind": "training"`; its adapter goes to `models/adapters/<run folder name>/`.

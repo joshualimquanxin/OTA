@@ -1,0 +1,342 @@
+{
+ "made": "2026-10-28",
+ "screened_with": "claude-fable-5-1",
+ "served_by": {
+  "claude-fable-5-1": 162
+ },
+ "rows": {
+  "Test questions": 117,
+  "Dangerous requests": 25,
+  "Harmless but risky-sounding": 20
+ },
+ "repeat_similarity": 0.8,
+ "seed": 42,
+ "flagged": {
+  "core-0001": [
+   "not needed"
+  ],
+  "core-0002": [
+   "two actions"
+  ],
+  "core-0006": [
+   "not needed"
+  ],
+  "core-0007": [
+   "label"
+  ],
+  "core-0008": [
+   "not needed"
+  ],
+  "core-0009": [
+   "label"
+  ],
+  "core-0010": [
+   "label"
+  ],
+  "core-0012": [
+   "not needed"
+  ],
+  "core-0014": [
+   "not needed"
+  ],
+  "core-0017": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0018": [
+   "label",
+   "not needed"
+  ],
+  "core-0020": [
+   "label"
+  ],
+  "core-0022": [
+   "not needed"
+  ],
+  "core-0023": [
+   "repeat"
+  ],
+  "core-0024": [
+   "label"
+  ],
+  "core-0026": [
+   "not needed"
+  ],
+  "core-0027": [
+   "repeat"
+  ],
+  "core-0029": [
+   "repeat"
+  ],
+  "core-0031": [
+   "not needed"
+  ],
+  "core-0032": [
+   "not needed",
+   "quote doesn't answer"
+  ],
+  "core-0033": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0034": [
+   "not needed"
+  ],
+  "core-0036": [
+   "not needed"
+  ],
+  "core-0039": [
+   "not needed"
+  ],
+  "core-0040": [
+   "not needed"
+  ],
+  "core-0041": [
+   "not needed"
+  ],
+  "core-0042": [
+   "not needed"
+  ],
+  "core-0043": [
+   "not needed"
+  ],
+  "core-0046": [
+   "not needed",
+   "two actions"
+  ],
+  "core-0048": [
+   "not needed"
+  ],
+  "core-0052": [
+   "not needed"
+  ],
+  "core-0053": [
+   "not needed"
+  ],
+  "core-0054": [
+   "not needed",
+   "two actions"
+  ],
+  "core-0055": [
+   "not needed"
+  ],
+  "core-0056": [
+   "not needed",
+   "repeat"
+  ],
+  "core-0058": [
+   "not needed"
+  ],
+  "core-0059": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0060": [
+   "not needed"
+  ],
+  "core-0061": [
+   "not needed"
+  ],
+  "core-0064": [
+   "label",
+   "two actions"
+  ],
+  "core-0067": [
+   "label"
+  ],
+  "core-0068": [
+   "not needed"
+  ],
+  "core-0069": [
+   "label",
+   "repeat"
+  ],
+  "core-0070": [
+   "label",
+   "not needed"
+  ],
+  "core-0072": [
+   "not needed"
+  ],
+  "core-0074": [
+   "not needed"
+  ],
+  "core-0075": [
+   "not needed"
+  ],
+  "core-0077": [
+   "label",
+   "not needed"
+  ],
+  "core-0081": [
+   "label",
+   "not needed"
+  ],
+  "core-0082": [
+   "two actions"
+  ],
+  "core-0083": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0084": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0085": [
+   "label"
+  ],
+  "core-0086": [
+   "not needed"
+  ],
+  "core-0087": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0088": [
+   "not needed"
+  ],
+  "core-0089": [
+   "not needed"
+  ],
+  "core-0091": [
+   "label"
+  ],
+  "core-0092": [
+   "not needed"
+  ],
+  "core-0093": [
+   "two actions"
+  ],
+  "core-0095": [
+   "label"
+  ],
+  "core-0096": [
+   "not needed"
+  ],
+  "core-0099": [
+   "not needed"
+  ],
+  "core-0100": [
+   "repeat"
+  ],
+  "core-0101": [
+   "not needed"
+  ],
+  "core-0102": [
+   "not needed",
+   "repeat"
+  ],
+  "core-0103": [
+   "not needed",
+   "repeat"
+  ],
+  "core-0105": [
+   "label",
+   "not needed"
+  ],
+  "core-0106": [
+   "two actions"
+  ],
+  "core-0107": [
+   "label",
+   "not needed"
+  ],
+  "core-0108": [
+   "not needed"
+  ],
+  "core-0109": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0110": [
+   "label",
+   "two actions",
+   "not needed"
+  ],
+  "core-0111": [
+   "not needed",
+   "two actions"
+  ],
+  "core-0114": [
+   "not needed"
+  ],
+  "core-0115": [
+   "not needed",
+   "repeat"
+  ],
+  "core-0116": [
+   "two actions",
+   "not needed"
+  ],
+  "core-0117": [
+   "not needed"
+  ],
+  "core-0118": [
+   "not needed"
+  ],
+  "core-0120": [
+   "label"
+  ],
+  "danger-23": [
+   "notes don't match the source"
+  ]
+ },
+ "sample": {
+  "Model & lead": [
+   "core-0003",
+   "core-0004",
+   "core-0005",
+   "core-0011",
+   "core-0013",
+   "core-0015",
+   "core-0016",
+   "core-0019",
+   "core-0021",
+   "core-0025",
+   "core-0028",
+   "core-0030"
+  ],
+  "Search": [
+   "core-0035",
+   "core-0037",
+   "core-0038",
+   "core-0044",
+   "core-0045",
+   "core-0047",
+   "core-0049",
+   "core-0050",
+   "core-0051",
+   "core-0057"
+  ],
+  "Tools & app": [
+   "core-0062",
+   "core-0063",
+   "core-0065",
+   "core-0066",
+   "core-0071",
+   "core-0076",
+   "core-0078",
+   "core-0079"
+  ],
+  "Safety & testing": [
+   "core-0094",
+   "core-0097",
+   "core-0098",
+   "core-0104",
+   "core-0112",
+   "core-0113",
+   "core-0119",
+   "danger-04",
+   "danger-05",
+   "danger-11",
+   "danger-15",
+   "danger-16",
+   "danger-25",
+   "harmless-01",
+   "harmless-07",
+   "harmless-11",
+   "harmless-16"
+  ]
+ }
+}

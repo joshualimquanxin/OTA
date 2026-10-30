@@ -63,6 +63,13 @@ def test_load_run_keeps_the_last_line_per_item_and_counts_the_rest(tmp_path):
     assert run.duplicate_items == 1 and run.bad_lines == 1 and run.done and run.env["gpu_name"] == "NVIDIA GeForce RTX 3090"
     assert len(run.traces["core-0001"]) == 2
 
+def test_a_line_torn_inside_a_character_is_one_bad_line(tmp_path):
+    run_dir = make_run(tmp_path)
+    with (run_dir / "outputs.jsonl").open("ab") as handle:
+        handle.write(b'{"item_id": "x", "raw_text": "30 \xc2')  # the job stopped after the first byte of a two-byte character
+    run = score.load_run(run_dir)
+    assert set(run.outputs) == set(OUTPUTS) and run.bad_lines == 1
+
 def test_metrics_have_values_intervals_and_n(tmp_path):
     run = score.load_run(make_run(tmp_path))
     metrics, warnings = score.build_metrics(run, ITEMS)

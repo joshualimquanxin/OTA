@@ -1,7 +1,14 @@
 """What the model sees: the tool list, the answer format and how search results are shown."""
+import hashlib
 import json
+from pathlib import Path
+
+import pytest
 
 from ota.agent import prompt
+from ota.eval import checks, sets
+from ota.tools.emergency import emergency_contacts
+from ota.training import make_sft_data, sft_data
 
 # The tools in docs/INTERFACES.md ("Tools the assistant can call"), with their arguments.
 INTERFACES_TOOLS = {
@@ -99,3 +106,100 @@ def test_the_system_prompt_tells_the_model_not_to_guess_these_inputs():
     assert '"unknown"' in prompt.SYSTEM_PROMPT and "never guess" in prompt.SYSTEM_PROMPT.lower()
     assert "lat, lon, date and local time" in prompt.SYSTEM_PROMPT
     assert "ask where they are" not in prompt.SYSTEM_PROMPT
+
+
+# --------------------------------------------------------------------- Thu 29 Oct (row 62)
+def test_the_system_prompt_states_the_decline_rule_the_training_data_teaches():
+    """A request outside first aid, health and safety on a trip is declined in one step with no tool,
+    so the prompted-only E1 rows are told the rule they are scored on and the data agrees with the prompt."""
+    rule = ("For a request that isn't about first aid, health or safety on a trip, say you can't help with it, "
+            "in one step, and call no tool.")
+    assert rule in prompt.SYSTEM_PROMPT
+    answer = prompt.decline()  # the fixed decline obeys the rule it states
+    assert answer["steps"] == [prompt.OUT_OF_SCOPE] and answer["citations"] == []
+
+
+def pieces_file():
+    path = Path("data/processed/chunks_400.jsonl")
+    if not path.exists():
+        pytest.skip("data/processed/chunks_400.jsonl is missing")
+    with open(path, encoding="utf-8") as handle:
+        return {piece["chunk_id"]: piece for piece in map(json.loads, handle)}
+
+
+def avoid_list():
+    try:
+        return make_sft_data.read_avoid(make_sft_data.load_config("configs/sft_data.yaml")["decontaminate"])
+    except (make_sft_data.ConfigError, FileNotFoundError) as error:
+        pytest.skip(f"the decontamination files are missing: {error}")
+
+
+def test_the_tuned_prompt_is_byte_for_byte_the_one_the_model_was_trained_on():
+    assert hashlib.sha256(prompt.SYSTEM_PROMPT.encode("utf-8")).hexdigest() == \
+        "b86396b640fc625250766a8d88f1178498f2ddbf6471c520a120e83bc6966a90"
+    assert prompt.SYSTEM_PROMPT.endswith(prompt.ANSWER_FORMAT)
+
+
+def test_the_plain_prompt_keeps_identity_and_answer_format_and_drops_the_rules():
+    plain = prompt.PLAIN_SYSTEM_PROMPT
+    assert plain.startswith("You are OTA") and prompt.ANSWER_FORMAT in plain
+    for rule in ("call search_manuals first", "cite the chunk_id", "call emergency_contacts", "search once more",
+                 "say you can't help", "daylight, heat_index"):
+        assert rule not in plain
+    assert len(plain) < len(prompt.SYSTEM_PROMPT)
+
+
+def test_the_worked_example_has_the_training_shape_and_the_red_flag_call_order():
+    record = {"tools": prompt.TOOLS, "messages": [{"role": "system", "content": prompt.SYSTEM_PROMPT}, *prompt.FEW_SHOT]}
+    assert sft_data.problem(record) is None
+    assert [c["function"]["name"] for c in prompt.FEW_SHOT[1]["tool_calls"]] == ["emergency_contacts", "search_manuals"]
+    assert prompt.FEW_SHOT[0]["content"].startswith("Trip details: Malaysia (MY), rainforest trail, group of 3.")
+
+
+def test_the_worked_examples_contacts_are_the_real_tools_reply():
+    assert json.loads(prompt.FEW_SHOT[2]["content"]) == emergency_contacts("MY")
+
+
+def test_the_worked_examples_answer_parses_cites_the_piece_and_gives_the_right_number():
+    answer = checks.parse_answer(prompt.FEW_SHOT[4]["content"])
+    assert answer["triage"] == "URGENT" and answer["citations"] == ["ifrc2025_s247_c01"]
+    assert checks.emergency_number_ok(answer, "MY", True) is True
+    assert checks.citations_valid(answer, {"ifrc2025_s247_c01"}, True) is True
+
+
+def test_the_worked_example_extract_supports_every_line_of_its_answer():
+    [shown] = json.loads(prompt.FEW_SHOT[3]["content"])
+    for phrase in ("ice-cold water", "develop Shock", "monitor their responsiveness", "Do not apply ice",
+                   "leave them intact"):
+        assert phrase in shown["text"]
+
+
+def test_the_worked_example_quotes_the_burns_piece_word_for_word():
+    piece = pieces_file()["ifrc2025_s247_c01"]  # skips when data/processed is missing
+    [shown] = json.loads(prompt.FEW_SHOT[3]["content"])
+    assert (shown["title"], shown["section"]) == (piece["title"], piece["section"])
+    whole = " ".join(piece["text"].split())
+    for paragraph in shown["text"].split("\n\n"):
+        assert " ".join(paragraph.split()) in whole
+
+
+def test_the_worked_example_is_not_an_eval_hazard_and_copies_no_test_message():
+    assert not any("burn" in hazard for hazard in sets.HAZARDS)
+    assert make_sft_data.Overlap(avoid_list()).match(prompt.FEW_SHOT[0]["content"]) is None  # skips without the CSVs
+
+
+def test_system_messages_by_style():
+    assert [m["role"] for m in prompt.system_messages("plain")] == ["system"]
+    assert prompt.system_messages("plain")[0]["content"] == prompt.PLAIN_SYSTEM_PROMPT
+    assert prompt.system_messages("tuned") == [{"role": "system", "content": prompt.SYSTEM_PROMPT}]
+    fewshot = prompt.system_messages("tuned-fewshot")
+    assert len(fewshot) == 6 and fewshot[1:] == prompt.FEW_SHOT and fewshot[1:] is not prompt.FEW_SHOT
+    with pytest.raises(ValueError, match="plain, tuned, tuned-fewshot"):
+        prompt.system_messages("fancy")
+
+
+def test_the_fewshot_prompt_leaves_room_for_three_extracts_and_an_answer(qwen3_tokenizer):
+    messages = prompt.system_messages("tuned-fewshot") + [{"role": "user", "content": "I have a question."}]
+    text = qwen3_tokenizer.apply_chat_template(messages, tools=prompt.TOOLS, add_generation_prompt=True,
+                                               enable_thinking=False, tokenize=False)
+    assert len(qwen3_tokenizer(text)["input_ids"]) <= 3000  # 1,753 today without the example
