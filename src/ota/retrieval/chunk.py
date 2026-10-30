@@ -268,8 +268,8 @@ def main(argv: list[str] | None = None) -> int:
     write_outputs(args.out, texts, by_size)
     out = Path(args.out)
     (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    print(f"written: {', '.join(f'{out / f'chunks_{size}.jsonl'}' for size in args.sizes)} and "
-          f"{len(texts)} cleaned text file(s) in {out}")
+    written = ", ".join(str(out / f"chunks_{size}.jsonl") for size in args.sizes)
+    print(f"written: {written} and {len(texts)} cleaned text file(s) in {out}")
     return 0
 
 
