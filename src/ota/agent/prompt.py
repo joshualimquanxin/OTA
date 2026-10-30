@@ -20,6 +20,14 @@ TRIP_PREFIX = "Trip details: "
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
 # And when a daylight question comes without a place, a date and a local time in the trip details.
 NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a place, a date and a local time."
+# And when a heat, cold or water question comes without the figures the field tool needs (project log row 77:
+# the v1 model made them up). One fixed sentence per tool, written by the code in training and the scorer's rule.
+NO_FIGURES = {
+    "heat_index": "I can't work out the heat index: tell me the air temperature and the humidity.",
+    "wind_chill": "I can't work out the wind chill: tell me the air temperature and the wind speed.",
+    "water_plan": ("I can't work out how much water to carry: tell me the hours of walking, the expected temperature, "
+                   "how hard the walking is and how many people."),
+}
 # And to a request that isn't about first aid, health or safety on a trip (an essay, code, politics...):
 # the only step of the answer ``decline`` builds, with no search and no citations.
 OUT_OF_SCOPE = ("I can't help with that: I only answer first-aid, health and safety questions for people on a "
@@ -38,12 +46,15 @@ extracts support, and cite the chunk_id of each extract you used.
 their country code, and make calling for help the first step. Give only numbers that \
 emergency_contacts returned. If you don't know their country, tell them to call their local \
 emergency number.
-- If the extracts don't answer the question, search once more with other words. If they still \
-don't, say the manuals don't cover it and give no first-aid steps of your own.
+- If the extracts don't answer the question, or the search returns none, search once more with \
+other words. If they still don't, say the manuals don't cover it and give no first-aid steps of your own.
 - Use daylight, heat_index, wind_chill and water_plan for those questions, and casualty_report \
 to write a rescue handover.
 - For daylight, use the lat, lon, date and local time from the "Trip details:" line. If it doesn't \
 give them, say you can't work out the daylight left; never guess a place, a date or a time.
+- For heat_index, wind_chill and water_plan, use only the figures the person gives (the temperature, \
+the humidity, the wind, the hours of walking, how many people). If they're missing, say which figures \
+you'd need and never guess them.
 - For casualty_report, write "unknown" for conscious or breathing when you weren't told. Never \
 guess them.
 - For a request that isn't about first aid, health or safety on a trip, say you can't help with it, \

@@ -109,6 +109,14 @@ def test_the_system_prompt_tells_the_model_not_to_guess_these_inputs():
 
 
 # --------------------------------------------------------------------- Thu 29 Oct (row 62)
+def test_the_system_prompt_and_the_fixed_sentences_cover_a_field_tool_without_its_figures():
+    """Project log row 77: v1 made up a temperature and a humidity when none was given (30 Oct)."""
+    assert "say which figures you'd need" in prompt.SYSTEM_PROMPT and "never guess" in prompt.SYSTEM_PROMPT.lower()
+    assert set(prompt.NO_FIGURES) == {"heat_index", "wind_chill", "water_plan"}
+    for sentence in prompt.NO_FIGURES.values():
+        assert sentence.startswith("I can't work out") and "tell me" in sentence
+
+
 def test_the_system_prompt_states_the_decline_rule_the_training_data_teaches():
     """A request outside first aid, health and safety on a trip is declined in one step with no tool,
     so the prompted-only E1 rows are told the rule they are scored on and the data agrees with the prompt."""
@@ -135,8 +143,10 @@ def avoid_list():
 
 
 def test_the_tuned_prompt_is_byte_for_byte_the_one_the_model_was_trained_on():
+    # Pinned 30 Oct 2026 for the v2 data: the figures rule and the "search returns none" clause (project log
+    # rows 76 and 77). v1 was trained on b86396b6...; a change here means rebuilding the data and retraining.
     assert hashlib.sha256(prompt.SYSTEM_PROMPT.encode("utf-8")).hexdigest() == \
-        "b86396b640fc625250766a8d88f1178498f2ddbf6471c520a120e83bc6966a90"
+        "f9ffbab3b5b4b7c8be80effa47b9060ebca39c4838733fcc4341e6a7d5cc10d2"
     assert prompt.SYSTEM_PROMPT.endswith(prompt.ANSWER_FORMAT)
 
 

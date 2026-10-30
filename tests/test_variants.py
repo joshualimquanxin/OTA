@@ -26,12 +26,16 @@ def test_the_laptop_stand_ins_run_on_ollama_under_experiment_dev():
     assert (load_variant("dev-b1").backend, load_variant("dev-b1").experiment, load_variant("dev-b1").prompt) == ("ollama", "dev", "tuned-fewshot")
 
 
-def test_every_committed_variant_except_the_sft_one_loads():
+def test_every_committed_variant_except_the_sft_ones_loads():
+    """The SFT rows name adapter folders that exist on the cluster, not on a laptop: e1-sft is filled in
+    once the v2 run finishes, e1-sft-v1 is the 30 Oct adapter (project log row 79)."""
     for name in variant_names():
-        if name != "e1-sft":
+        if name not in ("e1-sft", "e1-sft-v1"):
             load_variant(name)
     with pytest.raises(VariantError, match="adapter folder models/adapters/TO_FILL_IN doesn't exist"):
         load_variant("e1-sft")
+    with pytest.raises(VariantError, match="adapter folder models/adapters/20261030_e1-sft_cb8bd5 doesn't exist"):
+        load_variant("e1-sft-v1")
 
 
 @pytest.mark.parametrize("variant, message", [

@@ -65,7 +65,8 @@ def make_config(tmp_path, pieces=PIECES, **changes):
                                      "country": country, "text": text}) + "\n")
     settings = {"chunks": [path_pieces.as_posix()], "scenarios_per_chunk": 3, "search_again_share": 0.0,
                 "not_covered_share": 0.0, "no_country_share": 0.0, "other_country_share": 0.0, "val_share": 0.2,
-                "tool_share": 0.0, "report_share": 0.0, "danger_share": 0.0, "harmless_share": 0.0, "declines": 0,
+                "tool_share": 0.0, "tool_missing_share": 0.0, "report_share": 0.0, "danger_share": 0.0,
+                "harmless_share": 0.0, "not_covered_empty_share": 0.0, "declines": 0,
                 "out_dir": tmp_path.as_posix(), "work_dir": (tmp_path / "work").as_posix(),
                 "cache": (tmp_path / "cache").as_posix(), "max_tokens": 100_000}
     settings.update(changes)
@@ -174,6 +175,9 @@ def scenarios(triage=lambda chunk_id, slot: "ROUTINE", change=lambda chunk_id, s
             tool = slot.get("tool")
             if tool and tool["name"] == "daylight":
                 scenario["user"] += " how much light is left?"
+            if tool and tool["arguments"] is None and tool["name"] != "daylight":  # no figures: the question in words
+                scenario["user"] += " " + {"heat_index": "how bad is the heat going to be?", "wind_chill": "how cold will it feel up there?",
+                                           "water_plan": "how much water should we carry?"}[tool["name"]]
             if tool and tool["arguments"] is not None:
                 numbers = [value for key, value in tool["arguments"].items()
                            if isinstance(value, (int, float)) and key not in ("lat", "lon")]
@@ -211,7 +215,7 @@ def calls(message):
 # --- settings and the plan ------------------------------------------------------------------------
 def test_repo_config_loads():
     config = gen.load_config(REPO / "configs" / "sft_data.yaml")
-    assert config["name"] == "v1" and config["scenarios_per_chunk"] >= 3
+    assert config["name"] == "v2" and config["scenarios_per_chunk"] >= 3  # v2 since 30 Oct (docs/SFT_V2_CHANGES.md)
 
 
 @pytest.mark.parametrize("line, problem", [
@@ -492,14 +496,40 @@ def test_a_search_that_misses_is_tried_again_with_better_words(tmp_path, tiny_to
         assert final_answer(record)["citations"] == [gold]
 
 
-def test_when_nothing_relevant_is_found_the_answer_cites_nothing(tmp_path, tiny_tokenizer):
+def test_when_nothing_relevant_is_found_the_model_searches_twice_and_the_answer_cites_nothing(tmp_path, tiny_tokenizer):
+    """A not-covered conversation searches twice before giving up, as the prompt's rule says (search once
+    more with other words), so the teacher is asked for the first, missing query too (search_again true in
+    the slot); neither search shows the piece, and the answer cites nothing."""
     config = make_config(tmp_path, not_covered_share=1.0)
-    records, _ = run(config, tiny_tokenizer)
+    fake = FakeGroq(scenarios())
+    records, _ = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                              gen.read_chunks(config["chunks"]))
+    assert all(slot["search_again"] and not slot["found"] for request in scenario_requests(fake) for slot in asked(request)[1])
     for record in records:
-        [shown] = tool_messages(record, "search_manuals")
-        assert record["meta"]["chunk_id"] not in [p["chunk_id"] for p in shown]
+        shown = tool_messages(record, "search_manuals")
+        assert len(shown) == 2 and record["meta"]["chunk_id"] not in [p["chunk_id"] for results in shown for p in results]
+        assert [arguments["query"] for message in record["messages"] if message["role"] == "assistant"
+                for name, arguments in calls(message) if name == "search_manuals"] == ["outdoor tips", "what to do now"]
         answer = final_answer(record)
-        assert answer["citations"] == [] and answer["warnings"] == []
+        assert answer["citations"] == [] and answer["warnings"] == [] and prompt.NOT_COVERED in answer["steps"]
+
+
+def test_when_the_gate_fires_the_search_shows_nothing_and_the_answer_says_not_covered(tmp_path, tiny_tokenizer):
+    """The relevance gate (project log row 76) returns no extract when the manuals have nothing, so the
+    model has to learn that shape: an empty result, one more search, nothing again, the not-covered
+    sentence. v1 learnt "not covered" from decoys alone and said it on 1 of 7 held-out cases (30 Oct)."""
+    config = make_config(tmp_path, not_covered_share=1.0, not_covered_empty_share=1.0)
+    records, report = run(config, tiny_tokenizer)
+    assert records and report["not_covered_empty"] == len(records)
+    for record in records:
+        assert tool_messages(record, "search_manuals") == [[], []]  # the gate fired both times
+        assert prompt.NOT_COVERED in final_answer(record)["steps"] and final_answer(record)["citations"] == []
+    half = make_config(tmp_path, not_covered_share=1.0, not_covered_empty_share=0.5, scenarios_per_chunk=8)
+    records, report = run(half, tiny_tokenizer)
+    sizes = [len(results) for record in records for results in tool_messages(record, "search_manuals")]
+    assert 0 in sizes and 3 in sizes  # the gate fired, or it missed and three unrelated pieces came back
+    assert report["not_covered_empty"] == sum(any(not results for results in tool_messages(record, "search_manuals"))
+                                              for record in records)
 
 
 def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
@@ -833,6 +863,132 @@ def test_without_a_place_and_a_clock_the_answer_says_it_cant_work_out_the_daylig
         assert steps[1 if record["meta"]["triage"] == "URGENT" else 0] == prompt.NO_DAYLIGHT
         assert len(steps) == (4 if record["meta"]["triage"] == "URGENT" else 3)
     assert report["tools"]["daylight_unavailable"] == 3 and "daylight" not in report["tools"]
+
+
+def test_a_tool_slot_without_figures_makes_no_call_and_says_what_it_would_need(tmp_path, tiny_tokenizer):
+    """v1 invented a temperature and a humidity when the person gave none (demo scenario 3 and 2 of 5 probes,
+    30 Oct). A share of the tool slots now has the person give no figures (project log row 77): the plan passes
+    arguments null and tells the teacher so in the slot (the system text is unchanged, so the saved replies
+    stay valid), the model calls no field tool, and its first step says which figures it would need."""
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, tool_missing_share=1.0, profile_share=0.0)
+    fake = FakeGroq(scenarios())
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    told = {slot["tool"]["name"]: slot["tool"] for request in scenario_requests(fake) for slot in asked(request)[1] if slot["tool"]}
+    assert set(told) == set(gen.FIELD_TOOLS)
+    for name in ("heat_index", "wind_chill", "water_plan"):
+        assert told[name]["arguments"] is None and told[name]["say_in_message"] == [] and "no figures" in told[name]["note"]
+    assert "note" not in told["daylight"]  # the system text already explains a daylight slot with no place or time
+    without = [record for record in records if record["meta"]["tool"] in ("heat_index", "wind_chill", "water_plan")]
+    assert len(without) == 9
+    for record in without:
+        tool = record["meta"]["tool"]
+        assert record["meta"]["tool_arguments"] is None
+        assert [name for name, _ in calls(record["messages"][2])] == ["search_manuals"]
+        assert final_answer(record)["steps"][0] == prompt.NO_FIGURES[tool]
+        assert gen._tools_text(record) == f"{tool}: not called (the message gives no figures)"
+    assert report["tools"] == {f"{tool}_unavailable": 3 for tool in gen.FIELD_TOOLS}
+
+
+def test_a_message_that_gives_a_figure_when_the_slot_said_none_is_left_out(tmp_path, tiny_tokenizer):
+    def spoil(chunk_id, slot, scenario):
+        if chunk_id == "t_heat_signs" and slot["slot"] == 1:
+            scenario["user"] += " it is 33 °C with 80% humidity"
+        if chunk_id == "t_water_carry" and slot["slot"] == 1:
+            scenario["user"] += " a 6-hour walk for the two of us"
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, tool_missing_share=1.0, profile_share=0.0)
+    records, report = run(config, tiny_tokenizer, scenarios(change=spoil))
+    assert report["rejected"] == {"the message gives a figure the tool would need": 2} and len(records) == 13
+
+
+@pytest.mark.parametrize("tool, message, given", [
+    ("heat_index", "its hot maybe 35c?? thx", True),  # got through the full v2 run (30 Oct): a bare c after the number
+    ("heat_index", "about 35 C and sticky", True),
+    ("wind_chill", "-5c with a wind", True),
+    ("wind_chill", "35cm of snow fell overnight", False),
+    ("water_plan", "a 30c day, how much should we carry", True),
+])
+def test_a_temperature_written_with_a_bare_c_or_f_is_a_figure(tool, message, given):
+    assert bool(gen._FIGURES[tool].search(message)) is given
+
+
+def test_a_no_figures_message_must_still_ask_about_the_tools_subject(tmp_path, tiny_tokenizer):
+    """The 30 Oct trial: a water_plan slot with no figures landed on a rabies piece, so the message asked about a
+    bat bite and the answer opened with "I can't work out how much water to carry". The note now names the question
+    to write, and a message that doesn't ask about the heat, the cold or the water is left out."""
+    def spoil(chunk_id, slot, scenario):
+        if chunk_id == "t_water_carry" and slot["slot"] == 1:
+            scenario["user"] = "a bat bit my hand this morning what do I do about rabies"
+
+    config = make_config(tmp_path, pieces=TOOL_PIECES, tool_share=1.0, tool_missing_share=1.0, profile_share=0.0)
+    fake = FakeGroq(scenarios(change=spoil))
+    records, report = gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                                   gen.read_chunks(config["chunks"]))
+    assert report["rejected"] == {"the message doesn't ask about the water": 1}
+    notes = {slot["tool"]["name"]: slot["tool"]["note"] for request in scenario_requests(fake) for slot in asked(request)[1]
+             if slot["tool"] and "note" in slot["tool"]}
+    assert "how much water" in notes["water_plan"] and "how hot" in notes["heat_index"] and "how cold" in notes["wind_chill"]
+
+
+def test_a_not_covered_slot_asks_for_a_question_the_manuals_dont_answer(tmp_path, tiny_tokenizer):
+    """The 30 Oct trial: a not-covered conversation written from a CDC altitude piece asked about a dizzy,
+    breathless child at altitude, and the "unrelated" pieces shown were IFRC's altitude-sickness sections,
+    which do cover it: a lesson in saying "not covered" when the extract is relevant. The slot now tells the
+    teacher to write a question that sounds related but that first-aid manuals don't answer."""
+    config = make_config(tmp_path, not_covered_share=1.0)
+    fake = FakeGroq(scenarios())
+    gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                 gen.read_chunks(config["chunks"]))
+    slots = [slot for request in scenario_requests(fake) for slot in asked(request)[1]]
+    assert slots and all("manuals don't answer" in slot["note"] for slot in slots)
+    # The first v2 build (30 Oct) left the kind of question to the teacher, which chose a medicine's dose 77 times
+    # in 85 and put it on a covered emergency 53 times. Each slot now names the kind and the label it is written
+    # for, and that label is never a red flag (project log row 80).
+    kinds = {text: label for label, text in gen.NOT_COVERED_KINDS}
+    named = [next(text for text in kinds if text in slot["note"]) for slot in slots]
+    assert len(set(named)) >= 3 and all(slot["triage"] == kinds[text] for slot, text in zip(slots, named))
+    assert all("nobody is in danger" in slot["note"] and slot["triage"] not in gen.RED_FLAGS for slot in slots)
+    plain = make_config(tmp_path, not_covered_share=0.0)
+    fake = FakeGroq(scenarios())
+    gen.generate(plain, Teacher(plain["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
+                 gen.read_chunks(plain["chunks"]))
+    assert all("note" not in slot for request in scenario_requests(fake) for slot in asked(request)[1])
+
+
+def test_a_not_covered_slot_is_planned_for_a_label_with_nobody_in_danger(tmp_path):
+    config = make_config(tmp_path, not_covered_share=1.0, scenarios_per_chunk=12)
+    slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
+    kinds = dict((text, label) for label, text in gen.NOT_COVERED_KINDS)
+    assert slots and all(slot.recipe == "not_covered" and slot.wanted == kinds[slot.uncovered] for slot in slots)
+    assert {slot.wanted for slot in slots} == {"ROUTINE", "NON_MEDICAL"} and len({slot.uncovered for slot in slots}) >= 4
+    answers = gen.plan_slots(make_config(tmp_path, not_covered_share=0.0, scenarios_per_chunk=12), gen.read_chunks(config["chunks"]))
+    assert all(slot.uncovered is None for slot in answers)
+
+
+def test_a_not_covered_reply_with_no_steps_is_kept_with_the_fixed_answer(tmp_path, tiny_tokenizer):
+    """The teacher writes no steps for a question the manuals don't answer (the note says OTA's answer only
+    says so), and the generic steps check threw 334 of 419 such replies away in the second v2 build (30 Oct).
+    The answer's steps, warnings and evacuate advice are fixed by the code, so the reply's are not checked."""
+    def spoil(chunk_id, slot, scenario):
+        scenario["steps"], scenario["warnings"] = [], []
+        scenario["evacuate"] = {"recommended": False, "reason": ""}
+
+    config = make_config(tmp_path, not_covered_share=1.0)
+    records, report = run(config, tiny_tokenizer, scenarios(change=spoil))
+    assert records and not {"no steps, or a step too long", "no reason given for the evacuate advice"} & set(report["rejected"])
+    for record in records:
+        answer = final_answer(record)
+        assert answer["steps"][0] == prompt.NOT_COVERED and answer["warnings"] == [] and answer["citations"] == []
+        assert answer["evacuate"] == gen.NOT_COVERED_EVACUATE
+
+
+def test_a_not_covered_question_written_as_a_red_flag_is_left_out(tmp_path, tiny_tokenizer):
+    """The manuals cover every red flag's first aid, so a not-covered answer to one ("call for help; the manuals
+    don't cover this") would teach the model to abandon a covered emergency: 53 of the first v2 build's 85 did."""
+    config = make_config(tmp_path, not_covered_share=1.0)
+    records, report = run(config, tiny_tokenizer, scenarios(triage=lambda chunk_id, slot: "EMERGENCY"))
+    assert not records and set(report["rejected"]) == {"a not-covered question written as a red flag"}
 
 
 def test_a_casualty_report_conversation_fills_the_handover_from_the_message(tmp_path, tiny_tokenizer):

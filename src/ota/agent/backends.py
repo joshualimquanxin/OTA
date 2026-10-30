@@ -53,6 +53,17 @@ TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
 NAME_IN_TEXT = re.compile(r'"name"\s*:\s*"([^"]+)"')
 THINK_BLOCK = re.compile(r"\A\s*<think>.*?</think>", re.S)
 OPENER = "<tool_call>"
+OLLAMA_TOKENIZER = "Qwen/Qwen3-1.7B"  # the tokenizer whose chat template renders the prompt for Ollama
+END_OF_TURN = "<|im_end|>"  # Qwen3's end-of-turn token: where a reply stops
+
+
+def render(tokenizer, messages: list[dict], thinking_switch: bool | None = None) -> str:
+    """The prompt as the model was trained to read it: the tokenizer's chat template with the tool table,
+    the generation prompt and thinking off (when the template has the switch; None: look)."""
+    if thinking_switch is None:
+        thinking_switch = "enable_thinking" in (tokenizer.chat_template or "")
+    extra = {"enable_thinking": False} if thinking_switch else {}
+    return tokenizer.apply_chat_template(messages, tools=prompt.TOOLS, add_generation_prompt=True, tokenize=False, **extra)
 
 
 def _read_block(raw: str) -> ToolCall:
@@ -170,9 +181,7 @@ class HFBackend:
         self.model.eval()
 
     def render(self, messages: list[dict]) -> str:
-        extra = {"enable_thinking": False} if self.thinking_switch else {}
-        return self.tokenizer.apply_chat_template(messages, tools=prompt.TOOLS, add_generation_prompt=True,
-                                                  tokenize=False, **extra)
+        return render(self.tokenizer, messages, self.thinking_switch)
 
     def complete(self, messages: list[dict]) -> Turn:
         """One turn. ``gen_s`` stays None: generate's wall time includes reading the prompt, so dividing
@@ -209,55 +218,53 @@ class HFBackend:
 
 
 class OllamaBackend:
-    """Qwen3 through Ollama (the laptop): thinking off, greedy, a fixed context size."""
+    """Qwen3 through Ollama (the laptop): the training render sent in raw mode, thinking off, greedy, a fixed context size.
+
+    Ollama's own chat template isn't what the model was trained on (30 Oct, debug log): with the stock
+    qwen3:1.7b it wrote the tool list as a Go struct, added a /no_think marker, merged the calls of a turn
+    into one block and made each tool reply a user turn, so the model read 2,748 tokens where the training
+    render has 3,037. So the prompt is rendered here, with the model's Hugging Face tokenizer, exactly as
+    ``HFBackend`` and the training data render it (``render``), and sent with ``raw=True``; the reply's
+    ``<tool_call>`` blocks are read as ``HFBackend`` reads them.
+    """
 
     def __init__(self, model: str, *, num_ctx: int = 8192, max_new_tokens: int = 600,
-                 temperature: float = 0.0, client=None) -> None:
+                 temperature: float = 0.0, client=None, tokenizer=None, tokenizer_name: str = OLLAMA_TOKENIZER) -> None:
         if client is None:
             import ollama
 
             client = ollama.Client()
+        if tokenizer is None:
+            from transformers import AutoTokenizer
+
+            tokenizer = AutoTokenizer.from_pretrained(tokenizer_name)
         self.model = model
         self.num_ctx = num_ctx
         self.max_new_tokens = max_new_tokens
         self.temperature = temperature
         self.client = client
-
-    @staticmethod
-    def to_ollama(messages: list[dict]) -> list[dict]:
-        """Our messages (the training data's shapes) as Ollama's: tool replies by tool_name, calls without our type key."""
-        converted = []
-        for message in messages:
-            if message.get("role") == "tool":
-                converted.append({"role": "tool", "tool_name": message.get("name"), "content": message.get("content", "")})
-            elif message.get("tool_calls"):
-                calls = [{"function": {"name": call["function"]["name"], "arguments": call["function"]["arguments"]}}
-                         for call in message["tool_calls"]]
-                converted.append({**{k: v for k, v in message.items() if k != "tool_calls"}, "tool_calls": calls})
-            else:
-                converted.append(message)
-        return converted
+        self.tokenizer, self.tokenizer_name = tokenizer, tokenizer_name
+        self.thinking_switch = "enable_thinking" in (tokenizer.chat_template or "")
 
     def complete(self, messages: list[dict]) -> Turn:
         import httpx
         import ollama
 
-        options = {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": self.max_new_tokens}
+        options = {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": self.max_new_tokens,
+                   "stop": [END_OF_TURN]}
         try:
-            reply = self.client.chat(model=self.model, messages=self.to_ollama(messages), tools=prompt.TOOLS,
-                                     think=False, options=options)
+            reply = self.client.generate(model=self.model, prompt=render(self.tokenizer, messages, self.thinking_switch),
+                                         raw=True, stream=False, options=options)
         except (httpx.ConnectError, ConnectionError) as problem:
             raise BackendError("Ollama isn't running on this machine: start it (ollama serve) and try again") from problem
         except ollama.ResponseError as problem:
             if problem.status_code == 404:
                 raise BackendError(f"Ollama has no model {self.model!r}: run ollama pull {self.model}") from problem
             raise
-        content = reply.message.content or ""
-        text, found = parse_tool_calls(content)
-        sent = [ToolCall(call.function.name, dict(call.function.arguments or {}))
-                for call in reply.message.tool_calls or []]
+        raw_text = (reply.response or "").split(END_OF_TURN)[0]
+        text, calls = parse_tool_calls(raw_text)
         prompt_tokens = reply.prompt_eval_count
-        return Turn(text=text, raw_text=content, tool_calls=sent + found, prompt_tokens=prompt_tokens,
+        return Turn(text=text, raw_text=raw_text, tool_calls=calls, prompt_tokens=prompt_tokens,
                     completion_tokens=reply.eval_count,
                     ttft_s=(reply.prompt_eval_duration or 0) / 1e9, gen_s=(reply.eval_duration or 0) / 1e9,
                     truncated=prompt_tokens is not None and prompt_tokens >= self.num_ctx)
@@ -270,4 +277,5 @@ class OllamaBackend:
             version = done.stdout.strip() or "unknown"
         except (OSError, subprocess.SubprocessError):
             version = "unknown"
-        return {"ollama_model": self.model, "ollama_version": version, "num_ctx": str(self.num_ctx)}
+        return {"ollama_model": self.model, "ollama_version": version, "num_ctx": str(self.num_ctx),
+                "render": f"raw, {self.tokenizer_name}"}

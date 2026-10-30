@@ -96,7 +96,7 @@ def test_a_tool_must_return_json_the_model_can_read():
 def test_search_manuals_shows_the_pieces_without_scores_and_offsets(monkeypatch):
     calls = []
 
-    def fake_search(query, k, country):
+    def fake_search(query, k, country, chunks_file=None):
         calls.append((query, k, country))
         return [{"chunk_id": "c1", "source_id": "s", "title": "T", "section": "S: sub", "char_start": 0, "char_end": 5,
                  "country": None, "text": "hello", "scores": {"dense": 0.9}}]
@@ -109,9 +109,43 @@ def test_search_manuals_shows_the_pieces_without_scores_and_offsets(monkeypatch)
 
 def test_search_manuals_searches_three_pieces_by_default(monkeypatch):
     calls = []
-    monkeypatch.setattr("ota.retrieval.search.search", lambda query, k, country: calls.append((k, country)) or [])
+    monkeypatch.setattr("ota.retrieval.search.search",
+                        lambda query, k, country, chunks_file=None: calls.append((k, country)) or [])
     assert manuals.search_manuals("snake bite") == []
     assert calls == [(3, None)]
+
+
+def found(*dense):
+    return [{"chunk_id": f"c{n}", "source_id": "s", "title": "T", "section": "S", "char_start": 0, "char_end": 5,
+             "country": None, "text": "hello", "scores": {"dense": score}} for n, score in enumerate(dense, 1)]
+
+
+def test_search_manuals_returns_nothing_when_the_closest_piece_is_not_close_enough(monkeypatch):
+    """The relevance gate (project log row 76): when even the closest piece scores under MIN_SCORE, the
+    manuals have nothing on the question. The model is trained on an empty result meaning "not covered";
+    shown three unrelated extracts instead, the v1 model invented steps and cited one of them (30 Oct)."""
+    monkeypatch.setattr("ota.retrieval.search.search",
+                        lambda query, k, country, chunks_file=None: found(manuals.MIN_SCORE - 0.01, 0.1, 0.05))
+    assert manuals.search_manuals("reprogram my insulin pump") == []
+    monkeypatch.setattr("ota.retrieval.search.search",
+                        lambda query, k, country, chunks_file=None: found(manuals.MIN_SCORE, 0.1, 0.05))
+    assert [piece["chunk_id"] for piece in manuals.search_manuals("snake bite")] == ["c1", "c2", "c3"]
+
+
+def test_search_manuals_without_scores_is_not_gated(monkeypatch):
+    """A fake search in the tests gives no scores; only a real score can say a piece is far off."""
+    pieces = [{key: value for key, value in piece.items() if key != "scores"} for piece in found(0.0)]
+    monkeypatch.setattr("ota.retrieval.search.search", lambda query, k, country, chunks_file=None: pieces)
+    assert [piece["chunk_id"] for piece in manuals.search_manuals("snake bite")] == ["c1"]
+
+
+def test_the_tool_can_search_another_pieces_file(monkeypatch, tmp_path):
+    """The eval harness searches the run's own pieces file, so its citations are looked up where they came from."""
+    files = []
+    monkeypatch.setattr("ota.retrieval.search.search",
+                        lambda query, k, country, chunks_file=None: files.append(chunks_file) or [])
+    manuals.search_pieces(tmp_path / "chunks_400.jsonl", "snake bite")
+    assert files == [tmp_path / "chunks_400.jsonl"]
 
 
 # --------------------------------------------------------------------- the command line

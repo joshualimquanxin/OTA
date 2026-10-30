@@ -16,6 +16,7 @@ Pieces and cleaned text go to the Drive folder's ``sources/processed`` subfolder
 from __future__ import annotations
 
 import argparse
+import collections
 import json
 import re
 import sys
@@ -128,12 +129,47 @@ def _piece_spans(text: str, section: Section, size: int, count: Counter) -> list
     return spans
 
 
+# --------------------------------------------------------------------- pieces not worth searching
+# A piece that is only its section's heading (IFRC's topic bookmarks have no text of their own: 121 such
+# pieces in the 29 Oct cut) or a list of citations (the WMS papers' and the CDC pages' bibliographies: 165)
+# is dropped: a search that returns one tells the model nothing, or shows it the papers instead of the
+# guidance they back (project log row 74). The other pieces keep their ids, so nothing else moves.
+_LEADING_NUMBER = re.compile(r"^\s*\d+(?:\.\d+)*\.?\s+")  # "2.1 Elapidae family"
+_NOT_WORD = re.compile(r"[^a-z0-9]+")
+# What a citation looks like: "et al", a DOI, a journal reference "2015;90:46" or "2017;28(2S)", an APA
+# year "(2019)." or an APA volume and pages "35(2), 321". Links don't count: the FCDO pages are full of them.
+_CITATION = re.compile(r"\bet al\b|\bdoi\b|\b(?:19|20)\d{2}\s*;\s*\d+|\b(?:19|20)\d{2}\)?[;,]\s*\d+\s*\(\d+\)|"
+                       r"\(\s*(?:19|20)\d{2}[a-z]?\s*\)\s*[.,]|\b\d{1,3}\s*\(\d{1,2}[A-Z]?\)\s*,\s*\d+", re.I)
+REFERENCE_MARKS = 3  # a reference list has at least this many citations...
+REFERENCE_DENSITY = 2.5  # ...and this many per 100 words; IFRC's drowning-prevention piece cites 5 in 233 words and stays
+
+
+def _plain(text: str) -> str:
+    return _NOT_WORD.sub(" ", _LEADING_NUMBER.sub("", text).lower()).strip()
+
+
+def piece_problem(text: str, section: Section) -> str | None:
+    """Why a piece isn't worth searching ("only the heading", "a reference list"), or None."""
+    if _plain(text) in {_plain(name) for name in (section.leaf, section.topic, section.label) if name}:
+        return "only the heading"
+    marks, words = len(_CITATION.findall(text)), len(text.split())
+    if marks >= REFERENCE_MARKS and 100 * marks / max(words, 1) >= REFERENCE_DENSITY:
+        return "a reference list"
+    return None
+
+
 def pieces(text: str, found: list[Section], size: int, count_tokens: Counter, *, source_id: str, title: str,
-           country: str | None) -> list[dict]:
-    """The search pieces of a source's cleaned text, section by section, in the shared format."""
+           country: str | None, dropped: collections.Counter | None = None) -> list[dict]:
+    """The search pieces of a source's cleaned text, section by section, in the shared format.
+    Pieces not worth searching (``piece_problem``) are left out and counted in ``dropped`` by reason."""
     out = []
     for s_index, section in enumerate(found, 1):
         for c_index, (start, end) in enumerate(_piece_spans(text, section, size, count_tokens), 1):
+            problem = piece_problem(text[start:end], section)
+            if problem:
+                if dropped is not None:
+                    dropped[problem] += 1
+                continue
             out.append({"chunk_id": f"{source_id}_s{s_index:02d}_c{c_index:02d}", "source_id": source_id,
                         "title": title, "section": section.label or title, "char_start": start, "char_end": end,
                         "country": country, "text": text[start:end]})
@@ -214,11 +250,13 @@ def process(source: Source, raw_dir: Path, sizes: tuple[int, ...], count_tokens:
     clean = extract.read_pdf(path, page_numbers, source.extraction)
     found = find_sections(source, clean, path)
     text, kept = kept_text(clean.text, found)
+    dropped = {size: collections.Counter() for size in sizes}
     by_size = {size: pieces(text, kept, size, count_tokens, source_id=source.source_id, title=source.title,
-                            country=source.country) for size in sizes}
+                            country=source.country, dropped=dropped[size]) for size in sizes}
     report = {"pages": len(page_numbers), "characters": len(text), "sections": len(kept),
               "sections_dropped": sum(1 for s in found if s.drop),
               "pieces": {str(size): len(found_pieces) for size, found_pieces in by_size.items()},
+              "pieces_dropped": {str(size): dict(dropped[size]) for size in sizes},  # not worth searching, by reason
               "longest_piece_tokens": {str(size): max((count_tokens(p["text"]) for p in found_pieces), default=0)
                                        for size, found_pieces in by_size.items()}}
     return text, by_size, report
@@ -261,7 +299,10 @@ def main(argv: list[str] | None = None) -> int:
             report[source.source_id] = counts
             print(f"  {counts['pages']} pages, {counts['sections']} sections kept, {counts['sections_dropped']} dropped; "
                   + ", ".join(f"{n} pieces of {size}" for size, n in counts["pieces"].items())
-                  + f"; longest {max(counts['longest_piece_tokens'].values())} tokens")
+                  + f"; longest {max(counts['longest_piece_tokens'].values())} tokens"
+                  + "".join(f"; {sum(by_reason.values())} of {size} not worth searching ("
+                            + ", ".join(f"{reason} {n}" for reason, n in by_reason.items()) + ")"
+                            for size, by_reason in counts["pieces_dropped"].items() if by_reason))
     except SourcesError as err:
         print(f"error: {err}", file=sys.stderr)
         return 2

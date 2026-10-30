@@ -8,5 +8,7 @@ PARAMETER num_ctx 8192
 # Safety steps should come out the same every time, so sampling is nearly off (T5-6 Part 01).
 PARAMETER temperature 0.2
 PARAMETER top_p 0.9
-# No SYSTEM line on purpose: the app sends the system prompt and the tool list from
-# src/ota/agent/prompt.py with every request, so the model is served exactly what it was trained on.
+# No SYSTEM or TEMPLATE line on purpose: the app renders the whole prompt itself (system prompt, tool list,
+# conversation) with the model's own chat template, exactly as training did, and sends it in Ollama's raw mode
+# (ota.agent.backends.OllamaBackend). Ollama's own template differs from the training render (30 Oct, debug log),
+# so it is never used.

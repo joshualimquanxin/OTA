@@ -13,9 +13,12 @@ sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
 train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 2,
         per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
         precision: auto, gradient_checkpointing: true}   # auto = bf16 on the 3090, A40, L40S and the RTX PRO 6000 slice
-data: {train: data/sft_v1_train.jsonl, val: data/sft_v1_val.jsonl}   # what make_sft_data writes
+# v2 (30 Oct, docs/SFT_V2_CHANGES.md). v1 trained on data/sft_v1_*.jsonl (run 20261030_e1-sft_cb8bd5, val loss
+# 0.475, kept for the E1 comparison as the e1-sft-v1 variant); the hyperparameters are unchanged, since v1's
+# curves showed no overfitting and the best checkpoint was the last.
+data: {train: data/sft_v2_train.jsonl, val: data/sft_v2_val.jsonl}   # what make_sft_data writes
 log_every_steps: 5
-eval_every_steps: 25         # validation loss and a checkpoint; about 100 steps an epoch at 1,500 conversations
+eval_every_steps: 25         # validation loss and a checkpoint; v1 made 260 steps an epoch from 4,157 examples (about 20 s a step on an A40)
 # The three demo scenarios, answered before and after training (the console shows both).
 fixed_prompts:
   - "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."

@@ -37,7 +37,7 @@ When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong 
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets) |
+| `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets); an empty list when even the closest piece scores under `ota.tools.manuals.MIN_SCORE`, which the model reads as "search once more, then say the manuals don't cover it" (project log row 76) |
 | `emergency_contacts` | `country_code` (`MY`, `NP` or `JP`) | `{"country_code": "NP", "country": "Nepal", "numbers": [{"service": "police", "number": "100"}, {"service": "tourist police", "number": "1144"}, {"service": "ambulance", "number": "102"}, {"service": "fire", "number": "101"}], "source": "<official link>", "checked": "2026-10-24"}`. For any other code: `{"error": "No emergency numbers for PE. Known countries: MY, NP, JP."}` |
 | `daylight` | `lat`, `lon` (degrees), `date` (`2026-10-24`), `now` (local time, `16:05`) | `{"sunset": "17:52", "daylight_left_h": 1.8}` |
 | `heat_index` | `temp_c`, `rh` (relative humidity, %) | `{"heat_index_c": 48.1, "risk": "danger", "source": "US NWS"}` (for 33 °C and 80%); `risk` is `none`, `caution`, `extreme caution`, `danger` or `extreme danger` |
