@@ -1,0 +1,23 @@
+# The base-model comparison (project log row 81): configs/train_lora_r16.yaml's recipe on Granite-4.0-1B (IBM,
+# Oct 2025, Apache-2.0; 1.6B parameters; the best function-calling score among 1 to 2B models in Liquid AI's
+# published table, BFCL 52 against Qwen3-1.7B's 46). Its chat template writes tool calls exactly as Qwen3's
+# does, so the data, the render and the assistant loop need no change. Everything but base_model and variant is
+# the same as the Qwen3-1.7B config, and a test keeps it so. Submitted from the console as "SFT training (LoRA)"
+# on any 48 GB card.
+experiment: e1-sft
+variant: "SFT-LoRA r=16, Granite-4.0-1B"
+seed: 42
+base_model: ibm-granite/granite-4.0-1b   # downloaded to the cluster's cache on 30 Oct (console, Setup actions)
+method: lora
+lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
+sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
+train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 3,
+        per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
+        precision: auto, gradient_checkpointing: true}
+data: {train: data/sft_v2_train.jsonl, val: data/sft_v2_val.jsonl}
+log_every_steps: 5
+eval_every_steps: 25
+fixed_prompts:
+  - "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."
+  - "Snake bit my ankle 10 minutes ago, Malaysia, about 2 hours from the trailhead."
+  - "3-day trek in Japan in July, how much water should 4 of us carry and how bad is the heat risk?"

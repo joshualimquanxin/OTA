@@ -1,7 +1,9 @@
 # The SFT run for E1: Qwen3-1.7B with thinking off, LoRA r=16, on the conversations that
 # configs/sft_data.yaml makes. Submitted from the console as "SFT training (LoRA)".
+# The base-model comparison (project log row 81) runs this same recipe on three other 1 to 2B bases
+# (configs/train_lora_r16_*.yaml); a test keeps the four identical but for base_model and variant.
 experiment: e1-sft
-variant: SFT-LoRA r=16
+variant: "SFT-LoRA r=16, Qwen3-1.7B"
 seed: 42
 base_model: Qwen/Qwen3-1.7B        # env.txt records the exact commit the cluster's cache holds
 method: lora                        # qlora is E2's comparison and isn't wired up yet
@@ -10,12 +12,15 @@ lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
 # Examples over the limit are dropped, not cut, so 2048 would have dropped every one of them.
 sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
 # Effective batch 16 (2 x 8): 6,000-token examples at batch 4 risk running out of a 24 GB card.
-train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 2,
+# Three epochs since 30 Oct (project log row 82, Joshua's decision; v1 ran two and its validation loss was flat
+# from epoch 1.5). The script has no early stopping: every epoch runs, then the best checkpoint by validation
+# loss is loaded.
+train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 3,
         per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
         precision: auto, gradient_checkpointing: true}   # auto = bf16 on the 3090, A40, L40S and the RTX PRO 6000 slice
 # v2 (30 Oct, docs/SFT_V2_CHANGES.md). v1 trained on data/sft_v1_*.jsonl (run 20261030_e1-sft_cb8bd5, val loss
-# 0.475, kept for the E1 comparison as the e1-sft-v1 variant); the hyperparameters are unchanged, since v1's
-# curves showed no overfitting and the best checkpoint was the last.
+# 0.475, kept for the E1 comparison as the e1-sft-v1 variant) with two epochs; everything else is unchanged,
+# since v1's curves showed no overfitting and the best checkpoint was the last.
 data: {train: data/sft_v2_train.jsonl, val: data/sft_v2_val.jsonl}   # what make_sft_data writes
 log_every_steps: 5
 eval_every_steps: 25         # validation loss and a checkpoint; v1 made 260 steps an epoch from 4,157 examples (about 20 s a step on an A40)
