@@ -67,6 +67,7 @@ BASE_CONFIGS = {  # the base-model comparison (project log row 81): one recipe, 
     "train_lora_r16_qwen35_2b.yaml": "Qwen/Qwen3.5-2B",
     "train_lora_r16_lfm3_1p7b.yaml": "LiquidAI/LFM3-1.7B",
     "train_lora_r16_granite4_1b.yaml": "ibm-granite/granite-4.0-1b",
+    "train_lora_r16_qwen35_0p8b.yaml": "Qwen/Qwen3.5-0.8B",  # the small end of the size axis, queued after the four
 }
 
 
@@ -82,7 +83,7 @@ def test_the_base_comparison_configs_differ_only_in_the_base_model_and_its_name(
     assert {name: values["base_model"] for name, values in loaded.items()} == BASE_CONFIGS
     recipes = [{key: value for key, value in values.items() if key not in ("base_model", "variant")} for values in loaded.values()]
     assert all(recipe == recipes[0] for recipe in recipes)
-    assert recipes[0]["train"]["epochs"] == 3 and len({values["variant"] for values in loaded.values()}) == 4
+    assert recipes[0]["train"]["epochs"] == 3 and len({values["variant"] for values in loaded.values()}) == len(BASE_CONFIGS)
 
 
 def test_env_txt_names_the_base_model_commit(tmp_path, monkeypatch, cache_model):
