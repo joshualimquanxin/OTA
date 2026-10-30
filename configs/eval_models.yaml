@@ -20,6 +20,7 @@ variants:
   e1-sft-qwen35-2b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
   e1-sft-lfm3-1.7b: {experiment: e1, label: "SFT-LoRA r=16, LFM3-1.7B", backend: hf, model: LiquidAI/LFM3-1.7B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
   e1-sft-granite4-1b: {experiment: e1, label: "SFT-LoRA r=16, Granite-4.0-1B", backend: hf, model: ibm-granite/granite-4.0-1b, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
+  e1-sft-qwen35-0.8b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-0.8B", backend: hf, model: Qwen/Qwen3.5-0.8B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
   # Laptop stand-ins for trying the loop: Ollama's qwen3:1.7b, under experiment dev so no e1 run folder is made.
   dev-b0: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, plain prompt", backend: ollama, model: qwen3:1.7b, prompt: plain}
   dev-b1: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, tuned prompt + example", backend: ollama, model: qwen3:1.7b, prompt: tuned-fewshot}
