@@ -85,6 +85,13 @@ def test_with_a_country_its_own_pieces_join_the_search_and_other_countries_stay_
     assert "np_snake" in ids and "my_snake" not in ids and "ifrc_snake" in ids
 
 
+def test_the_section_heading_counts_in_the_meaning_search(index):
+    """A piece's heading says what it is about ("Hypothermia: First aid steps") even when its text never
+    uses the word. Embedding heading and text together found IFRC's first-aid steps in the top 3 for 27 of
+    50 topics instead of 12 (30 Oct; project log row 75)."""
+    assert index.search("hypothermia", k=1)[0]["chunk_id"] == "ifrc_hypo"
+
+
 def test_results_feed_the_search_manuals_tool_view(index):
     view = prompt.search_view(index.search("thunder", k=1))
     assert view == [{"chunk_id": "nws_light", "title": "IFRC 2025", "section": "Lightning Safety",
@@ -114,6 +121,19 @@ def test_embeddings_are_saved_and_reused_until_the_pieces_change(tmp_path):
     write_chunks(chunks_file, CHUNKS + [piece("new", "Burns: First aid steps", "Cool the burn with running water.")])
     third = search.Index.build(chunks_file, embedder, index_dir=tmp_path / "index")
     assert embedder.calls == 2 and len(third.chunks) == 7
+
+
+def test_a_saved_index_of_the_old_text_only_form_is_built_again(tmp_path):
+    chunks_file = tmp_path / "chunks_400.jsonl"
+    write_chunks(chunks_file, CHUNKS)
+    embedder = FakeEmbedder()
+    search.Index.build(chunks_file, embedder, index_dir=tmp_path / "index")
+    [meta] = (tmp_path / "index").glob("*.json")
+    about = json.loads(meta.read_text(encoding="utf-8"))
+    about.pop("embedded", None)  # an index saved before 30 Oct embedded the text alone
+    meta.write_text(json.dumps(about), encoding="utf-8")
+    search.Index.build(chunks_file, embedder, index_dir=tmp_path / "index")
+    assert embedder.calls == 2
 
 
 def test_the_search_function_uses_the_default_pieces_and_model(tmp_path, monkeypatch):

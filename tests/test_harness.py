@@ -234,6 +234,20 @@ def test_search_reads_the_pieces_file_the_run_uses(tmp_path, monkeypatch):
         [("ifrc2025_s05_c01", 0, 100), ("ifrc2025_s05_c02", 100, 200), ("ifrc2025_s05_c03", 200, 300)]
 
 
+def test_the_runs_search_goes_through_the_relevance_gate(tmp_path, monkeypatch):
+    """The harness binds search_manuals to the run's pieces file through the tool itself, so a question
+    the manuals don't cover gets the same empty result on the cluster as in the app (project log row 76)."""
+    far = [{**piece, "scores": {"dense": 0.05}} for piece in PIECES]
+    monkeypatch.setattr("ota.retrieval.search.search",
+                        lambda query, k=3, country=None, method="dense", chunks_file=None: far)
+    items_path = items_file(tmp_path, 1)
+    run_dir = generate(fake_variant(tmp_path), read_items(items_path), FakeBackend, eval_set_path=items_path,
+                       runs_dir=tmp_path / "runs", pieces_path=pieces(tmp_path), tools=None, progress=lambda line: None)
+    run = score.load_run(run_dir)
+    assert run.outputs["item-0001"]["retrieved"] == [] and run.outputs["item-0001"]["answer"]["citations"] == []
+    assert run.traces["item-0001"][0]["result"] == "no pieces"
+
+
 def test_one_warm_up_search_runs_before_the_model_loads_and_before_the_first_item(tmp_path):
     order = []
     fake_tools = FakeTools()

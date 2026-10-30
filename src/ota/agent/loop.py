@@ -65,7 +65,8 @@ def short_result(name: str | None, value: Any) -> str:
         text = str(value["error"])
     elif name == SEARCH and isinstance(value, list):
         ids = [str(piece.get("chunk_id")) for piece in value if isinstance(piece, dict)]
-        text = f"1 piece: {ids[0]}" if len(ids) == 1 else f"{len(ids)} pieces: {', '.join(ids)}"
+        text = ("no pieces" if not ids else f"1 piece: {ids[0]}" if len(ids) == 1
+                else f"{len(ids)} pieces: {', '.join(ids)}")
     elif name == "emergency_contacts" and isinstance(value, dict) and isinstance(value.get("numbers"), list):
         text = ", ".join(f"{entry.get('number')} ({entry.get('service')})"
                          for entry in value["numbers"] if isinstance(entry, dict))

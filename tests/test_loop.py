@@ -5,9 +5,13 @@ import pytest
 
 from ota.agent import prompt
 from ota.agent.backends import FakeBackend, ToolCall, Turn
-from ota.agent.loop import Settings, answer
+from ota.agent.loop import Settings, answer, short_result
 from ota.eval import checks
 from ota.tools.emergency import emergency_contacts
+
+
+def test_an_empty_search_result_is_traced_as_no_pieces():
+    assert short_result("search_manuals", []) == "no pieces"
 
 # The three pieces every fake search returns, with the keys a pieces file has.
 PIECES = [

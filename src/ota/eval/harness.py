@@ -47,7 +47,7 @@ from ota.eval import score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
 from ota.retrieval.search import EMBEDDING_MODEL, read_pieces
-from ota.tools import registry
+from ota.tools import manuals, registry
 
 PIECES = (Path("data/processed/chunks_400.jsonl"), Path("data/chunks_400.jsonl"))  # the console uploads only into data/
 DONE = "generation_done.json"
@@ -147,14 +147,9 @@ def _pieces_by_id(path: Path) -> dict[str, dict]:
 
 def tools_for(pieces_path: Path) -> Callable[[str, Any], Any]:
     """The tools as the assistant runs them (``registry.run_tool``, arguments checked against the
-    tool table), with ``search_manuals`` searching ``pieces_path`` instead of the search's default file."""
-
-    def search(query: str, k: int = 3, country: str | None = None) -> list[dict]:
-        from ota.retrieval import search as retrieval  # loads the embedding model on first use
-
-        return prompt.search_view(retrieval.search(query, k, country, chunks_file=pieces_path))
-
-    functions = {**registry.FUNCTIONS, "search_manuals": search}
+    tool table), with ``search_manuals`` searching ``pieces_path`` instead of the search's default file,
+    through the tool itself, so its relevance gate applies here as in the app."""
+    functions = {**registry.FUNCTIONS, "search_manuals": partial(manuals.search_pieces, pieces_path)}
     return lambda name, arguments: registry.run_tool(name, arguments, functions=functions)
 
 

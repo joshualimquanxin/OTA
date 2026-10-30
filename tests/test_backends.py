@@ -6,7 +6,8 @@ import pytest
 from transformers import AutoTokenizer
 
 from ota.agent import prompt
-from ota.agent.backends import BackendError, FakeBackend, HFBackend, OllamaBackend, Turn, parse_tool_calls
+from ota.agent.backends import (OLLAMA_TOKENIZER, BackendError, FakeBackend, HFBackend, OllamaBackend, Turn, parse_tool_calls,
+                                render)
 from ota.eval import checks
 from ota.training import sft_data
 
@@ -113,57 +114,56 @@ def test_the_hf_backend_describes_its_model_and_adapter(tiny_model_dir):
 
 
 class FakeOllama:
-    """Stands in for ollama.Client: records each chat request and answers with a real ChatResponse."""
+    """Stands in for ollama.Client: records each generate request and answers with a real GenerateResponse."""
 
-    def __init__(self, *, content="", tool_calls=None, error=None, **numbers):
-        if tool_calls is None:
-            function = ollama.Message.ToolCall.Function(name="search_manuals", arguments={"query": "x"})
-            tool_calls = [ollama.Message.ToolCall(function=function)]
+    def __init__(self, *, response=ONE_CALL, error=None, **numbers):
         self.reply = {"prompt_eval_count": 3000, "prompt_eval_duration": 2_000_000_000, "eval_count": 200,
                       "eval_duration": 10_000_000_000, "done_reason": "stop", **numbers}
-        self.message = ollama.Message(role="assistant", content=content, tool_calls=tool_calls)
+        self.response = response
         self.error = error
         self.requests: list[dict] = []
 
-    def chat(self, **request):
+    def generate(self, **request):
         self.requests.append(request)
         if self.error:
             raise self.error
-        return ollama.ChatResponse(model=request["model"], created_at="", done=True, message=self.message, **self.reply)
+        return ollama.GenerateResponse(model=request["model"], created_at="", done=True, response=self.response, **self.reply)
 
 
-def test_our_messages_become_ollamas():
-    ours = [{"role": "assistant", "content": "", "tool_calls": [prompt.tool_call("search_manuals", {"query": "x"})]},
-            {"role": "tool", "name": "search_manuals", "content": "[]"}]
-    assert OllamaBackend.to_ollama(ours) == [
-        {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_manuals", "arguments": {"query": "x"}}}]},
-        {"role": "tool", "tool_name": "search_manuals", "content": "[]"}]
+USER = [{"role": "system", "content": "S"}, {"role": "user", "content": "U"}]
 
 
-def test_the_request_fixes_thinking_off_greedy_and_the_context_size():
+def test_ollama_gets_the_training_render_in_raw_mode(tiny_tokenizer):
+    """Ollama's own chat template isn't what the model was trained on: with the stock qwen3:1.7b it garbled
+    the tool list into a Go struct, added a /no_think marker, merged the calls into one block and made each
+    tool reply a user turn, 2,748 tokens for a prompt the training render makes 3,037 (30 Oct; debug log).
+    So the backend renders the prompt itself, exactly as training did, and sends it in raw mode."""
     fake = FakeOllama()
-    OllamaBackend("qwen3:1.7b", client=fake).complete([{"role": "user", "content": "U"}])
+    OllamaBackend("qwen3:1.7b", client=fake, tokenizer=tiny_tokenizer).complete(USER)
     [request] = fake.requests
-    assert request["think"] is False and request["tools"] == prompt.TOOLS and request["model"] == "qwen3:1.7b"
-    assert request["options"] == {"temperature": 0.0, "num_ctx": 8192, "num_predict": 600}
+    assert request["raw"] is True and request["model"] == "qwen3:1.7b"
+    assert request["prompt"] == render(tiny_tokenizer, USER) and request["prompt"].endswith(sft_data.THINKING_OFF)
+    assert request["options"] == {"temperature": 0.0, "num_ctx": 8192, "num_predict": 600, "stop": ["<|im_end|>"]}
+    assert not {"messages", "tools", "think", "template", "system"} & set(request)
 
 
-def test_the_reply_gives_the_calls_the_timings_and_the_truncation_flag():
-    turn = OllamaBackend("qwen3:1.7b", client=FakeOllama()).complete([{"role": "user", "content": "U"}])
-    assert [(c.name, c.arguments) for c in turn.tool_calls] == [("search_manuals", {"query": "x"})]
+def test_the_reply_gives_the_calls_the_timings_and_the_truncation_flag(tiny_tokenizer):
+    turn = OllamaBackend("qwen3:1.7b", client=FakeOllama(), tokenizer=tiny_tokenizer).complete(USER)
+    assert [(c.name, c.arguments) for c in turn.tool_calls] == [("search_manuals", {"query": "burn", "k": 3, "country": "MY"})]
+    assert turn.text == "" and turn.raw_text == ONE_CALL
     assert (turn.prompt_tokens, turn.completion_tokens, turn.ttft_s, turn.gen_s, turn.truncated) == (3000, 200, 2.0, 10.0, False)
-    full = OllamaBackend("qwen3:1.7b", client=FakeOllama(prompt_eval_count=8192)).complete([{"role": "user", "content": "U"}])
+    full = OllamaBackend("qwen3:1.7b", client=FakeOllama(prompt_eval_count=8192), tokenizer=tiny_tokenizer).complete(USER)
     assert full.truncated is True
 
 
-def test_a_call_left_in_the_text_is_still_read():
-    fake = FakeOllama(content=ONE_CALL, tool_calls=[])
-    turn = OllamaBackend("qwen3:1.7b", client=fake).complete([{"role": "user", "content": "U"}])
-    assert turn.tool_calls[0].name == "search_manuals" and turn.text == "" and turn.raw_text == ONE_CALL
-
-
-def test_ollama_down_and_a_missing_model_are_explained():
+def test_ollama_down_and_a_missing_model_are_explained(tiny_tokenizer):
     with pytest.raises(BackendError, match="isn't running"):
-        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=httpx.ConnectError("refused"))).complete([])
+        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=httpx.ConnectError("refused")), tokenizer=tiny_tokenizer).complete(USER)
     with pytest.raises(BackendError, match="ollama pull qwen3:1.7b"):
-        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=ollama.ResponseError("model not found", 404))).complete([])
+        OllamaBackend("qwen3:1.7b", client=FakeOllama(error=ollama.ResponseError("model not found", 404)),
+                      tokenizer=tiny_tokenizer).complete(USER)
+
+
+def test_ollama_describes_the_tokenizer_it_renders_with(tiny_tokenizer):
+    info = OllamaBackend("qwen3:1.7b", client=FakeOllama(), tokenizer=tiny_tokenizer).describe()
+    assert info["ollama_model"] == "qwen3:1.7b" and info["num_ctx"] == "8192" and info["render"] == "raw, " + OLLAMA_TOKENIZER
