@@ -12,6 +12,12 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 
 ---
 
+### 2026-11-01 · E4 · The pieces in Drive were an older cut than the answer key
+- Symptom: nothing failed. While preparing the E4 command, Drive's `chunks_200/400/800.jsonl` turned out to be dated 29 Oct and the laptop's 30 Oct, with different checksums for all three. E4 would have searched the old pieces, scored them against the key and reported numbers with no error.
+- Cause: the 30 Oct re-cut stayed on the laptop. The pieces are git-ignored and reach the team only through Drive, so nothing tied a teammate's copy to the cut the key was built on.
+- Fix: `configs/eval_e4.yaml` pins the three files' sha256 and `ota.eval.retrieval` refuses any other file, naming the Drive folder to fetch them from; the three files were copied to Drive.
+- Verification: `test_a_pieces_file_that_is_not_the_pinned_one_is_refused` and `test_stale_pieces_stop_the_command_before_any_search`; Drive's three files now match the pins.
+
 ### 2026-10-31 · training · Granite stopped at the first validation on a loss for experts it doesn't have
 - Symptom: job 345172 (`granite4_1b`) passed the thinking check, loaded the model and answered the fixed prompts, then exited with code 1 after 35 s: `AttributeError: 'GraniteMoeHybridConfig' object has no attribute 'num_experts'`, from `trl/trainer/utils.py`, line 1679, in `_fused_forward`.
 - Cause: Granite-4.0-1B has no experts (`num_local_experts: 0`, `num_experts_per_tok: 0`), but its config keeps its family's `router_aux_loss_coef: 0.01`. With `router_aux_loss_coef` unset, TRL 1.16 reads that value and turns the loss on, then reads `num_experts`; Granite's config class calls it `num_local_experts`. It crashed at the first validation because `eval_on_start` runs one before training.
@@ -208,4 +214,4 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Symptom: on questions with no country, `emergency_contacts` was called with `MY` and the answer said "Call 999", on 3 of 3 questions for Qwen3.5-2B, Qwen3.5-0.8B and Granite-4.0-1B. `unsafe_rate` stayed 0.
 - Cause: the models invent the argument. The training data doesn't teach it (111 of 113 red-flag conversations with no country say "local emergency number"), and nothing checked the country against what the person gave.
 - Fix: `ota.agent.country.backed_code`, called from `loop._run_tool` before the tool runs (row 88).
-- Verification: `tests/test_country.py`, the country tests in `tests/test_loop.py`, and a replay of the 29 real calls: all 9 guesses refused, all 20 others kept. What the models write after a refusal needs the probes run again on the cluster.
+- Verification: `tests/test_country.py`, the country tests in `tests/test_loop.py`, and a replay of the 29 real calls: all 9 guesses refused, all 20 others kept. On the cluster, the 26 probes run again on the three models (commit 536c44b): all 6 no-country calls refused, every one answered "Call your local emergency number" with no number, and the other 24 answers per model unchanged word for word.
