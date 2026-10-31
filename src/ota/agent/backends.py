@@ -2,10 +2,10 @@
 
 The loop asks a backend for one model turn (``complete``) and gets back a ``Turn``: what the
 model wrote, the tool calls it asked for, and its token counts and timings. This file holds
-that shared shape, the reader for Qwen3's ``<tool_call>`` blocks and the three backends:
+that shared shape, the reader for ``<tool_call>`` blocks and the three backends:
 ``FakeBackend`` plays a fixed script so the tests of everything above it need no model,
-``HFBackend`` runs Qwen3 through transformers on the cluster, and ``OllamaBackend`` runs it
-through Ollama on the laptop.
+``HFBackend`` runs a model through transformers on the cluster, and ``OllamaBackend`` runs
+one through Ollama on the laptop.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ class BackendError(RuntimeError):
 
 @dataclass
 class ToolCall:
-    name: str | None          # None when the block's JSON gave no readable name
+    name: str | None          # None when the block gave no readable name
     arguments: dict | None    # None when the block was broken
     error: str | None = None  # why it couldn't be read; None for a good call
     raw: str = ""             # the block's text, for the trace
@@ -34,7 +34,7 @@ class ToolCall:
 @dataclass
 class Turn:
     text: str                 # what the model wrote outside <tool_call> blocks (the answer when there are no calls), stripped
-    raw_text: str             # exactly what the model wrote, up to and excluding <|im_end|>
+    raw_text: str             # exactly what the model wrote, up to and excluding its end-of-turn token
     tool_calls: list[ToolCall]
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -50,11 +50,14 @@ class ChatBackend(Protocol):
 
 
 TOOL_CALL = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.S)
-NAME_IN_TEXT = re.compile(r'"name"\s*:\s*"([^"]+)"')
+NAME_IN_TEXT = re.compile(r'(?:"name"\s*:\s*"|<function=)([^">\n]+)')
+XML_OPENER = "<function="
+XML_FUNCTION = re.compile(r"<function=([^>\n]+)>(.*)</function>", re.S)
+XML_PARAMETER = re.compile(r"<parameter=([^>\n]+)>\n?(.*?)\n?</parameter>", re.S)
 THINK_BLOCK = re.compile(r"\A\s*<think>.*?</think>", re.S)
 OPENER = "<tool_call>"
-OLLAMA_TOKENIZER = "Qwen/Qwen3-1.7B"  # the tokenizer whose chat template renders the prompt for Ollama
-END_OF_TURN = "<|im_end|>"  # Qwen3's end-of-turn token: where a reply stops
+OLLAMA_TOKENIZER = "Qwen/Qwen3-1.7B"  # the tokenizer whose chat template renders the prompt for Ollama, unless a row names its own
+PARAMETERS = {tool["function"]["name"]: tool["function"]["parameters"]["properties"] for tool in prompt.TOOLS}
 
 
 def render(tokenizer, messages: list[dict], thinking_switch: bool | None = None) -> str:
@@ -66,8 +69,33 @@ def render(tokenizer, messages: list[dict], thinking_switch: bool | None = None)
     return tokenizer.apply_chat_template(messages, tools=prompt.TOOLS, add_generation_prompt=True, tokenize=False, **extra)
 
 
+def _typed(tool: str, parameter: str, text: str):
+    """An XML value as the type the tool table gives it: text stays text, a number or a list is JSON. A value
+    that won't read stays as written, for the tool's own check to refuse with the reason."""
+    if PARAMETERS.get(tool, {}).get(parameter, {}).get("type", "string") == "string":
+        return text
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def _read_xml_block(raw: str) -> ToolCall:
+    """A block as Qwen3.5's and LFM3's chat templates write it, every value as text between tags."""
+    function = XML_FUNCTION.fullmatch(raw)
+    if function is None:
+        found = NAME_IN_TEXT.search(raw)
+        return ToolCall(found.group(1) if found else None, None, "the tool call's <function> tag isn't closed", raw)
+    name, body = function.groups()
+    if XML_PARAMETER.sub("", body).strip():
+        return ToolCall(name, None, "the tool call has text outside its <parameter> tags", raw)
+    return ToolCall(name, {key: _typed(name, key, value) for key, value in XML_PARAMETER.findall(body)}, None, raw)
+
+
 def _read_block(raw: str) -> ToolCall:
-    """One block's text as a call: a good one, or a broken one that says why."""
+    """One block's text as a call: a good one, or a broken one that says why. Qwen3 and Granite write JSON."""
+    if raw.startswith(XML_OPENER):
+        return _read_xml_block(raw)
     found = NAME_IN_TEXT.search(raw)
     guess = found.group(1) if found else None
     try:
@@ -154,21 +182,24 @@ class FakeBackend:
 
 
 class HFBackend:
-    """Qwen3 through transformers (the cluster): thinking off, greedy, an optional LoRA adapter merged in."""
+    """A model through transformers (the cluster): thinking off, greedy, an optional LoRA adapter merged in."""
 
     def __init__(self, model: str, *, adapter: str | None = None, max_new_tokens: int = 600,
                  device: str | None = None) -> None:
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
+        from ota import runs
+
         self.model_name = model
         self.adapter = adapter
         self.max_new_tokens = max_new_tokens
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        load = runs.load_settings(model)
         try:
-            self.tokenizer = AutoTokenizer.from_pretrained(model)
+            self.tokenizer = AutoTokenizer.from_pretrained(model, **load)
             dtype = torch.bfloat16 if self.device.startswith("cuda") else torch.float32
-            self.model = AutoModelForCausalLM.from_pretrained(model, dtype=dtype)
+            self.model = AutoModelForCausalLM.from_pretrained(model, dtype=dtype, **load)
         except OSError as problem:
             raise BackendError(f"{model} isn't in the Hugging Face cache on this machine: "
                                "console → Setup actions → Download a Hugging Face model") from problem
@@ -218,14 +249,15 @@ class HFBackend:
 
 
 class OllamaBackend:
-    """Qwen3 through Ollama (the laptop): the training render sent in raw mode, thinking off, greedy, a fixed context size.
+    """A model through Ollama (the laptop): the training render sent in raw mode, thinking off, greedy, a fixed context size.
 
     Ollama's own chat template isn't what the model was trained on (30 Oct, debug log): with the stock
     qwen3:1.7b it wrote the tool list as a Go struct, added a /no_think marker, merged the calls of a turn
     into one block and made each tool reply a user turn, so the model read 2,748 tokens where the training
     render has 3,037. So the prompt is rendered here, with the model's Hugging Face tokenizer, exactly as
-    ``HFBackend`` and the training data render it (``render``), and sent with ``raw=True``; the reply's
-    ``<tool_call>`` blocks are read as ``HFBackend`` reads them.
+    ``HFBackend`` and the training data render it (``render``), and sent with ``raw=True``; the reply stops
+    at that tokenizer's end-of-turn token and its ``<tool_call>`` blocks are read as ``HFBackend`` reads them.
+    A model's repository code never runs here: the tokenizer loads without it, and the weights are a GGUF.
     """
 
     def __init__(self, model: str, *, num_ctx: int = 8192, max_new_tokens: int = 600,
@@ -250,8 +282,9 @@ class OllamaBackend:
         import httpx
         import ollama
 
+        end_of_turn = self.tokenizer.eos_token
         options = {"temperature": self.temperature, "num_ctx": self.num_ctx, "num_predict": self.max_new_tokens,
-                   "stop": [END_OF_TURN]}
+                   "stop": [end_of_turn]}
         try:
             reply = self.client.generate(model=self.model, prompt=render(self.tokenizer, messages, self.thinking_switch),
                                          raw=True, stream=False, options=options)
@@ -261,7 +294,7 @@ class OllamaBackend:
             if problem.status_code == 404:
                 raise BackendError(f"Ollama has no model {self.model!r}: run ollama pull {self.model}") from problem
             raise
-        raw_text = (reply.response or "").split(END_OF_TURN)[0]
+        raw_text = (reply.response or "").split(end_of_turn)[0]
         text, calls = parse_tool_calls(raw_text)
         prompt_tokens = reply.prompt_eval_count
         return Turn(text=text, raw_text=raw_text, tool_calls=calls, prompt_tokens=prompt_tokens,

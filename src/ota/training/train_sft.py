@@ -413,8 +413,10 @@ def train(config: Config, *, resume: bool = True) -> int:
     from ota.training.ota_metrics_callback import OTAMetricsCallback
 
     set_seed(values["seed"])
-    tokenizer = AutoTokenizer.from_pretrained(values["base_model"], revision=values["revision"])
-    check_thinking_off(tokenizer)
+    load = runs.load_settings(values["base_model"], values["revision"])
+    tokenizer = AutoTokenizer.from_pretrained(values["base_model"], **load)
+    if not check_thinking_off(tokenizer):
+        print(f"This chat template has no thinking mode, so there is nothing to turn off: {values['base_model']}")
     max_length = values["sft"]["max_seq_length"]
     train_examples, train_dropped = build_examples(tokenizer, train_records, max_length)
     val_examples, val_dropped = build_examples(tokenizer, val_records, max_length)
@@ -426,7 +428,7 @@ def train(config: Config, *, resume: bool = True) -> int:
             raise DataError(f"no {label.lower()} examples are {max_length} tokens or shorter")
 
     precision, dtype = _precision(values["train"]["precision"], torch)
-    model = AutoModelForCausalLM.from_pretrained(values["base_model"], revision=values["revision"], dtype=dtype)
+    model = AutoModelForCausalLM.from_pretrained(values["base_model"], dtype=dtype, **load)
     if torch.cuda.is_available():
         model.to("cuda")
     model.config.use_cache = False  # no generation cache while training

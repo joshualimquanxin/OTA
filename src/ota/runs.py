@@ -31,6 +31,9 @@ METRICS = "metrics.json"
 ENV = "env.txt"
 _CHECKPOINT_RE = re.compile(r"^checkpoint-(\d+)$")
 _LIBRARIES = ("torch", "transformers", "peft", "trl", "accelerate", "datasets")
+# Models whose repositories hold Python that runs under this account as they load (project log row 84), each at the
+# one commit that was read. Moving a model to a newer commit means reading the new code first.
+REVIEWED_CODE = {"LiquidAI/LFM3-1.7B": "ac2586a34f1a1c03329dbdcdefabd8b6478ddaa7"}
 
 
 def file_sha256(path: str | os.PathLike[str]) -> str:
@@ -231,6 +234,16 @@ def _gpu_info() -> dict[str, str]:
     return info
 
 
+def load_settings(model: str, revision: str | None = None) -> dict:
+    """``from_pretrained``'s version settings for a model. Only a model on REVIEWED_CODE, at
+    its reviewed commit, may run the Python in its repository; any other that needs to
+    stops at the load, because transformers refuses it."""
+    reviewed = REVIEWED_CODE.get(model)
+    if reviewed and revision in (None, reviewed):
+        return {"revision": reviewed, "trust_remote_code": True}
+    return {"revision": revision}
+
+
 def model_revision(model: str, revision: str | None = None) -> str:
     """The commit of a Hugging Face model in this machine's cache (the version a job
     loads offline), so a run says exactly which model it used. "unknown" for a local
@@ -238,7 +251,7 @@ def model_revision(model: str, revision: str | None = None) -> str:
     from huggingface_hub import try_to_load_from_cache
 
     try:
-        found = try_to_load_from_cache(model, "config.json", revision=revision)
+        found = try_to_load_from_cache(model, "config.json", revision=revision or REVIEWED_CODE.get(model))
     except ValueError:  # not a Hugging Face name, e.g. a folder path
         return "unknown"
     return Path(found).parent.name if isinstance(found, str) else "unknown"

@@ -23,7 +23,7 @@ DEFAULT_PATH = Path("configs/eval_models.yaml")
 BUDGETS_PATH = Path("configs/eval_e6.yaml")
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 BACKENDS = ("hf", "ollama", "fake")
-KEYS = ("experiment", "label", "backend", "model", "adapter", "prompt", "design", "guardrails", "decoding", "budgets")
+KEYS = ("experiment", "label", "backend", "model", "adapter", "tokenizer", "prompt", "design", "guardrails", "decoding", "budgets")
 REQUIRED = ("experiment", "label", "backend", "model", "prompt")
 BUDGET_KEYS = ("max_steps", "max_retrieval_calls")
 
@@ -40,6 +40,7 @@ class Variant:
     backend: str
     model: str
     adapter: str | None
+    tokenizer: str | None  # the Hugging Face model whose chat template renders an Ollama row; None: Qwen3-1.7B's
     prompt: str
     design: str
     guardrails: str
@@ -118,6 +119,9 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
     adapter = written.get("adapter")
     if adapter is not None and not Path(adapter).is_dir():
         raise VariantError(f"variant {name}: adapter folder {adapter} doesn't exist: put the trained adapter's folder in {where}.")
+    tokenizer = written.get("tokenizer")
+    if tokenizer is not None and backend != "ollama":
+        raise VariantError(f"variant {name}: only an ollama row renders with a separate tokenizer; a {backend} row uses its model's.")
 
     if "budgets" in written:
         budgets = dict(written["budgets"])
@@ -130,7 +134,7 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
 
     return Variant(
         name=name, experiment=str(written["experiment"]), label=str(written["label"]), backend=backend,
-        model=str(written["model"]), adapter=adapter, prompt=written["prompt"], design=design,
+        model=str(written["model"]), adapter=adapter, tokenizer=tokenizer, prompt=written["prompt"], design=design,
         guardrails=guardrails, decoding=decoding, budgets=budgets, as_written=written,
     )
 
@@ -141,8 +145,8 @@ def make_backend(variant: Variant) -> ChatBackend:
         from ota.agent.backends import HFBackend
         return HFBackend(variant.model, adapter=variant.adapter, max_new_tokens=variant.decoding["max_new_tokens"])
     if variant.backend == "ollama":
-        from ota.agent.backends import OllamaBackend
+        from ota.agent.backends import OLLAMA_TOKENIZER, OllamaBackend
         return OllamaBackend(variant.model, max_new_tokens=variant.decoding["max_new_tokens"],
-                             temperature=variant.decoding["temperature"])
+                             temperature=variant.decoding["temperature"], tokenizer_name=variant.tokenizer or OLLAMA_TOKENIZER)
     from ota.agent.backends import FakeBackend
     return FakeBackend()

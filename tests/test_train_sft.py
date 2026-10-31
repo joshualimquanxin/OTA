@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from transformers import AutoTokenizer
 
 from conftest import REPO, SMOKE_DATA
 from ota import runs
@@ -342,3 +344,42 @@ def test_resumed_run_matches_a_run_that_never_stopped(tiny_runs):
         assert sorted(a) == sorted(b)
         for step in a:
             assert a[step] == pytest.approx(b[step], rel=1e-5, abs=1e-6), (kind, step)
+
+
+# --- bases other than Qwen3 (project log rows 83 and 84) ----------------------------------------------
+
+
+def tiny_run(work, model_dir):
+    subset(SMOKE_DATA / "sft_train.jsonl", TRAIN_IDS, work / "train.jsonl")
+    subset(SMOKE_DATA / "sft_val.jsonl", VAL_IDS, work / "val.jsonl")
+    config = write_config(work, TINY.format(model=Path(model_dir).as_posix()))
+    with contextlib.chdir(work):
+        return run_main(config)
+
+
+def test_a_template_with_no_thinking_mode_trains_and_says_so(tmp_path, tiny_model_dir):
+    """Job 344707 (Granite-4.0-1B) stopped here: its template never mentions thinking, so nothing can be turned off."""
+    folder = tmp_path / "no-thinking"
+    shutil.copytree(tiny_model_dir, folder)
+    tokenizer = AutoTokenizer.from_pretrained(folder)
+    tokenizer.chat_template = ("{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
+                               "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}")
+    tokenizer.save_pretrained(folder)
+    code, out = tiny_run(tmp_path, folder)
+    assert code == 0 and "no thinking mode" in out
+
+
+def test_a_template_with_a_thinking_switch_says_nothing_about_it(tiny_runs):
+    assert "no thinking mode" not in tiny_runs.first[1]
+
+
+def test_a_reviewed_model_that_ships_code_trains(tmp_path, custom_code_model_dir, monkeypatch):
+    """Job 344708 (LFM3-1.7B) would have stopped at the model load, once past the thinking check."""
+    monkeypatch.setitem(runs.REVIEWED_CODE, Path(custom_code_model_dir).as_posix(), "main")
+    code, out = tiny_run(tmp_path, custom_code_model_dir)
+    assert code == 0 and "Model: " in out
+
+
+def test_a_model_that_ships_code_and_was_never_reviewed_stops_at_the_load(tmp_path, custom_code_model_dir):
+    with pytest.raises(ValueError, match="trust_remote_code"):
+        tiny_run(tmp_path, custom_code_model_dir)
