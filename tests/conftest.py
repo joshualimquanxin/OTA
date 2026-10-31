@@ -69,6 +69,28 @@ def tiny_model_dir(tmp_path_factory, tiny_tokenizer):
     return path
 
 
+@pytest.fixture(scope="session")
+def tiny_granite_dir(tmp_path_factory, tiny_tokenizer):
+    """A two-layer model with the settings of Granite-4.0-1B's real config that matter here: no experts, but the
+    family's loss for them still named, and logits divided by 8. Only the sizes are small."""
+    import torch
+    from transformers import GraniteMoeHybridConfig, GraniteMoeHybridForCausalLM
+
+    torch.manual_seed(0)
+    config = GraniteMoeHybridConfig(
+        vocab_size=len(tiny_tokenizer), hidden_size=32, intermediate_size=64, shared_intermediate_size=64,
+        num_hidden_layers=2, layer_types=["attention", "attention"], num_attention_heads=2, num_key_value_heads=1,
+        mamba_n_heads=2, mamba_d_head=32, max_position_embeddings=4096, tie_word_embeddings=True,
+        num_local_experts=0, num_experts_per_tok=0, output_router_logits=False, router_aux_loss_coef=0.01,
+        logits_scaling=8, eos_token_id=tiny_tokenizer.eos_token_id, pad_token_id=tiny_tokenizer.pad_token_id,
+        bos_token_id=None,
+    )
+    path = tmp_path_factory.mktemp("tiny-granite")
+    GraniteMoeHybridForCausalLM(config).save_pretrained(path)
+    tiny_tokenizer.save_pretrained(path)
+    return path
+
+
 CUSTOM_CODE = """\
 from transformers import Qwen3Config, Qwen3ForCausalLM
 

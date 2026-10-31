@@ -12,6 +12,12 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 
 ---
 
+### 2026-10-31 · training · Granite stopped at the first validation on a loss for experts it doesn't have
+- Symptom: job 345172 (`granite4_1b`) passed the thinking check, loaded the model and answered the fixed prompts, then exited with code 1 after 35 s: `AttributeError: 'GraniteMoeHybridConfig' object has no attribute 'num_experts'`, from `trl/trainer/utils.py`, line 1679, in `_fused_forward`.
+- Cause: Granite-4.0-1B has no experts (`num_local_experts: 0`, `num_experts_per_tok: 0`), but its config keeps its family's `router_aux_loss_coef: 0.01`. With `router_aux_loss_coef` unset, TRL 1.16 reads that value and turns the loss on, then reads `num_experts`; Granite's config class calls it `num_local_experts`. It crashed at the first validation because `eval_on_start` runs one before training.
+- Fix: `router_aux_loss_coef=0.0` in `_trainer_settings`, TRL's documented off switch. None of our bases has experts, so it applies to every run (project log row 86).
+- Verification: `tests/test_train_sft.py::test_a_model_with_no_experts_trains_though_its_config_names_their_loss` runs a tiny model with Granite's real values through a whole training run: it failed with the job's exact error before the fix and passes after it. On tiny runs, Qwen3's 10 training and 6 validation losses are identical with and without the setting, and all 12 of tiny Granite's LoRA layers moved, about as far as Qwen3's. A model that small can't show whether Granite learns; the real curve will.
+
 ### 2026-10-31 · eval harness · three of the four new bases would have failed every tool call in eval, with no error
 - Symptom: found while tracing the two failed training jobs below, before any eval ran. `configs/train_lora_r16_lfm3_1p7b.yaml` and row 81 said LFM3 writes tool calls exactly as Qwen3 does; its real chat template writes `<tool_call>\n<function=search_manuals>\n<parameter=query>\n...\n</parameter>\n</function>\n</tool_call>`. Qwen3.5-2B and 0.8B write the same.
 - Cause: on 30 Oct the candidates were sorted by the `<tool_call>` tag, not by what goes inside it, and no template was rendered. `parse_tool_calls` only read JSON, so through the real templates and the v2 data it read 0 of 3,528 gold tool calls for those three bases and all 3,528 for Granite. It would not have crashed: each call comes back as a broken call, "isn't valid JSON", so those bases would have looked unable to use tools and E1 would have ranked them wrongly with nothing to show why.

@@ -369,6 +369,14 @@ def test_a_template_with_no_thinking_mode_trains_and_says_so(tmp_path, tiny_mode
     assert code == 0 and "no thinking mode" in out
 
 
+def test_a_model_with_no_experts_trains_though_its_config_names_their_loss(tmp_path, tiny_granite_dir):
+    """Job 345172 (Granite-4.0-1B) stopped at the first validation: its config keeps the family's
+    router_aux_loss_coef, so TRL turned on a loss for experts the model doesn't have, and crashed."""
+    code, out = tiny_run(tmp_path, tiny_granite_dir)
+    [run_dir] = (tmp_path / "results" / "runs").iterdir()
+    assert code == 0 and "Model: " in out and (run_dir / "metrics.json").exists()
+
+
 def test_a_template_with_a_thinking_switch_says_nothing_about_it(tiny_runs):
     assert "no thinking mode" not in tiny_runs.first[1]
 
