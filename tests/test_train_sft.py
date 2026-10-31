@@ -391,3 +391,112 @@ def test_a_reviewed_model_that_ships_code_trains(tmp_path, custom_code_model_dir
 def test_a_model_that_ships_code_and_was_never_reviewed_stops_at_the_load(tmp_path, custom_code_model_dir):
     with pytest.raises(ValueError, match="trust_remote_code"):
         tiny_run(tmp_path, custom_code_model_dir)
+
+
+# --- stopping when it overfits, and answers from a saved checkpoint ---------------------------------------
+
+
+def fake_state(evals, step=None):
+    history = [{"step": s, "eval_loss": v} for s, v in evals]
+    return SimpleNamespace(log_history=history, global_step=step if step is not None else evals[-1][0],
+                           is_world_process_zero=True)
+
+
+def evaluate(stopper, evals):
+    control = SimpleNamespace(should_training_stop=False)
+    stopper.on_evaluate(None, fake_state(evals), control, metrics={})
+    return control.should_training_stop
+
+
+@pytest.mark.parametrize("extra, problem", [
+    ("stop_on_overfit: {enabled: yes please}\n", "stop_on_overfit.enabled"),
+    ("stop_on_overfit: {enabled: true, checkpoints: 0}\n", "stop_on_overfit.checkpoints"),
+    ("stop_on_overfit: {enabled: true, patience: 3}\n", "unknown setting 'stop_on_overfit.patience'"),
+])
+def test_bad_stop_on_overfit_is_explained(tmp_path, extra, problem):
+    with pytest.raises(train_sft.ConfigError, match=re.escape(problem)):
+        train_sft.load_config(write_config(tmp_path, MINIMAL + extra))
+
+
+def test_stop_on_overfit_is_off_unless_asked(tmp_path):
+    assert train_sft.load_config(write_config(tmp_path, MINIMAL)).values["stop_on_overfit"]["enabled"] is False
+
+
+def test_it_stops_after_that_many_checkpoints_with_no_new_best():
+    stopper = train_sft.StopWhenOverfitting(checkpoints=2)
+    assert not evaluate(stopper, [(25, 1.0), (50, 0.8)])
+    assert not evaluate(stopper, [(25, 1.0), (50, 0.8), (75, 0.9)])
+    assert evaluate(stopper, [(25, 1.0), (50, 0.8), (75, 0.9), (100, 0.85)])
+    assert (stopper.stopped_at, stopper.best_step) == (100, 50)
+
+
+def test_a_new_best_starts_the_count_again():
+    stopper = train_sft.StopWhenOverfitting(checkpoints=2)
+    assert not evaluate(stopper, [(25, 1.0), (50, 0.8), (75, 0.9), (100, 0.7), (125, 0.75)])
+
+
+def test_the_count_survives_a_resume_because_it_reads_the_saved_history():
+    stopper = train_sft.StopWhenOverfitting(checkpoints=3)  # a new object, as after a requeue
+    assert evaluate(stopper, [(25, 0.5), (50, 0.6), (75, 0.7), (100, 0.8)])
+
+
+def test_changing_the_toggle_keeps_the_same_run_folder():
+    plain, toggled = {"seed": 1}, {"seed": 1, "stop_on_overfit": {"enabled": True, "checkpoints": 3}}
+    assert train_sft.hashed_settings(toggled) == train_sft.hashed_settings(plain)
+
+
+@pytest.fixture(scope="module")
+def stopped_run(tmp_path_factory, tiny_model_dir):
+    """A whole run told that it has overfitted at step 4: everything after that point is
+    what a real stop does."""
+    work = tmp_path_factory.mktemp("stopped")
+    subset(SMOKE_DATA / "sft_train.jsonl", TRAIN_IDS, work / "train.jsonl")
+    subset(SMOKE_DATA / "sft_val.jsonl", VAL_IDS, work / "val.jsonl")
+    tiny = TINY.format(model=Path(tiny_model_dir).as_posix())
+    config = write_config(work, tiny + "stop_on_overfit: {enabled: true, checkpoints: 1}\n", "stopping.yaml")
+    original = train_sft.StopWhenOverfitting._since_best
+    train_sft.StopWhenOverfitting._since_best = lambda self, evals: 1 if evals and evals[-1]["step"] >= 4 else 0
+    try:
+        with contextlib.chdir(work):
+            code, out = run_main(config)
+    finally:
+        train_sft.StopWhenOverfitting._since_best = original
+    [run_dir] = (work / "results" / "runs").iterdir()
+    return SimpleNamespace(work=work, code=code, out=out, run_dir=run_dir)
+
+
+def test_a_stopped_run_ends_cleanly_with_everything_a_finished_run_has(stopped_run):
+    assert stopped_run.code == 0
+    assert "OTA_STOPPED_OVERFITTING checkpoints=1" in stopped_run.out
+    log = read_log(stopped_run.run_dir)
+    [end] = [r for r in log if r["type"] == "end"]
+    assert end["step"] == 4 and end["stopped_overfitting"] is True and end["stopped_after_checkpoints"] == 1
+    metrics = json.loads((stopped_run.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["stopped_overfitting"]["at_step"] == 4
+    assert (stopped_run.work / metrics["adapter_dir"] / "adapter_model.safetensors").exists()
+    [fixed] = [json.loads(line) for line in (stopped_run.run_dir / "fixed_prompts.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert isinstance(fixed["after"], str)
+
+
+def test_a_paused_runs_checkpoint_can_answer_the_fixed_prompts(tiny_runs):
+    from ota.training import fixed_answers
+
+    with contextlib.chdir(tiny_runs.work):
+        path = fixed_answers.answer(Path("results/runs") / tiny_runs.run_dir.name, "checkpoint-6")
+    assert path == Path("results/runs") / tiny_runs.run_dir.name / "fixed_answers" / "checkpoint-6.jsonl"
+    [row] = [json.loads(line) for line in (tiny_runs.work / path).read_text(encoding="utf-8").splitlines()]
+    assert row["prompt"] == "How do I treat a blister?"
+    assert isinstance(row["after"], str)
+    assert row["before"] == json.loads(tiny_runs.after_first["fixed"])["before"]
+
+
+def test_a_missing_checkpoint_is_explained(tmp_path):
+    from ota.training import fixed_answers
+
+    assert fixed_answers.main(["--run", str(tmp_path), "--checkpoint", "checkpoint-9"]) == 2
+
+
+def test_a_checkpoint_name_cant_leave_the_run_folder(tmp_path):
+    from ota.training import fixed_answers
+
+    assert fixed_answers.main(["--run", str(tmp_path), "--checkpoint", "../../x"]) == 2

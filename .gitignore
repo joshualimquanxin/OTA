@@ -37,6 +37,9 @@ results/runs/**/checkpoint-*/
 *.gguf
 *.safetensors
 
+# configs saved from the cluster console: each run keeps a copy in its folder
+configs/console/
+
 # editors and OS
 .vscode/
 .idea/

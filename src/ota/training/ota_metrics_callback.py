@@ -79,6 +79,7 @@ class OTAMetricsCallback(TrainerCallback):
         self._last_time: float | None = None
         self._last_step: int | None = None
         self._summary: dict[str, Any] = {}
+        self.end_fields: dict[str, Any] = {}  # extra facts for the end record
 
     # ------------------------------------------------------------------ helpers
     def _write(self, kind: str, **fields: Any) -> None:
@@ -217,6 +218,7 @@ class OTAMetricsCallback(TrainerCallback):
         end.setdefault("epoch", state.epoch)
         end["best_metric"] = state.best_metric
         end["best_checkpoint"] = state.best_model_checkpoint
+        end.update(self.end_fields)
         try:
             import torch
 

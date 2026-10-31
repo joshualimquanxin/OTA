@@ -13,7 +13,8 @@ What a job does:
    complete checkpoint, which is how a job paused by the cluster carries on.
 3. Trains LoRA adapters with PEFT and TRL, Qwen3 thinking off. It logs curves for the
    console (``OTAMetricsCallback``) and saves a checkpoint each time it measures
-   validation loss, keeping the best and the latest.
+   validation loss, keeping the best and the latest few. With ``stop_on_overfit`` on, it
+   stops once that many checkpoints in a row bring no new best validation loss.
 4. Loads the best checkpoint, saves its adapter to ``models/adapters/<run name>/`` for
    GGUF export, and writes ``metrics.json`` last, which marks the run finished.
 
@@ -45,7 +46,7 @@ from ota import runs
 from ota.training.sft_data import DataError, build_examples, check_thinking_off, read_conversations
 
 ADAPTERS_DIR = Path("models/adapters")
-KEEP_CHECKPOINTS = 2  # the latest and the best (Hugging Face never deletes the best)
+KEEP_CHECKPOINTS = 5  # the latest ones and the best (Hugging Face never deletes the best)
 FIXED_PROMPT_TOKENS = 384
 PRECISIONS = ("auto", "bf16", "fp16", "fp32")
 
@@ -70,7 +71,10 @@ DEFAULTS: dict[str, Any] = {
     "eval_every_steps": 50,  # validation loss and a checkpoint
     "fixed_prompts": [],
     "pretend_pause_at_step": None,
+    "stop_on_overfit": {"enabled": False, "checkpoints": 4},
 }
+# Settings that say when to stop, not how to train: changing one continues the same run.
+UNHASHED = ("stop_on_overfit",)
 
 
 class ConfigError(ValueError):
@@ -156,10 +160,20 @@ def _check(values: dict, path: Path, fail) -> None:
     prompts = values["fixed_prompts"]
     if not isinstance(prompts, list) or not all(isinstance(p, str) and p.strip() for p in prompts):
         fail("fixed_prompts must be a list of questions, one per line starting with '- '")
+    stop = values["stop_on_overfit"]
+    if not isinstance(stop["enabled"], bool):
+        fail("stop_on_overfit.enabled must be true or false")
+    if not isinstance(stop["checkpoints"], int) or isinstance(stop["checkpoints"], bool) or stop["checkpoints"] < 1:
+        fail("stop_on_overfit.checkpoints must be a whole number of 1 or more")
     pause, every = values["pretend_pause_at_step"], values["eval_every_steps"]
     if pause is not None and (not isinstance(pause, int) or isinstance(pause, bool) or pause < 1 or pause % every):
         fail(f"pretend_pause_at_step must be a step where a checkpoint is saved: a multiple of "
              f"eval_every_steps ({every})")
+
+
+def hashed_settings(settings: dict) -> dict:
+    """What a run's hash is made from: everything the file says that affects the model."""
+    return {key: value for key, value in settings.items() if key not in UNHASHED}
 
 
 def load_config(path: str | Path) -> Config:
@@ -201,6 +215,36 @@ class CheckpointNotes(TrainerCallback):
         print(f"Saved checkpoint-{state.global_step}{note}", flush=True)
         if state.global_step == self.pause_at:
             raise PretendPause(self.pause_at)
+
+
+class StopWhenOverfitting(TrainerCallback):
+    """Stops training once this many checkpoints in a row bring no new best validation
+    loss. The trainer then loads the best checkpoint, as at any normal end. It counts from
+    the log history saved in each checkpoint, so a requeued job carries on counting."""
+
+    def __init__(self, checkpoints: int, metrics_log=None) -> None:
+        self.checkpoints = checkpoints
+        self.metrics_log = metrics_log
+        self.stopped_at: int | None = None
+        self.best_step: int | None = None
+
+    def _since_best(self, evals: list[dict]) -> int:
+        losses = [e["eval_loss"] for e in evals]
+        return len(losses) - 1 - losses.index(min(losses))
+
+    def on_evaluate(self, args, state, control, **kwargs):  # noqa: ANN001
+        evals = [e for e in state.log_history if "eval_loss" in e]
+        if not evals or self._since_best(evals) < self.checkpoints:
+            return
+        self.stopped_at = state.global_step
+        self.best_step = min(evals, key=lambda e: e["eval_loss"])["step"]
+        control.should_training_stop = True
+        best = f"checkpoint-{self.best_step}"
+        print(f"OTA_STOPPED_OVERFITTING checkpoints={self.checkpoints} best={best}", flush=True)
+        print(f"Stopping at step {self.stopped_at}: {self.checkpoints} checkpoints in a row with no new best "
+              f"validation loss. The best is {best}.", flush=True)
+        if self.metrics_log is not None:
+            self.metrics_log.end_fields.update(stopped_overfitting=True, stopped_after_checkpoints=self.checkpoints)
 
 
 def _precision(choice: str, torch) -> tuple[str, Any]:
@@ -350,7 +394,8 @@ def _log_summary(path: Path) -> LogSummary:
     return LogSummary(step_time, total or None, resumed, gpus)
 
 
-def _metrics(trainer, run_dir: Path, values: dict, env: dict, adapter_dir: Path, sizes: tuple[int, int]) -> dict:
+def _metrics(trainer, run_dir: Path, values: dict, env: dict, adapter_dir: Path, sizes: tuple[int, int],
+             stopper: StopWhenOverfitting | None = None) -> dict:
     """metrics.json for a training run, in the rich form the console reads."""
     import torch
 
@@ -382,6 +427,9 @@ def _metrics(trainer, run_dir: Path, values: dict, env: dict, adapter_dir: Path,
     }
     if moved:
         metrics["note"] = "Trained on more than one GPU type, so step time and peak GPU memory are left out."
+    if stopper is not None and stopper.stopped_at is not None:
+        metrics["stopped_overfitting"] = {"at_step": stopper.stopped_at, "after_checkpoints": stopper.checkpoints,
+                                          "best_step": stopper.best_step}
     return metrics
 
 
@@ -394,7 +442,7 @@ def train(config: Config, *, resume: bool = True) -> int:
             raise ConfigError(f"{config.path}: the data file {path.as_posix()} doesn't exist")
     train_records, val_records = read_conversations(train_file), read_conversations(val_file)
 
-    digest = runs.run_hash(config.settings, [train_file, val_file])
+    digest = runs.run_hash(hashed_settings(config.settings), [train_file, val_file])
     choice = runs.choose_run(runs.RUNS_DIR, values["experiment"], digest,
                              today=datetime.now().strftime("%Y%m%d"), resume=resume)
     run_dir = choice.run_dir
@@ -451,9 +499,14 @@ def train(config: Config, *, resume: bool = True) -> int:
         peft_config=LoraConfig(r=lora["r"], lora_alpha=lora["alpha"], lora_dropout=lora["dropout"],
                                target_modules=lora["target_modules"], task_type="CAUSAL_LM"),
     )
-    trainer.add_callback(OTAMetricsCallback(run_dir))
+    metrics_log = OTAMetricsCallback(run_dir)
+    trainer.add_callback(metrics_log)
     pause_at = None if choice.resume_from else values["pretend_pause_at_step"]
     trainer.add_callback(CheckpointNotes(pause_at))
+    stopper = None
+    if values["stop_on_overfit"]["enabled"]:
+        stopper = StopWhenOverfitting(values["stop_on_overfit"]["checkpoints"], metrics_log)
+        trainer.add_callback(stopper)
     try:
         trainer.train(resume_from_checkpoint=str(choice.resume_from) if choice.resume_from else None)
     except PretendPause:
@@ -469,7 +522,7 @@ def train(config: Config, *, resume: bool = True) -> int:
         earlier = _earlier_answers(fixed_path)
         after = generate_answers(trainer.model, tokenizer, prompts, train_records[0])
         _write_fixed_prompts(fixed_path, prompts, [earlier.get(p, "") for p in prompts], after)
-    metrics = _metrics(trainer, run_dir, values, env, adapter_dir, (len(train_examples), len(val_examples)))
+    metrics = _metrics(trainer, run_dir, values, env, adapter_dir, (len(train_examples), len(val_examples)), stopper)
     runs.write_metrics(run_dir, metrics)
 
     val_loss = metrics["metrics"].get("val_loss", {}).get("value")
