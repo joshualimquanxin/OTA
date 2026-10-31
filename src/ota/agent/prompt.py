@@ -18,6 +18,8 @@ COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries em
 TRIP_PREFIX = "Trip details: "
 # The sentence the assistant uses when the manuals don't cover a question.
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
+# What emergency_contacts gets back when neither the trip form nor the message names a country (row 88).
+NO_COUNTRY = "No country given, so no emergency number: tell them to call their local emergency number."
 # And when a daylight question comes without a place, a date and a local time in the trip details.
 NO_DAYLIGHT = "I can't work out the daylight left: the trip details don't give a place, a date and a local time."
 # And when a heat, cold or water question comes without the figures the field tool needs (project log row 77:

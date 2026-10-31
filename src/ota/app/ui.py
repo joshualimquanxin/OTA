@@ -47,6 +47,8 @@ def trip_profile() -> dict:
     with st.expander("Trip details", expanded=False):
         values["country"] = st.selectbox("Country", list(COUNTRIES), format_func=COUNTRIES.get, key="country",
                                          on_change=lambda: st.session_state.update(place=None))
+        if not values["country"]:
+            st.caption("Set your country to get the right emergency number.")
         place = st.selectbox("Place", places.choices(values["country"]), index=None, placeholder="Choose a place",
                              key="place", help="Gives the daylight tool the latitude and longitude.")
         if place == places.OTHER:

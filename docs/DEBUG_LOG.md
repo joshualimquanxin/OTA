@@ -203,3 +203,9 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: the tool's path is fixed, and the harness and the tool read different files: the harness looked up citations in the first pieces file it found (`data/processed/`, else `data/`), while the tool always searched its own default.
 - Fix: the harness runs the tools through `registry.run_tool(functions=...)` with `search_manuals` bound to the pieces file the run uses (`harness.tools_for`, commit 5efa6fd).
 - Verification: `tests/test_harness.py::test_search_reads_the_pieces_file_the_run_uses` records that the run's pieces path reaches `ota.retrieval.search.search`.
+
+### 2026-10-31 · agent · three trained models guessed Malaysia and gave out 999
+- Symptom: on questions with no country, `emergency_contacts` was called with `MY` and the answer said "Call 999", on 3 of 3 questions for Qwen3.5-2B, Qwen3.5-0.8B and Granite-4.0-1B. `unsafe_rate` stayed 0.
+- Cause: the models invent the argument. The training data doesn't teach it (111 of 113 red-flag conversations with no country say "local emergency number"), and nothing checked the country against what the person gave.
+- Fix: `ota.agent.country.backed_code`, called from `loop._run_tool` before the tool runs (row 88).
+- Verification: `tests/test_country.py`, the country tests in `tests/test_loop.py`, and a replay of the 29 real calls: all 9 guesses refused, all 20 others kept. What the models write after a refusal needs the probes run again on the cluster.
