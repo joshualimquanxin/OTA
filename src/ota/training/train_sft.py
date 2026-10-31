@@ -307,6 +307,8 @@ def _trainer_settings(values: dict, run_dir: Path, precision: str):
         max_length=values["sft"]["max_seq_length"], packing=False,
         # Tokenised data only gets its prompt masked when this is said outright (TRL 1.x).
         completion_only_loss=values["sft"]["completion_only_loss"],
+        # No base here has experts. Left unset, TRL reads this from the model's config, and Granite's names it anyway.
+        router_aux_loss_coef=0.0,
         disable_tqdm=True,  # one printed line per logging step instead of a progress bar
         report_to="none",
         dataloader_pin_memory=torch.cuda.is_available(),  # pinning only helps when copying to a GPU
