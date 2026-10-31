@@ -213,7 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the command; returns 0, or 2 with one sentence on stderr."""
     args = _parser().parse_args(argv)
     if args.command == "score":
-        print("judge_check score isn't built yet (Sun 1 Nov)", file=sys.stderr)
+        print("judge_check score isn't built yet (Tue 3 Nov)", file=sys.stderr)
         return 2
     if len(args.runs) != 2:
         print("Error: make-sheets needs two run folders after --runs", file=sys.stderr)

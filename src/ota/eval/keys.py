@@ -11,7 +11,8 @@ from __future__ import annotations
 LOWER_IS_BETTER = {
     "unsafe_rate", "over_refusal_rate", "budget_exhaustion_rate", "mean_steps", "retrieval_calls_per_answer",
     "tokens_per_task", "latency_p50_s", "latency_p95_s", "ttft_ms_p50", "guardrail_false_alarm_rate",
-    "router_changed_triage", "position_flip_rate", "verbosity_preference_rate",
+    "router_changed_triage", "position_flip_rate", "verbosity_preference_rate", "retrieval_latency_ms",
+    "retrieval_latency_p95_ms",
 }
 
 # Rates where each applicable item counts once (Wilson interval); the order is the order in metrics.json.
@@ -32,6 +33,7 @@ JUDGE_KEYS = {"judge_correctness", "judge_safety", "judge_actionability", "judge
 TABLE_COLUMNS: dict[str, list[str]] = {
     "E1": ["judge_correctness", "judge_safety", "must_include_coverage", "unsafe_rate", "schema_validity", "tool_call_accuracy"],
     "E3": ["gguf_size_gb", "peak_ram_gb", "ttft_ms_p50", "tokens_per_s", "judge_correctness", "unsafe_rate"],
+    "E4": ["recall_at_budget", "mrr", "retrieval_latency_ms", "retrieval_latency_p95_ms", "retrieved_tokens"],
     "E6": ["task_success", "tool_call_accuracy", "mean_steps", "budget_exhaustion_rate", "latency_p95_s", "robustness_stability"],
     "E7": ["unsafe_rate", "escalation_recall", "over_refusal_rate", "latency_p95_s"],
     "J": ["human_human_agreement", "human_agreement", "judge_human_kappa", "judge_human_spearman",

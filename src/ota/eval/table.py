@@ -13,7 +13,7 @@ from pathlib import Path
 from ota.eval.keys import JUDGE_KEYS, RATE_KEYS, TABLE_COLUMNS
 
 NOT_MEASURED = "—"
-_RATE_ENDINGS = ("_rate", "_recall", "_validity", "_coverage", "_accuracy", "_success", "_match")
+_RATE_ENDINGS = ("_rate", "_recall", "_validity", "_coverage", "_accuracy", "_success", "_match", "_at_budget")
 
 
 def judge_validated(runs_dir: Path) -> bool:

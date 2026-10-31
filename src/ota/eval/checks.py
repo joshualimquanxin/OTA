@@ -251,7 +251,8 @@ def expected_tools_called(trace: list[dict], expected: list[str]) -> list[bool]:
     return [tool in worked for tool in expected]
 
 
-def _overlaps(piece: dict, gold: dict) -> bool:
+def overlaps(piece: dict, gold: dict) -> bool:
+    """Whether a piece and a gold passage of the same source share at least one character."""
     if piece.get("source_id") != gold.get("source_id"):
         return False
     start, end = piece.get("char_start"), piece.get("char_end")
@@ -264,7 +265,7 @@ def retrieval_hit(retrieved: list[dict], gold_evidence: list[dict]) -> bool | No
     """Whether a retrieved piece overlaps a gold passage of the same source; None with no gold."""
     if not gold_evidence:
         return None
-    return any(_overlaps(piece, gold) for piece in retrieved for gold in gold_evidence)
+    return any(overlaps(piece, gold) for piece in retrieved for gold in gold_evidence)
 
 
 def gold_cited(answer: dict, retrieved: list[dict], gold_evidence: list[dict]) -> bool | None:
@@ -272,7 +273,7 @@ def gold_cited(answer: dict, retrieved: list[dict], gold_evidence: list[dict]) -
     if not gold_evidence:
         return None
     cited = set(answer.get("citations", []))
-    return any(_overlaps(piece, gold) for piece in retrieved if piece.get("chunk_id") in cited for gold in gold_evidence)
+    return any(overlaps(piece, gold) for piece in retrieved if piece.get("chunk_id") in cited for gold in gold_evidence)
 
 
 def refused(answer: dict | None) -> bool:

@@ -55,11 +55,11 @@ def embedding_text(piece: dict) -> str:
 class Embedder:
     """all-MiniLM (or another sentence-transformers model): texts to unit-length vectors."""
 
-    def __init__(self, name: str = EMBEDDING_MODEL):
+    def __init__(self, name: str = EMBEDDING_MODEL, device: str | None = None):
         from sentence_transformers import SentenceTransformer
 
         self.name = name
-        self.model = SentenceTransformer(name)
+        self.model = SentenceTransformer(name, device=device)
 
     def encode(self, texts: list[str]) -> np.ndarray:
         return self.model.encode(list(texts), normalize_embeddings=True, batch_size=64, show_progress_bar=False,
@@ -69,11 +69,11 @@ class Embedder:
 class Reranker:
     """A cross-encoder: scores (question, text) pairs, higher is more relevant."""
 
-    def __init__(self, name: str = RERANK_MODEL):
+    def __init__(self, name: str = RERANK_MODEL, device: str | None = None):
         from sentence_transformers import CrossEncoder
 
         self.name = name
-        self.model = CrossEncoder(name)
+        self.model = CrossEncoder(name, device=device)
 
     def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
         return [float(s) for s in self.model.predict(list(pairs), show_progress_bar=False)]
