@@ -13,7 +13,7 @@ lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
 sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
 # Effective batch 16 (2 x 8): 6,000-token examples at batch 4 risk running out of a 24 GB card.
 # Three epochs since 30 Oct (project log row 82, Joshua's decision; v1 ran two and its validation loss was flat
-# from epoch 1.5). The script has no early stopping: every epoch runs, then the best checkpoint by validation
+# from epoch 1.5). stop_on_overfit is off here, so every epoch runs, then the best checkpoint by validation
 # loss is loaded.
 train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 3,
         per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
