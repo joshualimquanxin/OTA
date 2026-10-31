@@ -309,3 +309,14 @@ def test_the_casualty_report_is_plain_lines_with_the_sms_first():
     assert "Needs" not in text and "{" not in text
     shown = render.answer_markdown({**ANSWER, "casualty_report": report})
     assert "```\nTime: 14:05\n" in shown  # in a code block: Streamlit gives it a copy button
+
+
+def test_without_a_country_the_form_asks_for_one():
+    app = _app()
+    assert any("right emergency number" in caption.value for caption in app.caption)
+
+
+def test_with_a_country_the_form_stops_asking():
+    app = _app()
+    app.selectbox(key="country").set_value("NP").run()
+    assert not any("right emergency number" in caption.value for caption in app.caption)

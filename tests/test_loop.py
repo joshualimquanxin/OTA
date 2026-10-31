@@ -77,7 +77,7 @@ def test_a_search_then_an_answer_gives_the_training_shapes_and_two_trace_lines()
 def test_two_calls_in_one_turn_get_two_tool_replies_in_call_order():
     backend = FakeBackend([call_turn(ToolCall("emergency_contacts", {"country_code": "MY"}),
                                      ToolCall("search_manuals", {"query": "x"})), answer_turn(GOOD)])
-    result = answer("help", None, backend, TUNED, tools=FakeTools())
+    result = answer("help", {"country": "MY"}, backend, TUNED, tools=FakeTools())
     assert [m.get("name") for m in result.messages[3:5]] == ["emergency_contacts", "search_manuals"]
     assert "999" in result.trace[0]["result"] and result.trace[0]["tool"] == "emergency_contacts"
 
@@ -157,3 +157,55 @@ def test_the_plain_style_puts_the_plain_prompt_first():
     result = answer("q", None, FakeBackend([answer_turn(GOOD)]), Settings(system_messages=prompt.system_messages("plain")),
                     tools=FakeTools())
     assert result.messages[0]["content"] == prompt.PLAIN_SYSTEM_PROMPT
+
+
+class RealContacts(FakeTools):
+    """FakeTools with the real table, so a test sees which country's numbers came back."""
+
+    def __call__(self, name, arguments):
+        self.calls[name] += 1
+        return emergency_contacts(arguments["country_code"])
+
+
+def contacts_turn(code: str) -> Turn:
+    return call_turn(ToolCall(name="emergency_contacts", arguments={"country_code": code}, raw=""))
+
+
+def contacts_reply(result) -> dict:
+    return json.loads(next(m for m in result.messages if m["role"] == "tool")["content"])
+
+
+def test_a_guessed_country_gets_no_number_and_the_model_is_told_to_say_local():
+    tools = RealContacts()
+    result = answer("My sister fainted", None, FakeBackend([contacts_turn("MY"), answer_turn(GOOD)]), TUNED, tools=tools)
+    assert contacts_reply(result) == {"error": prompt.NO_COUNTRY}
+    assert tools.calls["emergency_contacts"] == 0
+
+
+def test_a_refused_guess_is_a_failed_call_in_the_trace_under_the_models_arguments():
+    result = answer("My sister fainted", None, FakeBackend([contacts_turn("MY"), answer_turn(GOOD)]), TUNED, tools=RealContacts())
+    line = result.trace[0]
+    assert (line["ok"], line["args"], line["error"]) == (False, {"country_code": "MY"}, prompt.NO_COUNTRY)
+
+
+def test_a_guess_against_the_form_gets_the_forms_numbers():
+    backend = FakeBackend([contacts_turn("MY"), answer_turn(GOOD)])
+    result = answer("My head hurts", {"country": "NP"}, backend, TUNED, tools=RealContacts())
+    assert contacts_reply(result)["country_code"] == "NP"
+
+
+def test_a_country_from_the_form_goes_through_unchanged():
+    backend = FakeBackend([contacts_turn("JP"), answer_turn(GOOD)])
+    result = answer("My head hurts", {"country": "JP"}, backend, TUNED, tools=RealContacts())
+    assert contacts_reply(result)["country_code"] == "JP"
+
+
+def test_a_country_we_have_no_numbers_for_still_gets_the_tools_own_error():
+    result = answer("We are in Taiwan", None, FakeBackend([contacts_turn("TW"), answer_turn(GOOD)]), TUNED, tools=RealContacts())
+    assert "No emergency numbers for TW" in contacts_reply(result)["error"]
+
+
+def test_a_country_code_of_the_wrong_type_gets_the_argument_check_not_a_crash():
+    call = ToolCall(name="emergency_contacts", arguments={"country_code": ["MY"]}, raw="")
+    result = answer("My sister fainted", None, FakeBackend([call_turn(call), answer_turn(GOOD)]), TUNED)
+    assert "country_code should be a string" in contacts_reply(result)["error"]

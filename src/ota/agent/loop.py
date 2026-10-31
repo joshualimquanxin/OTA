@@ -3,7 +3,8 @@
 ``answer`` opens the conversation with the system messages and the user's message (the
 trip-details line, then what they typed), then asks the backend for one model turn at a time.
 Each tool call in a turn is run through the tool registry and its reply added as a ``role: tool``
-message, in the shapes the training data uses; a turn with no tool calls is the answer. The loop
+message, in the shapes the training data uses; a turn with no tool calls is the answer. A guessed
+country gets no emergency numbers (``_run_tool``), though the trace keeps what the model asked. The loop
 also stops when the model has used ``max_steps`` turns, or when a turn's searches would take it
 past ``max_retrieval_calls``: that turn's calls are not run and the turn isn't added to the
 conversation, only to the trace. Every step leaves one trace line (docs/INTERFACES.md,
@@ -22,12 +23,13 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ota.agent import prompt
-from ota.agent.backends import ChatBackend
+from ota.agent import country, prompt
+from ota.agent.backends import ChatBackend, ToolCall
 from ota.eval import checks
 from ota.tools.registry import run_tool
 
 SEARCH = "search_manuals"
+CONTACTS = "emergency_contacts"
 RESULT_CHARS = 400   # a trace line's result, and a broken call's text in its args, are cut to this
 UNKNOWN = "unknown"  # the tool name of a broken call whose name couldn't be read
 
@@ -98,6 +100,19 @@ def _add_new_ids(retrieved_ids: list[str], pieces: Any) -> None:
             retrieved_ids.append(chunk_id)
 
 
+def _run_tool(call: ToolCall, text: str, profile: dict | None, tools: Callable[[str, Any], Any]) -> Any:
+    """Run a good call. Emergency numbers come only for a country the person gave (ota.agent.country);
+    a code we hold no numbers for goes through, for the tool's own error."""
+    arguments = call.arguments
+    asked = arguments.get("country_code") if call.name == CONTACTS and isinstance(arguments, dict) else None
+    if isinstance(asked, str) and asked in prompt.COUNTRIES:
+        code = country.backed_code(asked, text, profile)
+        if code is None:
+            return {"error": prompt.NO_COUNTRY}
+        arguments = {**arguments, "country_code": code}
+    return tools(call.name, arguments)
+
+
 def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Settings, *,
            tools: Callable[[str, Any], Any] = run_tool) -> Result:
     """Answer one message: model turns and tool calls until the model answers or a budget runs out."""
@@ -150,7 +165,7 @@ def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Sett
                 result, args, call_ms = {"error": call.error}, {"raw": call.raw[:RESULT_CHARS]}, 0
             else:
                 called = time.perf_counter()
-                result = tools(call.name, call.arguments)
+                result = _run_tool(call, text, profile, tools)
                 call_ms = _ms(time.perf_counter() - called)
                 args = call.arguments
                 if call.name == SEARCH:
