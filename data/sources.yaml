@@ -46,6 +46,8 @@ sources:
     extraction: plain         # two columns: layout mode would read across both
 
   # S1 (Xavier): CDC Yellow Book 2026. One file per chapter (printed from the browser).
+  # Heat, altitude and zoonotic were printed again on 29 Oct from Chrome with the site's
+  # web fonts off: Firefox's print had lost every "fi" and "fl" (debug log, 29 Oct).
   - id: cdc_yb2026_heat
     title: "CDC Yellow Book 2026: Heat and Cold Illness in Travelers"
     file: cdc_yb2026_heat.pdf
@@ -92,6 +94,8 @@ sources:
   # S1 (Xavier): Japan Ministry of the Environment. "About heat illness" (4 pages) is
   # the text source; the First Aid page is one image and is kept separately with the
   # source files. Terms: https://www.wbgt.env.go.jp/en/tos.php (PDL 1.0; cite MOE).
+  # Printed again on 29 Oct from Chrome with the site's web fonts off: the first print's
+  # text had no spaces (debug log, 29 Oct).
   - id: jp_moe_heat
     title: "Japan Ministry of the Environment, Heat Illness Prevention Information: About heat illness (English)"
     file: jp_moe_heat.pdf

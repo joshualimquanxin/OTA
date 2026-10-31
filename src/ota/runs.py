@@ -23,7 +23,7 @@ import subprocess
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 RUNS_DIR = Path("results/runs")
 CHECKPOINTS = "checkpoints"
@@ -98,7 +98,14 @@ def latest_checkpoint(run_dir: str | os.PathLike[str]) -> Path | None:
 
 
 def choose_run(
-    runs_dir: str | os.PathLike[str], experiment: str, digest: str, *, today: str, resume: bool = True
+    runs_dir: str | os.PathLike[str],
+    experiment: str,
+    digest: str,
+    *,
+    today: str,
+    resume: bool = True,
+    in_progress: Callable[[Path], bool] | None = None,
+    finished: Callable[[Path], bool] = is_finished,
 ) -> RunChoice:
     """The run folder a job should use.
 
@@ -110,6 +117,13 @@ def choose_run(
 
     Otherwise start a new folder named after ``today`` (``YYYYMMDD``), with -2,
     -3, ... added when the name is taken. A finished run is never continued.
+
+    Training needs nothing more: progress means a complete checkpoint and
+    finished means ``metrics.json`` exists. A job that has no checkpoints (the
+    eval harness) passes its own meaning: ``in_progress(run_dir)`` says the run
+    has something worth continuing, and ``finished(run_dir)`` says it is done and
+    must be left alone. A run is then continued when the first is true and the
+    second false; ``resume_from`` is None and ``skipped`` is empty.
     """
     runs_dir = Path(runs_dir)
     if resume and runs_dir.is_dir():
@@ -117,9 +131,13 @@ def choose_run(
         candidates = []
         for entry in runs_dir.iterdir():
             match = pattern.match(entry.name)
-            if match and entry.is_dir() and not is_finished(entry):
+            if match and entry.is_dir() and not finished(entry):
                 candidates.append(((match.group(1), int(match.group(2) or 1)), entry))
         for _, run_dir in sorted(candidates, reverse=True):
+            if in_progress is not None:
+                if in_progress(run_dir):
+                    return RunChoice(run_dir)
+                continue
             checkpoint = latest_checkpoint(run_dir)
             if checkpoint is None:
                 continue

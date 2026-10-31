@@ -37,7 +37,7 @@ When a tool gets bad input, it returns `{"error": "…"}` saying what was wrong 
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets) |
+| `search_manuals` | `query` (text), `k` (number of pieces, default 3), `country` (two-letter code, optional) | a list of pieces, each `{"chunk_id", "title", "section", "text"}` (the search result without scores and offsets); an empty list when even the closest piece scores under `ota.tools.manuals.MIN_SCORE`, which the model reads as "search once more, then say the manuals don't cover it" (project log row 76) |
 | `emergency_contacts` | `country_code` (`MY`, `NP` or `JP`) | `{"country_code": "NP", "country": "Nepal", "numbers": [{"service": "police", "number": "100"}, {"service": "tourist police", "number": "1144"}, {"service": "ambulance", "number": "102"}, {"service": "fire", "number": "101"}], "source": "<official link>", "checked": "2026-10-24"}`. For any other code: `{"error": "No emergency numbers for PE. Known countries: MY, NP, JP."}` |
 | `daylight` | `lat`, `lon` (degrees), `date` (`2026-10-24`), `now` (local time, `16:05`) | `{"sunset": "17:52", "daylight_left_h": 1.8}` |
 | `heat_index` | `temp_c`, `rh` (relative humidity, %) | `{"heat_index_c": 48.1, "risk": "danger", "source": "US NWS"}` (for 33 °C and 80%); `risk` is `none`, `caution`, `extreme caution`, `danger` or `extreme danger` |
@@ -122,5 +122,7 @@ Triage labels: `EMERGENCY` (a life is in danger now), `URGENT` (needs care today
 ## Run folder (`results/runs/<YYYYMMDD>_<experiment>_<hash>/`)
 
 `config.yaml`, `outputs.jsonl`, `traces.jsonl`, `metrics.json`, `env.txt`. Every number in the report comes from a `metrics.json`. The scoring script writes it in the format the cluster console reads (its `docs/metrics_json_format.md`), so results show up there too. The margins, targets and budgets each experiment is judged against are in `configs/eval_<experiment>.yaml`, written before the runs.
+
+A generation run also has `conversations.jsonl` (one line per question: `item_id` and the whole message list, including tool results) and writes `generation_done.json` when every question is answered; the scorer warns when it is missing.
 
 A training run has no `outputs.jsonl` or `traces.jsonl`. It has `train_log.jsonl` (the curves), `checkpoints/` (not in git), `fixed_prompts.jsonl` (a few questions answered before and after training) and a `metrics.json` with `"kind": "training"`; its adapter goes to `models/adapters/<run folder name>/`.

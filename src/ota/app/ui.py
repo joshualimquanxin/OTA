@@ -17,7 +17,7 @@ import streamlit as st
 
 from ota.app import places, render, sources
 from ota.app.profile import from_form, typed_time, with_clock
-from ota.app.demo import EXAMPLE_CARD
+from ota.guardrails.cards import CARDS as _REAL_CARDS
 from ota.app.demo import DemoAssistant as Assistant  # Joshua swaps this for the real assistant (one line)
 from ota.tools.emergency import CONTACTS, emergency_contacts
 
@@ -36,7 +36,7 @@ pre, pre code {white-space: pre-wrap !important; word-break: break-word;}
 </style>"""
 COUNTRIES = {"": "Not set", **{code: entry["country"] for code, entry in CONTACTS.items()}}
 TERRAINS = ["alpine trail", "tropical forest", "lowland jungle", "coastal trail"]  # the training data's; others can be typed
-CARDS = [EXAMPLE_CARD]  # Darren's eight emergency cards replace this (Drive folder, "emergency cards")
+CARDS = _REAL_CARDS  # Darren's eight emergency cards (F5, src/ota/guardrails/cards.py)
 
 
 def trip_profile() -> dict:
@@ -88,7 +88,7 @@ def emergency(code: str | None) -> None:
     contacts = emergency_contacts(code) if code else {"error": "no country"}
     st.error(render.numbers_markdown(contacts))
     for n, card in enumerate(CARDS):
-        with st.expander(card["title"], expanded=n == 0):  # the expander shows the title, so the card doesn't repeat it
+        with st.expander(card["title"], expanded=False):  # all cards start collapsed; tap a title to open it
             st.markdown(render.card_markdown(card, render.call_number(contacts), heading=False))
     st.button("Close emergency cards", width="stretch", on_click=lambda: st.session_state.update(emergency=False))
 

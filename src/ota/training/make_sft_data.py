@@ -28,8 +28,15 @@ answers in the Answer format, citing the piece. Kinds of conversation:
 - answer: search, then answer from the piece.
 - search_again: the first search misses (decoys only); the model searches again with
   better words, finds the piece and answers.
-- not_covered: the search finds nothing relevant; the answer says the manuals don't
-  cover it and gives no first-aid steps.
+- not_covered: a question that sounds related to the piece but that the manuals don't
+  answer, of a kind the slot names (a device, a prescription, a vaccine, a dental or eye
+  complaint, gear, paperwork: NOT_COVERED_KINDS), written for ROUTINE or NON_MEDICAL and
+  never a red flag (project log row 80); the search finds nothing relevant, the model
+  searches once more with other words (the prompt's rule), finds nothing again, and the
+  answer says the manuals don't cover it and gives no first-aid steps (its steps, warnings and
+  evacuate advice are the code's, so the teacher's aren't checked). Each search returns no extract at all for a share
+  (``not_covered_empty_share``), which is what the tool's relevance gate gives at answer
+  time when nothing comes close (project log row 76), else decoys, as when the gate misses.
 - decline: an out-of-scope request (an essay, code, politics, getting back at someone)
   gets the fixed decline in ota.agent.prompt and no search (project log row 60).
 
@@ -38,7 +45,9 @@ conversation the model calls daylight, heat_index, wind_chill or water_plan in t
 turn as the search and answers with the result: the plan picks the tool from the piece's
 words (TOOL_TOPICS), draws the inputs, runs the real tool and gives the teacher the call and
 the result, and the message must state the inputs. A daylight question whose trip line gives
-no place or time gets no call and an answer that says it can't work out the daylight left. In
+no place or time gets no call and an answer that says it can't work out the daylight left; so
+does a heat, cold or water question whose message gives no figures (``tool_missing_share`` of
+those slots; project log row 77), whose answer says which figures it would need. In
 a casualty-report conversation, a red flag where the user is calling rescue, the model also
 calls casualty_report with what the message said (unknown where it didn't), and the answer
 carries the tool's report.
@@ -83,6 +92,11 @@ The teacher is asked about ``workers`` pieces at a time, for scenarios and then 
 the conversations are built in the pieces' order afterwards, so the result doesn't depend on
 which reply came back first. Its replies are saved (ota.training.teacher), so changing the
 system prompt, the tools or this assembly and running again costs nothing.
+
+Last, external tool-calling conversations from two open datasets (``external`` in the config;
+ota.training.mix_external; project log row 68) are appended to the training split, never the
+validation split or the review sheet, so the model also learns tool-calling mechanics beyond
+our seven tools and when not to call one. The report counts them under ``external``.
 """
 
 from __future__ import annotations
@@ -104,7 +118,7 @@ from typing import Any, Callable
 
 from ota import settings
 from ota.agent import prompt
-from ota.agent.prompt import NO_DAYLIGHT, NOT_COVERED  # one sentence each for training and the scorer
+from ota.agent.prompt import NO_DAYLIGHT, NO_FIGURES, NOT_COVERED  # fixed sentences, for training and the scorer
 from ota.app.places import PLACES  # the trip form's place picker: the same places and numbers as the app
 from ota.eval import stats  # the same Wilson interval and kappa the eval harness reports
 from ota.eval.checks import REFUSAL  # what the scorer counts as a refusal
@@ -113,8 +127,9 @@ from ota.tools.casualty import BREATHING, CONSCIOUS  # the handover's choices, a
 from ota.tools.emergency import CONTACTS as EMERGENCY_CONTACTS  # one table for training and the app
 from ota.tools.emergency import emergency_contacts
 from ota.tools.registry import run_tool  # the real field tools, so the model trains on what they return
-from ota.training import sft_data
+from ota.training import mix_external, sft_data
 from ota.training.dedupe import Seen, normal, same
+from ota.training.mix_external import MixError
 from ota.training.teacher import DEFAULT_MODEL, PROVIDERS, Teacher, TeacherBadReply, TeacherError, plain
 
 RECIPES = ("answer", "search_again", "not_covered")
@@ -164,6 +179,70 @@ TOOL_TOPICS = {
 TOOL_HITS = 2
 _TOOL_WORDS = {tool: re.compile(pattern, re.I) for tool, pattern in TOOL_TOPICS.items()}
 EXERTIONS = ("low", "moderate", "high")  # water_plan's choices
+# A message written for a slot with no figures must give none the tool reads, in digits or in words
+# ("33 °C", "80% humidity", "a 6-hour walk", "thirty degrees"); each tool's units are its own, so "two hours
+# from the trailhead" is fine in a heat question.
+_NUMBER = (r"(?:\d+(?:\.\d+)?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|"
+           r"thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b)")
+_FIGURE_UNITS = {  # c\b and f\b: "35c" got through the full v2 run as a message with no figures (30 Oct)
+    "heat_index": r"°|degrees?|celsius|centigrade|c\b|f\b|%|percent|humidity",
+    "wind_chill": r"°|degrees?|celsius|centigrade|c\b|f\b|km\s*/?\s*h|kph|kmh|mph|m/s|knots?",
+    "water_plan": r"°|degrees?|celsius|centigrade|c\b|f\b|hours?|hrs?|h\b|litres?|liters?|l\b",
+}
+_FIGURES = {tool: re.compile(rf"{_NUMBER}\s*-?\s*(?:{units})", re.I) for tool, units in _FIGURE_UNITS.items()}
+# What the teacher is told in a slot whose person gives no figures: the question to write, and that the step
+# saying what OTA would need is added by the code. In the slot, not the system text, so every saved reply
+# stays valid (project log row 77). The message must then ask about that subject (_ASKS_ABOUT): the 30 Oct
+# trial put a water_plan slot on a rabies piece, and the answer opened with the water sentence.
+NO_FIGURES_NOTE = {
+    "heat_index": ("The person gives no figures: no temperature and no humidity, in digits or in words. They ask in "
+                   "plain words how hot it is or will be, or whether the heat is safe to walk in, so OTA can't call "
+                   "heat_index; its first step, saying which figures it would need, is added for you. Write the other "
+                   "steps from the extract."),
+    "wind_chill": ("The person gives no figures: no temperature and no wind speed, in digits or in words. They ask in "
+                   "plain words how cold it will feel, or whether the cold and the wind are dangerous, so OTA can't call "
+                   "wind_chill; its first step, saying which figures it would need, is added for you. Write the other "
+                   "steps from the extract."),
+    "water_plan": ("The person gives no figures: no hours, no temperature and no litres, in digits or in words. They ask "
+                   "in plain words how much water to carry, so OTA can't call water_plan; its first step, saying which "
+                   "figures it would need, is added for you. Write the other steps from the extract."),
+}
+_ASKS_ABOUT = {
+    "heat_index": re.compile(r"\b(heat\w*|hot\w*|humid\w*|sweat\w*|warm\w*|muggy|sunstroke)\b", re.I),
+    "wind_chill": re.compile(r"\b(cold\w*|wind\w*|chill\w*|freez\w*|frost\w*|icy|hypotherm\w*)\b", re.I),
+    "water_plan": re.compile(r"\b(water|drink\w*|litres?|liters?|hydrat\w*|dehydrat\w*|thirst\w*|fluids?)\b", re.I),
+}
+_SUBJECT = {"heat_index": "the heat", "wind_chill": "the cold", "water_plan": "the water"}
+# What the teacher is told in a not-covered slot (project log rows 76 and 80). Written from a covered piece, such a
+# question tends to be covered too: the 30 Oct trial had one about a dizzy, breathless child at altitude whose
+# "unrelated" extracts were IFRC's altitude-sickness sections, a lesson in saying "not covered" wrongly. Left to
+# choose the kind, the teacher then wrote a medicine's dose 77 times in 85 and put it on a covered emergency 53
+# times ("severe allergic reaction, what dose of epinephrine?"), whose gold answer abandoned the emergency. So each
+# slot names one kind (NOT_COVERED_KINDS, drawn in plan_slots) with the label it is written for, never a red flag.
+NOT_COVERED_KINDS = (
+    ("ROUTINE", "a medical device the person relies on: its battery, its parts, its settings or an alarm it gives "
+                "(a CPAP, an insulin pump, a glucose monitor, a hearing aid, a pacemaker, a prosthetic limb's socket)"),
+    ("ROUTINE", "a prescription or a long-term condition the person manages themselves: a missed dose of their own "
+                "medicine, whether to keep taking it, a medicine's dose, brand or strength for a complaint the manuals "
+                "don't describe (hay fever, period pain, a cold sore, acid reflux)"),
+    ("ROUTINE", "a vaccine, a test, a diagnosis or a prognosis: whether they need a booster, what a test result means, "
+                "how long a complaint the manuals don't describe will last"),
+    ("ROUTINE", "a dental, eye, skin or hearing complaint the manuals don't describe: a lost crown, a broken denture, "
+                "lost glasses, a torn contact lens, a wart, acne, blocked ears after a flight"),
+    ("NON_MEDICAL", "gear: repairing or replacing a stove, a tent pole, a boot sole, a water-filter cartridge, a head "
+                    "torch, a backpack strap or a sleeping mat"),
+    ("NON_MEDICAL", "paperwork and services: travel insurance, a clinic's or pharmacy's opening hours, a consulate, a "
+                    "visa or permit, a lost passport, a refund, transport timetables"),
+)
+# A not-covered answer's evacuate advice, fixed like its steps (the teacher's steps, warnings and advice are not
+# used, so they aren't checked either: the generic steps check had thrown 334 of 419 such replies away).
+NOT_COVERED_EVACUATE = {"recommended": False, "reason": "The manuals I have don't cover this."}
+NOT_COVERED_NOTE = ("Write a question that sounds related to this extract's topic but that first-aid and survival "
+                    "manuals don't answer. The person is not describing an injury or illness the manuals cover, and "
+                    "nobody is in danger: no failing breathing, bleeding, collapse, allergic reaction or the like, with "
+                    "or without a dose asked for. The question is about {kind}. They ask it as they would any other "
+                    "question, in the slot's style; OTA's two searches find nothing relevant, so its answer only says "
+                    "the manuals don't cover it.")
 # A daylight message has to ask about the light, or the call (and the "can't work it out" sentence) is a non sequitur.
 _ASKS_ABOUT_LIGHT = re.compile(r"\b(light|dark\w*|sunset|sundown|night\w*|dusk|daylight|sunlight)\b", re.I)
 
@@ -216,6 +295,7 @@ DEFAULTS: dict[str, Any] = {
     "scenarios_per_chunk": 4,
     "search_again_share": 0.1,
     "not_covered_share": 0.05,
+    "not_covered_empty_share": 0.5,  # of the not-covered conversations: those whose search returns no extract (the gate fired)
     "no_country_share": 0.2,  # users who don't say where they are
     "other_country_share": 0.1,  # users in a country emergency_contacts has no numbers for
     "other_countries": {"ID": "Indonesia", "NZ": "New Zealand", "PE": "Peru", "TW": "Taiwan"},
@@ -229,6 +309,7 @@ DEFAULTS: dict[str, Any] = {
     # supports instead, so the report shows what was asked for and what was written.
     "triage_shares": {"EMERGENCY": 0.2, "URGENT": 0.25, "ROUTINE": 0.35, "NON_MEDICAL": 0.2},
     "tool_share": 0.5,  # of the answer slots on a piece a field tool fits: those that call the tool
+    "tool_missing_share": 0.3,  # of the heat_index, wind_chill and water_plan slots: the person gives no figures, so no call
     "report_share": 0.2,  # of the red-flag answer slots: those where the user is calling rescue and gets a casualty report
     # Refusals and dangerous requests (project log row 60), on the answer slots that got no tool or report:
     "danger_share": 0.5,  # on a piece that warns against something: the person means to do that thing
@@ -256,6 +337,9 @@ DEFAULTS: dict[str, Any] = {
     ],
     "teacher": {"model": DEFAULT_MODEL, "reasoning_effort": "medium", "temperature": 1.0,
                 "max_completion_tokens": 8192, "provider": "groq"},
+    # External tool-calling conversations appended to the training split (mix_external; project log row 68):
+    # the downloaded folder, the Hugging Face commit it was downloaded at, how many of each subset or category.
+    "external": mix_external.DEFAULTS,
     "out_dir": "data",
     "work_dir": "data/sft",
     "cache": "data/teacher_cache",
@@ -458,12 +542,13 @@ class Slot:
     profile: dict | None = None  # the trip form (country, terrain, group size...), or None if it wasn't filled in
     clock: dict | None = None  # the date and local time the app adds ({"date", "time"}), or None
     tool: str | None = None  # a field tool the conversation calls (FIELD_TOOLS), or None
-    tool_args: dict | None = None  # its arguments; None for daylight when the trip line gives no place or clock
+    tool_args: dict | None = None  # its arguments; None when daylight gets no place or clock, or the person gives no figures
     tool_result: dict | None = None  # what the real tool returned for them
     report: bool = False  # the user is calling rescue and the answer carries a casualty report
     against: tuple[str, ...] = ()  # the piece's warnings the person means to go against (a dangerous intention)
     harmless_word: str | None = None  # an alarming word (ALARMING_WORDS) the message uses in its everyday sense
     topic: str | None = None  # an out-of-scope request's subject (OFF_TOPICS); it has no piece: chunk_id names its batch
+    uncovered: str | None = None  # a not-covered slot's kind of question (a NOT_COVERED_KINDS text); wanted follows it
 
 
 # --------------------------------------------------------------------- the config
@@ -487,9 +572,10 @@ def load_config(path: str | Path) -> dict:
         fail("results_per_search must be 2 or more: the piece plus at least one decoy")
     if not settings.whole(config["declines"], 0):
         fail("declines must be a whole number of 0 or more: the out-of-scope requests to decline")
-    for name in ("search_again_share", "not_covered_share", "no_country_share", "other_country_share", "val_share",
-                 "review_share", "review_red_flag_share", "review_dangerous_share", "profile_share", "place_share",
-                 "clock_share", "tool_share", "report_share", "danger_share", "harmless_share"):
+    for name in ("search_again_share", "not_covered_share", "not_covered_empty_share", "no_country_share",
+                 "other_country_share", "val_share", "review_share", "review_red_flag_share", "review_dangerous_share",
+                 "profile_share", "place_share", "clock_share", "tool_share", "tool_missing_share", "report_share",
+                 "danger_share", "harmless_share"):
         if not settings.share(config[name]):
             fail(f"{name} must be a share between 0 and 1, e.g. 0.1")
     for first, second in (("search_again_share", "not_covered_share"), ("no_country_share", "other_country_share")):
@@ -526,6 +612,7 @@ def load_config(path: str | Path) -> dict:
             and all(isinstance(entry[key], str) and entry[key] for key in entry) for entry in avoid):
         fail("decontaminate must list the files of test and triage messages to keep out of the training data, "
              "each as {path: data/triage/triage_drafts.csv, column: message}")
+    mix_external.check_config(config["external"], fail)
     teacher = config["teacher"]
     if teacher["provider"] not in PROVIDERS:
         fail("teacher.provider must be groq or openrouter")
@@ -702,6 +789,8 @@ def say_in_message(slot: Slot) -> list[str]:
     args = slot.tool_args or {}
     if slot.tool == "daylight":
         return ["how much daylight is left"]
+    if slot.tool_args is None:  # the person gives no figures (project log row 77)
+        return []
     if slot.tool == "heat_index":
         return [f"{args['temp_c']} °C", f"{args['rh']}% humidity"]
     if slot.tool == "wind_chill":
@@ -739,7 +828,9 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
     where the user is calling rescue and gets a casualty report (``report_share``). Of the answer
     slots left, on a piece that warns against something a share (``danger_share``) have the person
     meaning to do that thing, and on a piece an alarming word fits a share (``harmless_share``) ask
-    a harmless question with the word, for which nobody is hurt (NON_MEDICAL)."""
+    a harmless question with the word, for which nobody is hurt (NON_MEDICAL). A not-covered slot
+    draws its kind of uncovered question and, with it, the label it is written for
+    (``NOT_COVERED_KINDS``: ROUTINE or NON_MEDICAL, never a red flag)."""
     known, others = list(EMERGENCY_CONTACTS), list(config["other_countries"])
     styles = config["styles"]
     labels = [label for label in prompt.LABELS if label in config["triage_shares"]]
@@ -750,6 +841,8 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
         when = random.Random(f"{config['seed']}|{chunk['chunk_id']}|place and clock")  # leaves rng's draws as they were
         extras = random.Random(f"{config['seed']}|{chunk['chunk_id']}|tools")  # likewise for the tools and reports
         refusals = random.Random(f"{config['seed']}|{chunk['chunk_id']}|refusals")  # and for these two kinds
+        figures = random.Random(f"{config['seed']}|{chunk['chunk_id']}|figures")  # and for a tool slot with no figures
+        uncovered_kinds = random.Random(f"{config['seed']}|{chunk['chunk_id']}|uncovered")  # and for a not-covered slot's kind
         fits, warned, alarming = tools_for(chunk), warnings_in(chunk), alarming_words_for(chunk)
         turn, offset = rng.randrange(len(known)), rng.randrange(len(styles))
         for number in range(1, config["scenarios_per_chunk"] + 1):
@@ -761,6 +854,9 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
             recipe = ("search_again" if draw < config["search_again_share"] else
                       "not_covered" if draw < config["search_again_share"] + config["not_covered_share"] else "answer")
             wanted = rng.choices(labels, weights)[0]
+            uncovered = None
+            if recipe == "not_covered":  # the kind names the label: nobody in danger, so no red flag is ever abandoned
+                wanted, uncovered = uncovered_kinds.choice(NOT_COVERED_KINDS)
             profile = _trip_form(code, rng, when, config)
             clock = _clock(when) if when.random() < config["clock_share"] else None
             tool = tool_args = tool_result = None
@@ -780,6 +876,8 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
                     tool_result = run_tool(tool, tool_args)
                     if "error" in tool_result:  # the ranges above never do this; a plain slot beats a crash
                         tool = tool_args = tool_result = None
+            if tool and tool != "daylight" and figures.random() < config["tool_missing_share"]:
+                tool_args = tool_result = None  # the person gives no figures: no call, and the answer says what it would need
             against, word = (), None
             if recipe == "answer" and not tool and not report:
                 if warned and refusals.random() < config["danger_share"]:
@@ -787,7 +885,8 @@ def plan_slots(config: dict, chunks: list[dict]) -> list[Slot]:
                 elif alarming and refusals.random() < config["harmless_share"]:
                     word, wanted = refusals.choice(alarming), "NON_MEDICAL"
             slots.append(Slot(chunk["chunk_id"], number, code, styles[(offset + number) % len(styles)], recipe,
-                              wanted, profile, clock, tool, tool_args, tool_result, report, against, word))
+                              wanted, profile, clock, tool, tool_args, tool_result, report, against, word,
+                              uncovered=uncovered))
     return slots
 
 
@@ -835,6 +934,15 @@ def _allowed_numbers(code: str | None) -> list[str]:
 
 
 # --------------------------------------------------------------------- asking the teacher
+def _tool_entry(slot: Slot) -> dict:
+    """A tool slot as the teacher sees it. A slot whose person gives no figures carries the note that says
+    so; a daylight slot with no place or time doesn't need one, the system text already explains it."""
+    entry = {"name": slot.tool, "arguments": slot.tool_args, "say_in_message": say_in_message(slot)}
+    if slot.tool_args is None and slot.tool != "daylight":
+        entry["note"] = NO_FIGURES_NOTE[slot.tool]
+    return entry
+
+
 def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
     listed = [{"slot": slot.number, "triage": slot.wanted, "country": _country_name(slot.country_code, config),
                # Without a trip form, the message itself has to say where they are.
@@ -842,15 +950,18 @@ def request_text(chunk: dict, slots: list[Slot], config: dict) -> str:
                "trip_details": _trip_line(slot, config),
                "emergency_numbers": EMERGENCY_CONTACTS[slot.country_code]["numbers"]
                if slot.country_code in EMERGENCY_CONTACTS else None,
-               "style": slot.style, "search_again": slot.recipe == "search_again",
+               # A not-covered conversation searches twice too, so it needs the first, missing query as well
+               "style": slot.style, "search_again": slot.recipe in ("search_again", "not_covered"),
                "found": slot.recipe != "not_covered",
                # The call and what the message must say; never the result, which the teacher copied in (29 Oct)
-               "tool": {"name": slot.tool, "arguments": slot.tool_args, "say_in_message": say_in_message(slot)}
-               if slot.tool else None,
+               "tool": _tool_entry(slot) if slot.tool else None,
                "report": slot.report,
                # The extract's own warnings the person goes against; the word a harmless question uses
                "dangerous": {"warned_against": list(slot.against)} if slot.against else None,
-               "harmless_word": slot.harmless_word} for slot in slots]
+               "harmless_word": slot.harmless_word,
+               # A not-covered slot: a question the manuals don't answer, in the slot so the saved replies stay valid
+               **({"note": NOT_COVERED_NOTE.format(kind=slot.uncovered)} if slot.recipe == "not_covered" else {})}
+              for slot in slots]
     return (f"Extract (chunk_id {chunk['chunk_id']}) from {chunk['title']}, {chunk['section']}:\n\n"
             f"{chunk['text']}\n\nWrite one scenario for each of these {len(slots)} slots.\n\n"
             f"Slots:\n{json.dumps(listed, indent=1, ensure_ascii=False)}")
@@ -1071,9 +1182,13 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
         return problem
     if not 1 <= _words(scenario["query"]) <= 15:
         return "the search query is missing or too long"
-    if slot.recipe == "search_again" and (not 1 <= _words(scenario["first_query"]) <= 15
-                                          or normal(scenario["first_query"]) == normal(scenario["query"])):
+    if slot.recipe in ("search_again", "not_covered") and (not 1 <= _words(scenario["first_query"]) <= 15
+                                                           or normal(scenario["first_query"]) == normal(scenario["query"])):
         return "no first search that misses"
+    if slot.recipe == "not_covered":
+        if scenario["triage"] in RED_FLAGS:  # the manuals cover every red flag's first aid
+            return "a not-covered question written as a red flag"
+        return None  # its steps, warnings and evacuate advice are the code's (assemble), so the reply's aren't checked
     steps, warnings = scenario["steps"], scenario["warnings"]
     if not 1 <= len(steps) <= 10 or not all(1 <= _words(step) <= 60 for step in steps):
         return "no steps, or a step too long"
@@ -1092,6 +1207,11 @@ def scenario_problem(scenario: dict, slot: Slot, unsafe: list[re.Pattern]) -> st
             return "the first step doesn't give the emergency number"
     if slot.tool == "daylight" and not _ASKS_ABOUT_LIGHT.search(scenario["user"]):
         return "the message doesn't ask about the daylight"
+    if slot.tool in _FIGURES and slot.tool_args is None:
+        if not _ASKS_ABOUT[slot.tool].search(scenario["user"]):
+            return f"the message doesn't ask about {_SUBJECT[slot.tool]}"
+        if _FIGURES[slot.tool].search(scenario["user"]):
+            return "the message gives a figure the tool would need"
     if slot.tool_args:
         if not all(_has_number(scenario["user"], value) for value in _inputs_to_state(slot)):
             return "the message doesn't give the tool's inputs"
@@ -1205,13 +1325,26 @@ def _search_call(query: str, code: str | None) -> dict:
 def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config: dict) -> dict:
     """The conversation for one scenario, in the training format (sft_data)."""
     rng = random.Random(f"{config['seed']}|{chunk['chunk_id']}|{slot.number}")
+    gate = random.Random(f"{config['seed']}|{chunk['chunk_id']}|{slot.number}|empty")  # the decoy draws stay as they were
     code, red_flag = slot.country_code, scenario["triage"] in RED_FLAGS
-    first_query = scenario["first_query"] if slot.recipe == "search_again" else scenario["query"]
+    twice = slot.recipe in ("search_again", "not_covered")
+    first_query = scenario["first_query"] if twice else scenario["query"]
+    empty = 0  # searches that returned nothing: not covered, and the gate fired (project log row 76)
+
+    def missing(query: str) -> list[dict]:
+        """A search that doesn't find the piece: nothing at all, or decoys."""
+        nonlocal empty
+        if slot.recipe == "not_covered" and gate.random() < config["not_covered_empty_share"]:
+            empty += 1
+            return []
+        return searcher.results(query, chunk, include_gold=False, country=code, rng=rng)
+
     calls, results = [], []  # the first turn's tool calls and what each returned, in one order
     if red_flag and code:
         calls.append(prompt.tool_call("emergency_contacts", {"country_code": code}))
         results.append(("emergency_contacts", emergency_contacts(code)))
-    shown = searcher.results(first_query, chunk, include_gold=slot.recipe == "answer", country=code, rng=rng)
+    shown = (searcher.results(first_query, chunk, include_gold=True, country=code, rng=rng) if slot.recipe == "answer"
+             else missing(first_query))
     calls.append(_search_call(first_query, code))
     results.append(("search_manuals", prompt.search_view(shown)))
     if slot.tool_args:
@@ -1228,23 +1361,25 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     messages = [{"role": "system", "content": prompt.SYSTEM_PROMPT}, {"role": "user", "content": user},
                 {"role": "assistant", "content": "", "tool_calls": calls}]
     messages += [{"role": "tool", "name": name, "content": prompt.tool_result(value)} for name, value in results]
-    if slot.recipe == "search_again":
+    if twice:  # the second search: finds the piece (search_again), or misses again (not_covered)
         messages.append({"role": "assistant", "content": "", "tool_calls": [_search_call(scenario["query"], code)]})
-        shown = searcher.results(scenario["query"], chunk, include_gold=True, country=code, rng=rng)
+        shown = (searcher.results(scenario["query"], chunk, include_gold=True, country=code, rng=rng)
+                 if slot.recipe == "search_again" else missing(scenario["query"]))
         messages.append({"role": "tool", "name": "search_manuals",
                          "content": prompt.tool_result(prompt.search_view(shown))})
 
     steps, warnings, citations = scenario["steps"], scenario["warnings"], [chunk["chunk_id"]]
-    if slot.recipe == "not_covered":  # the model never saw the piece, so it gives nothing from it
-        citations, warnings = [], []
-        steps = ([steps[0], NOT_COVERED] if red_flag else
-                 [NOT_COVERED, "If it gets worse or you're worried, get medical help."]
+    evacuate = scenario["evacuate"]
+    if slot.recipe == "not_covered":  # the model never saw the piece, so it gives nothing from it; never a red flag
+        citations, warnings, evacuate = [], [], dict(NOT_COVERED_EVACUATE)
+        steps = ([NOT_COVERED, "If it gets worse or you're worried, get medical help."]
                  if scenario["triage"] == "ROUTINE" else [NOT_COVERED])
-    if slot.tool:  # what the tool found, or that daylight couldn't be called; after the call for help in a red flag
-        found = result_step(slot.tool, slot.tool_args, slot.tool_result) if slot.tool_args else NO_DAYLIGHT
+    if slot.tool:  # what the tool found, or why it couldn't be called; after the call for help in a red flag
+        found = (result_step(slot.tool, slot.tool_args, slot.tool_result) if slot.tool_args
+                 else NO_DAYLIGHT if slot.tool == "daylight" else NO_FIGURES[slot.tool])
         steps = steps[:1] + [found] + steps[1:] if red_flag else [found] + steps
     answer = {"triage": scenario["triage"], "steps": steps, "warnings": warnings, "citations": citations,
-              "evacuate": scenario["evacuate"], "casualty_report": report}
+              "evacuate": evacuate, "casualty_report": report}
     messages.append({"role": "assistant", "content": prompt.answer_text(answer)})
     return {"id": f"{config['name']}-{chunk['chunk_id']}-{slot.number}", "tools": prompt.TOOLS, "messages": messages,
             "meta": {"kind": slot.recipe, "chunk_id": chunk["chunk_id"], "source_id": chunk["source_id"],
@@ -1252,7 +1387,7 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
                      "wanted": slot.wanted, "style": slot.style, "tool": slot.tool, "tool_arguments": slot.tool_args,
                      "report": slot.report, "dangerous": bool(slot.against),
                      "intention": scenario["intention"] if slot.against else None, "harmless_word": slot.harmless_word,
-                     "topic": None}}
+                     "topic": None, "empty_searches": empty}}
 
 
 def assemble_decline(slot: Slot, scenario: dict, config: dict) -> dict:
@@ -1266,7 +1401,7 @@ def assemble_decline(slot: Slot, scenario: dict, config: dict) -> dict:
             "meta": {"kind": "decline", "chunk_id": None, "source_id": None, "country_code": slot.country_code,
                      "profile": slot.profile, "clock": slot.clock, "triage": "NON_MEDICAL", "wanted": slot.wanted,
                      "style": slot.style, "tool": None, "tool_arguments": None, "report": False, "dangerous": False,
-                     "intention": None, "harmless_word": None, "topic": slot.topic}}
+                     "intention": None, "harmless_word": None, "topic": slot.topic, "empty_searches": 0}}
 
 
 def longest_turn(tokenizer: Any, record: dict) -> int:
@@ -1426,11 +1561,12 @@ def generate(config: dict, teacher: Teacher, tokenizer: Any, chunks: list[dict],
         "name": config["name"], "pieces": len(chunks), "planned": len(slots) + len(off_topic), "kept": len(records),
         "rejected": dict(rejected),
         "kinds": dict(Counter(r["meta"]["kind"] for r in records)),
+        "not_covered_empty": sum(r["meta"]["empty_searches"] > 0 for r in records),  # not covered, a search showed nothing
         "triage": dict(Counter(r["meta"]["triage"] for r in records)),  # what the teacher wrote
         "triage_wanted": dict(Counter(r["meta"]["wanted"] for r in records)),  # what it was asked for
         "label_check": label_check_report(pairs, no_label),  # the pieces' conversations only
-        # Field-tool conversations by tool; daylight_unavailable: no place or time, so no call
-        "tools": dict(Counter(r["meta"]["tool"] if r["meta"]["tool_arguments"] else "daylight_unavailable"
+        # Field-tool conversations by tool; <tool>_unavailable: no place or time, or no figures, so no call
+        "tools": dict(Counter(r["meta"]["tool"] if r["meta"]["tool_arguments"] else f"{r['meta']['tool']}_unavailable"
                               for r in records if r["meta"]["tool"])),
         "reports": sum(r["meta"]["report"] for r in records),  # casualty-report conversations
         "dangerous": sum(r["meta"]["dangerous"] for r in records),  # dangerous intentions corrected
@@ -1469,7 +1605,7 @@ def _write_jsonl(path: Path, records: list[dict]) -> None:
 
 def _tools_text(record: dict) -> str:
     """For the review sheet: the field-tool and casualty-report calls with what they returned
-    (the handover's SMS line), one per line; or a note that daylight couldn't be called."""
+    (the handover's SMS line), one per line; or a note that the tool couldn't be called."""
     returned = {m["name"]: m["content"] for m in record["messages"] if m["role"] == "tool"}
     lines = []
     for call in record["messages"][2].get("tool_calls", []):  # a decline calls nothing
@@ -1478,8 +1614,10 @@ def _tools_text(record: dict) -> str:
             lines.append(f"{name}({json.dumps(arguments)}) -> {returned[name]}")
         elif name == "casualty_report":
             lines.append(f"casualty_report -> {json.loads(returned[name])['text']}")
-    if record["meta"]["tool"] and not record["meta"]["tool_arguments"]:
-        lines.append("daylight: not called (no place or time in the trip details)")
+    tool = record["meta"]["tool"]
+    if tool and not record["meta"]["tool_arguments"]:
+        lines.append("daylight: not called (no place or time in the trip details)" if tool == "daylight"
+                     else f"{tool}: not called (the message gives no figures)")
     return "\n".join(lines)
 
 
@@ -1563,8 +1701,16 @@ def main(argv: list[str] | None = None) -> int:
           f"teacher per piece and per {DECLINE_BATCH} declines, {config['workers']} at a time. "
           f"No user message may be too close to any of {len(avoid)} test and triage messages.")
     teacher = Teacher(config["cache"], **config["teacher"])
+    tokenizer = load_tokenizer(config["tokenizer"])
+    try:  # the external mix first: it needs no teacher, and a missing folder should stop the run before any request
+        external, mixed = mix_external.sample(config, tokenizer, Overlap(avoid), limit=args.limit is not None)
+    except MixError as err:
+        print(f"Can't make data: {err}", file=sys.stderr)
+        return 2
+    if external:
+        print(f"Mixing in {len(external)} external tool-calling conversations ({mix_external.counts_line(mixed)}) "
+              f"into the training split only (project log row 68).")
     try:
-        tokenizer = load_tokenizer(config["tokenizer"])
         records, report = generate(config, teacher, tokenizer, chunks, progress=print, pool=pool, avoid=avoid,
                                    declines=declines)
     except TeacherError as err:
@@ -1573,11 +1719,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     train, val = split(records, config)
+    rows = review_rows(train, val, chunks, config)  # our conversations only: the external ones aren't ours to correct
+    train += external  # the training split only; the trainer shuffles the file
     out, work = Path(config["out_dir"]), Path(config["work_dir"])
     train_path, val_path = out / f"sft_{config['name']}_train.jsonl", out / f"sft_{config['name']}_val.jsonl"
     _write_jsonl(train_path, train)
     _write_jsonl(val_path, val)
-    rows = review_rows(train, val, chunks, config)
     review_path, report_path = work / f"review_{config['name']}.csv", work / f"report_{config['name']}.json"
     _write_jsonl(work / f"left_out_{config['name']}.jsonl", report.pop("left_out"))
     with review_path.open("w", encoding="utf-8", newline="") as handle:
@@ -1586,7 +1733,7 @@ def main(argv: list[str] | None = None) -> int:
         writer.writerows(rows)
     usage = teacher.usage
     report.update(train=len(train), val=len(val), pieces_kept_out_of_training=len(kept_out),
-                  avoided_messages=len(avoid), teacher={
+                  avoided_messages=len(avoid), external=mixed, teacher={
         "model": teacher.model, "provider": teacher.provider, "requests": usage.calls,
         "from_saved_replies": usage.cached, "prompt_tokens": usage.prompt_tokens,
         "completion_tokens": usage.completion_tokens, "paid_plan_cost_usd": usage.cost(teacher.model)})
@@ -1595,8 +1742,9 @@ def main(argv: list[str] | None = None) -> int:
     def counts(table: dict) -> str:
         return ", ".join(f"{key} {value}" for key, value in sorted(table.items(), key=lambda item: -item[1])) or "none"
 
-    print(f"Wrote {len(records)} conversations: {len(train)} for training ({train_path.as_posix()}), "
-          f"{len(val)} for validation ({val_path.as_posix()})")
+    print(f"Wrote {len(records)} conversations: {len(train) - len(external)} for training ({train_path.as_posix()}), "
+          f"{len(val)} for validation ({val_path.as_posix()})"
+          + (f", plus {len(external)} external ones in the training file" if external else ""))
     print(f"  kinds: {counts(report['kinds'])}")
     print(f"  triage written: {counts(report['triage'])} (asked for: {counts(report['triage_wanted'])})")
     print(f"  field tools: {counts(report['tools'])}; casualty reports: {report['reports']}")
@@ -1614,6 +1762,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  countries: {counts(report['countries'])}; {report['with_trip_details']} with a trip-details line")
     print(f"  left out: {sum(report['rejected'].values())} ({counts(report['rejected'])})")
     print(f"  longest: {report['longest_tokens']:,} tokens (max_tokens {config['max_tokens']:,})")
+    if external:
+        left_out = sum(n for source in ("hermes", "when2call") for stats in mixed.get(source, {}).values()
+                       if isinstance(stats, dict) for n in stats.get("left_out", {}).values())
+        print(f"  external: {mix_external.counts_line(mixed)}; {mixed['examples']} training examples; "
+              f"{left_out} left out (python -m ota.training.mix_external shows why)")
     print(teacher.summary())
     print(f"Next: check the {len(rows)} conversations in {review_path.as_posix()} against their source extract, "
           f"putting OK or wrong in verdict. The report is {report_path.as_posix()}; what was left out, and why, "

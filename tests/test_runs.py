@@ -128,6 +128,31 @@ def test_resume_off_always_starts_a_new_run(tmp_path):
     assert choice.resume_from is None
 
 
+def test_an_eval_run_with_outputs_is_continued_when_the_caller_says_what_progress_means(tmp_path):
+    run = tmp_path / "20261030_e1_abc123"
+    run.mkdir()
+    (run / "outputs.jsonl").write_text("{}\n")
+    choice = runs.choose_run(
+        tmp_path, "e1", "abc123", today="20261031",
+        in_progress=lambda d: (d / "outputs.jsonl").is_file(),
+        finished=lambda d: (d / "generation_done.json").is_file(),
+    )
+    assert (choice.run_dir, choice.resume_from, choice.skipped) == (run, None, [])
+
+
+def test_a_finished_eval_run_is_never_continued(tmp_path):
+    run = tmp_path / "20261030_e1_abc123"
+    run.mkdir()
+    (run / "outputs.jsonl").write_text("{}\n")
+    (run / "generation_done.json").write_text("{}")
+    choice = runs.choose_run(
+        tmp_path, "e1", "abc123", today="20261031",
+        in_progress=lambda d: True,
+        finished=lambda d: (d / "generation_done.json").is_file(),
+    )
+    assert choice.run_dir == tmp_path / "20261031_e1_abc123"
+
+
 # --- the files that describe a run ------------------------------------------------------------------
 
 

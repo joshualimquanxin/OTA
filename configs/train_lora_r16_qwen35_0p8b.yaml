@@ -1,0 +1,22 @@
+# The base-model comparison (project log row 81): configs/train_lora_r16.yaml's recipe on Qwen3.5-0.8B (Feb 2026,
+# Apache-2.0; 0.9B parameters with its 248k-token vocabulary; the same template and architecture as Qwen3.5-2B).
+# The small end of the size axis, queued after the four main runs: it shows what the band's lower edge costs.
+# Everything but base_model and variant is the same as the Qwen3-1.7B config, and a test keeps it so. Submitted
+# from the console as "SFT training (LoRA)" on any 48 GB card; download Qwen/Qwen3.5-0.8B to the cache first.
+experiment: e1-sft
+variant: "SFT-LoRA r=16, Qwen3.5-0.8B"
+seed: 42
+base_model: Qwen/Qwen3.5-0.8B
+method: lora
+lora: {r: 16, alpha: 16, dropout: 0.0, target_modules: all-linear}
+sft: {max_seq_length: 6144, completion_only_loss: true, packing: false}
+train: {lr: 2.0e-4, scheduler: cosine, warmup_ratio: 0.03, epochs: 3,
+        per_device_batch: 2, grad_accum: 8, max_grad_norm: 1.0, weight_decay: 0.01,
+        precision: auto, gradient_checkpointing: true}
+data: {train: data/sft_v2_train.jsonl, val: data/sft_v2_val.jsonl}
+log_every_steps: 5
+eval_every_steps: 25
+fixed_prompts:
+  - "My friend is shivering hard and slurring his words, we're at about 3,000 m in Nepal and it's getting dark."
+  - "Snake bit my ankle 10 minutes ago, Malaysia, about 2 hours from the trailhead."
+  - "3-day trek in Japan in July, how much water should 4 of us carry and how bad is the heat risk?"

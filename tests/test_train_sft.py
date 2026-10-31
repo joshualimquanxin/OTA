@@ -62,9 +62,28 @@ def test_base_model_and_data_are_required(tmp_path):
         train_sft.load_config(write_config(tmp_path, "base_model: m\ndata: {train: a.jsonl}\n"))
 
 
-@pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke"), ("train_lora_r16.yaml", "e1-sft")])
+BASE_CONFIGS = {  # the base-model comparison (project log row 81): one recipe, four bases
+    "train_lora_r16.yaml": "Qwen/Qwen3-1.7B",
+    "train_lora_r16_qwen35_2b.yaml": "Qwen/Qwen3.5-2B",
+    "train_lora_r16_lfm3_1p7b.yaml": "LiquidAI/LFM3-1.7B",
+    "train_lora_r16_granite4_1b.yaml": "ibm-granite/granite-4.0-1b",
+    "train_lora_r16_qwen35_0p8b.yaml": "Qwen/Qwen3.5-0.8B",  # the small end of the size axis, queued after the four
+}
+
+
+@pytest.mark.parametrize("name, experiment", [("sft_smoke.yaml", "smoke")] + [(name, "e1-sft") for name in BASE_CONFIGS])
 def test_repo_configs_load(name, experiment):
     assert train_sft.load_config(REPO / "configs" / name).values["experiment"] == experiment
+
+
+def test_the_base_comparison_configs_differ_only_in_the_base_model_and_its_name():
+    """Four bases, one recipe (project log rows 81 and 82): anything else that differed would confound the
+    comparison. Three epochs on Joshua's decision of 30 Oct."""
+    loaded = {name: train_sft.load_config(REPO / "configs" / name).values for name in BASE_CONFIGS}
+    assert {name: values["base_model"] for name, values in loaded.items()} == BASE_CONFIGS
+    recipes = [{key: value for key, value in values.items() if key not in ("base_model", "variant")} for values in loaded.values()]
+    assert all(recipe == recipes[0] for recipe in recipes)
+    assert recipes[0]["train"]["epochs"] == 3 and len({values["variant"] for values in loaded.values()}) == len(BASE_CONFIGS)
 
 
 def test_env_txt_names_the_base_model_commit(tmp_path, monkeypatch, cache_model):

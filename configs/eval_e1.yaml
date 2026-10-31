@@ -1,6 +1,6 @@
 # E1: does fine-tuning help beyond prompting? Fixed before any run (doc 06 §4); the console reads
 # the margins, targets and budgets blocks and draws them next to the results.
-# Variants on core_qa (n = 120): B0 base + plain prompt, B1 base + tuned prompt, SFT-LoRA r=16, and
+# Variants on core_qa (n = 120): B0 base + plain prompt, B1 base + tuned prompt + one worked example (IFRC's burns steps), SFT-LoRA r=16, and
 # Qwen3-4B-Instruct-2507 prompted only (a model over twice the size that we never fine-tuned).
 experiment: E1
 baseline: B1                 # fine-tuning has to beat the prompting rung, not just the bare model (T4 §1)

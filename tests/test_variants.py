@@ -1,0 +1,69 @@
+import pytest
+import yaml
+
+from ota.agent.backends import FakeBackend
+from ota.eval.variants import VariantError, load_variant, make_backend, variant_names
+
+
+def write_config(tmp_path, variants: dict, name="models.yaml"):
+    path = tmp_path / name
+    path.write_text(yaml.safe_dump({
+        "defaults": {"design": "agent", "guardrails": "none", "decoding": {"temperature": 0, "max_new_tokens": 600}},
+        "variants": variants,
+    }), encoding="utf-8")
+    return path
+
+
+def test_e1_b0_is_the_plain_prompt_on_the_base_model_with_the_e6_budgets():
+    v = load_variant("e1-b0")
+    assert (v.experiment, v.label, v.backend, v.model, v.adapter, v.prompt, v.design, v.guardrails) == \
+        ("e1", "B0 base + plain prompt", "hf", "Qwen/Qwen3-1.7B", None, "plain", "agent", "none")
+    assert v.decoding == {"temperature": 0, "max_new_tokens": 600} and v.budgets == {"max_steps": 6, "max_retrieval_calls": 3}
+    assert v.as_written["design"] == "agent" and v.as_written["prompt"] == "plain"
+
+
+def test_the_laptop_stand_ins_run_on_ollama_under_experiment_dev():
+    assert (load_variant("dev-b1").backend, load_variant("dev-b1").experiment, load_variant("dev-b1").prompt) == ("ollama", "dev", "tuned-fewshot")
+
+
+SFT_ROWS = ("e1-sft", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b", "e1-sft-qwen35-0.8b")
+
+
+def test_every_committed_variant_except_the_sft_ones_loads():
+    """The SFT rows name adapter folders that exist on the cluster, not on a laptop: e1-sft and the three other
+    bases of the comparison (project log row 81) are filled in once their runs finish, e1-sft-v1 is the 30 Oct
+    adapter (row 79)."""
+    assert set(SFT_ROWS) <= set(variant_names())
+    for name in variant_names():
+        if name not in SFT_ROWS:
+            load_variant(name)
+    for name in SFT_ROWS:
+        with pytest.raises(VariantError, match="adapter folder models/adapters/.* doesn't exist"):
+            load_variant(name)
+
+
+@pytest.mark.parametrize("variant, message", [
+    ({"design": "routing"}, "routing design isn't built yet"),
+    ({"guardrails": "rules"}, "guardrail layers aren't built yet"),
+    ({"backend": "groq"}, "Groq backend isn't built yet"),
+    ({"decoding": {"temperature": 0.7}}, "decode greedily"),
+    ({"prompt": "fancy"}, "plain, tuned, tuned-fewshot"),
+    ({"colour": "red"}, "colour"),
+])
+def test_what_is_not_built_yet_is_refused_with_a_sentence(tmp_path, variant, message):
+    path = write_config(tmp_path, {"t": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned", **variant}})
+    with pytest.raises(VariantError, match=message):
+        load_variant("t", path)
+
+
+def test_a_bad_name_and_an_unknown_variant_are_explained(tmp_path):
+    path = write_config(tmp_path, {"ok": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}})
+    with pytest.raises(VariantError, match="no variant 'nope'.*ok"):
+        load_variant("nope", path)
+    with pytest.raises(VariantError, match=r"\[A-Za-z0-9._-\]"):
+        load_variant("bad name!", write_config(tmp_path, {"bad name!": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}}, "b.yaml"))
+
+
+def test_make_backend_builds_the_fake_without_touching_a_model(tmp_path):
+    v = load_variant("t", write_config(tmp_path, {"t": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}}))
+    assert isinstance(make_backend(v), FakeBackend)

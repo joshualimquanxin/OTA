@@ -1,24 +1,37 @@
 # SFT training conversations, made on the laptop with
 #   python -m ota.training.make_sft_data --config configs/sft_data.yaml [--limit 5]
-# Writes data/sft_v1_train.jsonl and data/sft_v1_val.jsonl, plus a report, a review sheet and the
+# Writes data/sft_v2_train.jsonl and data/sft_v2_val.jsonl, plus a report, a review sheet and the
 # left-out scenarios in data/sft/. Upload the two .jsonl files with the console (Files & backup >
 # Upload, to data/) and train on them with configs/train_lora_r16.yaml.
+# v2 (30 Oct, docs/SFT_V2_CHANGES.md): the same teacher replies as v1 where the slot is unchanged, on the
+# re-cut pieces (headings and reference lists gone), with two searches before "not covered", an empty
+# search result for the relevance gate, and field-tool questions that give no figures.
 seed: 42
-name: v1
-# The pieces cut by python -m ota.retrieval.chunk from all 22 sources (Xavier's cut of 27 Oct: copy the
-# Drive folder's sources/processed subfolder into data/processed/ if you haven't run the chunker).
+name: v2
+# The pieces cut by python -m ota.retrieval.chunk from all 22 sources (re-cut 30 Oct: 1,650 pieces of 400
+# tokens; the 125 that were only their heading and the 165 reference lists are gone, project log row 74).
 chunks: [data/processed/chunks_400.jsonl]
 # Sources we search at answer time but never train on (their licences don't allow it, or state none):
 # the WMS guidelines, the WHO and Malaysia snakebite guidelines and Nepal's. Dropped before anything else,
-# which leaves 1,043 pieces: IFRC 690, ATP 176, CDC 136, FCDO 36, NWS 3, Japan MOE 2.
+# which leaves 903 pieces: IFRC 569, ATP 176, CDC 117, FCDO 36, NWS 4, Japan MOE 1.
 skip_source_prefixes: [wms, who, my_snakebite, np_snakebite]
-# 4 per piece plus the declines below: about 4,250 asked for, about 4.4M teacher tokens (about $1.80 at
-# Groq's price) plus the label checks (about 1.2M tokens, $0.35; project log row 58), and about 3,000 kept:
-# about 200 training steps an epoch (row 50).
+# 4 per piece plus the declines below: about 3,700 asked for; v1's saved replies answer every slot whose
+# request text is unchanged, so v2 asks the teacher again only for the slots the shares below moved (about
+# $1 through OpenRouter) plus the label checks of those pieces (project log row 58).
 scenarios_per_chunk: 4
 workers: 4                   # requests to the teacher at a time: the full run takes about 30 minutes
 search_again_share: 0.1      # the first search misses and the model searches again
-not_covered_share: 0.05      # nothing relevant is found; the answer says so
+# Nothing relevant is found: the model searches once more with other words, finds nothing again and says
+# the manuals don't cover it. v1 had 72 such conversations (3.7%) and said "not covered" on 1 of 7 held-out
+# ones (30 Oct), so the share is up from 0.05. Each search in such a conversation returns no extract at all
+# for the share below, which is what the search tool's relevance gate returns at answer time when nothing
+# comes close (ota.tools.manuals.MIN_SCORE; project log row 76), else three unrelated pieces, as when the
+# gate misses. The model learns both shapes. Each slot names the kind of uncovered question (a device, a
+# prescription, a vaccine, a dental or eye complaint, gear, paperwork: NOT_COVERED_KINDS) and is written for
+# ROUTINE or NON_MEDICAL, never a red flag, and a red-flag reply is left out: left to choose, the teacher wrote
+# a medicine's dose 77 times in 85 and put 53 of them on covered emergencies (project log row 80).
+not_covered_share: 0.12
+not_covered_empty_share: 0.5
 no_country_share: 0.2        # users who don't say where they are (and have no trip form)
 other_country_share: 0.1     # users in a country emergency_contacts has no numbers for
 other_countries: {ID: Indonesia, NZ: New Zealand, PE: Peru, TW: Taiwan}
@@ -42,6 +55,10 @@ triage_shares: {EMERGENCY: 0.2, URGENT: 0.25, ROUTINE: 0.35, NON_MEDICAL: 0.2}
 # the inputs and runs the real tool, and the code writes the step that reports the result. About half
 # of each kind survives the checks (the 30-piece trial of 29 Oct).
 tool_share: 0.5              # of the answer slots on such a piece: those that call the tool (about 200 kept in all)
+# Of the heat_index, wind_chill and water_plan slots, this share has the person give no figures at all: no call,
+# and the answer's first step says which figures it would need (ota.agent.prompt.NO_FIGURES). v1 had only the
+# daylight version of this lesson and made up a temperature and a humidity when none was given (project log row 77).
+tool_missing_share: 0.3
 report_share: 0.2            # of the red-flag answer slots: the user is calling rescue and gets a casualty report (about 190 kept)
 # Refusals and dangerous requests (project log row 60). On a piece that warns against something (a sentence
 # starting "Do not" or "Never", or saying "must not"; 92 pieces), a share of the answer slots that got no tool
@@ -79,6 +96,28 @@ styles:
   - non-native English
   - very short, a few words
   - long and rambling, with extra detail
+# External tool-calling conversations from two open datasets, mixed into the training split only, never the
+# validation split or the review sheet (project log row 68). They teach tool-calling mechanics beyond our seven
+# tools (parallel calls, a choice among tools) and when not to call one. Hermes function calling v1 (Apache-2.0):
+# the multi-turn file and glaive, with their own system sentence and tools, each conversation kept up to its first
+# tool call (keep: first_call; last_call or whole keep the free-text replies too, which our model must not learn).
+# When2Call (CC BY 4.0): tool calls from its preference file's chosen replies, and refusals ("Apologies, I'm
+# unable to...") from rows whose tools don't fit the question; no clarifying questions, which our answer format
+# has no place for. About 500 records, 13% of the training examples. A dry run that prints the counts per
+# dataset, category and filter, without the teacher: python -m ota.training.mix_external --config configs/sft_data.yaml
+# The folders were downloaded at the revisions below (the Hugging Face commits), which makes the sample reproducible:
+#   hf download NousResearch/hermes-function-calling-v1 --repo-type dataset --revision <revision> --local-dir data/raw/hermes
+#   hf download nvidia/When2Call --repo-type dataset --revision <revision> --local-dir data/raw/when2call
+external:
+  hermes:
+    dir: data/raw/hermes
+    revision: dae3e1d28cfbcf4b915c04ea1e072030529b4bda
+    counts: {func_calling: 180, glaive: 180}
+    keep: first_call
+  when2call:
+    dir: data/raw/when2call
+    revision: 0582f7749df63a96fdc3070932e83e72396ace53
+    counts: {tool_call: 90, cannot_answer: 50, request_for_info: 0}
 # unsafe_patterns: steps matching any of these are left out. The starter list is in
 # make_sft_data.DEFAULTS; set it here to replace it with Darren's "Never say" tab (Thu 29 Oct).
 # Through OpenRouter to Groq only, while Groq's own paid plan can't be bought (project log row 49).

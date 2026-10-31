@@ -1,5 +1,6 @@
 """Cutting a source into search pieces (docs/INTERFACES.md, "Search piece")."""
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,47 @@ def test_the_country_travels_with_every_piece():
     pieces = chunk.pieces(text, [Section(0, len(text), "First aid")], size=400, count_tokens=words,
                           source_id="np_snakebite_2019", title="Nepal 2019", country="NP")
     assert pieces[0]["country"] == "NP" and pieces[0]["chunk_id"] == "np_snakebite_2019_s01_c01"
+
+
+# --------------------------------------------------------------------- pieces not worth searching (project log row 74)
+def test_a_piece_that_is_only_its_sections_heading_is_dropped():
+    """IFRC's topic bookmarks and its "Chain of survival behaviours" bookmarks have no text of their own, so
+    121 pieces of the 29 Oct cut were just their heading. A search that returns one tells the model nothing,
+    and the teacher wrote 218 training answers from such a piece out of its own head (30 Oct)."""
+    intro = "Introduction\nHypothermia is a drop in core temperature below 35°C.\n"
+    text = "Hypothermia\n" + intro + "Chain of survival behaviours\n"
+    found = [Section(0, 12, "Hypothermia"), Section(12, 12 + len(intro), "Hypothermia", "Introduction"),
+             Section(12 + len(intro), len(text), "Hypothermia", "Chain of survival behaviours")]
+    dropped = Counter()
+    pieces = chunk.pieces(text, found, size=400, count_tokens=words, dropped=dropped, **SOURCE)
+    assert [(p["chunk_id"], p["section"]) for p in pieces] == [("ifrc2025_s02_c01", "Hypothermia: Introduction")]
+    assert dropped == {"only the heading": 2}
+
+
+@pytest.mark.parametrize("text, section, problem", [
+    ("Hypothermia", Section(0, 11, "Hypothermia"), "only the heading"),
+    ("2.1 ELAPIDAE FAMILY", Section(0, 19, "Snakes of medical importance", "Elapidae family"), "only the heading"),
+    ("Chain of survival behaviours", Section(0, 28, "Acute grief", "Chain of survival behaviours"), "only the heading"),
+    ("Key action\n\nHelp people feel calm.", Section(0, 33, "Anxiety and panic", "Key action"), None),
+    ("MEASURING DISTANCES 7-77. There are different ways of measuring.", Section(0, 64, "Movement", "Measuring distances"), None),
+])
+def test_what_counts_as_only_the_heading(text, section, problem):
+    assert chunk.piece_problem(text, section) == problem
+
+
+def test_a_piece_that_is_a_reference_list_is_dropped():
+    """The WMS papers' and the CDC pages' bibliographies: 186 pieces of the 29 Oct cut were lists of
+    citations, which the search can return instead of the guidance they cite (it did, for "heat stress")."""
+    body = "Keep the person still and warm them slowly (Smith et al., 1987)."
+    refs = ("12. Smith J, Lee K. Rewarming the hypothermic patient. J Trauma. 1987;27(10):1107-12. "
+            "13. Brown A, et al. Field treatment of frostbite. Wilderness Environ Med. 2015;26(2):123-30. "
+            "14. Hackett PH, Roach RC. (2004). High altitude cerebral edema. High Alt Med Biol, 5(2), 136-146.")
+    text = f"Hypothermia\n{body}\n{refs}"
+    found = [Section(0, 12 + len(body), "Hypothermia"), Section(12 + len(body), len(text), "Hypothermia", "References")]
+    dropped = Counter()
+    pieces = chunk.pieces(text, found, size=400, count_tokens=words, dropped=dropped, **SOURCE)
+    assert [p["section"] for p in pieces] == ["Hypothermia"]  # the body, with its one citation, stays
+    assert dropped == {"a reference list": 1}
 
 
 # --------------------------------------------------------------------- files

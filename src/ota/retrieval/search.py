@@ -14,6 +14,11 @@ given, the pieces that apply anywhere plus that country's own are searched; with
 only the pieces that apply anywhere. A method that doesn't produce a score leaves that key
 out of ``scores``.
 
+A piece's vector is made from its heading and its text together (``embedding_text``): the
+heading says what a piece is about ("Hypothermia: First aid steps") even when its text never
+uses the word, and with it IFRC's first-aid steps came top-3 for 27 of 50 topics instead of
+12 (30 Oct; project log row 75). An index saved from the text alone is built again.
+
 Mind the model limits for E4's write-up: all-MiniLM reads only the first 256 word-pieces of
 a piece and the cross-encoder the first 512, so with 400- and 800-token pieces they see
 the start of each piece only.
@@ -43,6 +48,12 @@ METHODS = ("bm25", "dense", "hybrid", "rerank")
 RRF_K = 60  # the constant in reciprocal rank fusion, 1 / (RRF_K + rank)
 RERANK_CANDIDATES = 20  # how many hybrid results the cross-encoder re-scores
 PIECE_KEYS = ("chunk_id", "source_id", "title", "section", "char_start", "char_end", "country", "text")
+EMBEDDED = "section and text"  # what each vector is made from; a saved index made another way is rebuilt
+
+
+def embedding_text(piece: dict) -> str:
+    """What a piece's vector is made from: its heading, then its text."""
+    return f"{piece['section']}. {piece['text']}"
 
 
 # --------------------------------------------------------------------- models
@@ -104,8 +115,7 @@ class Index:
         self.chunks = chunks
         self.embedder = embedder
         self.reranker = reranker
-        self.embeddings = embeddings if embeddings is not None else embedder.encode([c["text"] for c in chunks])
-        self._bm25 = None
+        self.embeddings = embeddings if embeddings is not None else embedder.encode([embedding_text(c) for c in chunks])
 
     @classmethod
     def build(cls, chunks_file: str | Path, embedder, index_dir: str | Path | None = None, reranker=None) -> "Index":
@@ -121,14 +131,16 @@ class Index:
         if saved.is_file() and meta.is_file():
             about = json.loads(meta.read_text(encoding="utf-8"))
             with np.load(saved) as data:
-                if about.get("chunks_sha256") == digest and list(data["chunk_ids"]) == ids:
+                if (about.get("chunks_sha256") == digest and about.get("embedded") == EMBEDDED
+                        and list(data["chunk_ids"]) == ids):
                     embeddings = data["embeddings"]
         if embeddings is None:
-            embeddings = embedder.encode([c["text"] for c in chunks])
+            embeddings = embedder.encode([embedding_text(c) for c in chunks])
             index_dir.mkdir(parents=True, exist_ok=True)
             np.savez(saved, embeddings=embeddings, chunk_ids=np.array(ids))
             meta.write_text(json.dumps({"chunks_file": str(chunks_file), "chunks_sha256": digest,
-                                        "model": embedder.name, "pieces": len(chunks)}, indent=2), encoding="utf-8")
+                                        "model": embedder.name, "embedded": EMBEDDED, "pieces": len(chunks)}, indent=2),
+                            encoding="utf-8")
         return cls(chunks, embedder, embeddings, reranker)
 
     # ----------------------------------------------------------------- the pieces a search may return
