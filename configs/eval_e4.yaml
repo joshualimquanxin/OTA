@@ -1,16 +1,29 @@
-# E4: which retrieval setup? Piece sizes 200/400/800 x {BM25, dense, RRF hybrid, hybrid + re-rank},
-# plus the long-context baseline (the whole chapter in the prompt). Scored against the answer key.
-# One extra dense row, bge-small-en-v1.5 over the 400-token pieces, if the E4 command is posted by Sat 31 Oct
-# (project log row 65); otherwise report the measured truncation: 58% of the pieces are longer than the 256
-# word-pieces all-MiniLM reads, a quarter of such a piece unread at the median.
+# E4: which retrieval setup? Piece sizes 200/400/800 x {BM25, dense, RRF hybrid, hybrid + re-rank}, plus one extra
+# dense row, bge-small-en-v1.5 over the 400-token pieces (project log rows 65 and 91). The long-context baseline
+# (the whole chapter in the prompt) needs model answers and the judge, so it comes in a second phase with the
+# faithfulness check. Scored against the answer key by `python -m ota.eval.retrieval`.
+# Measured on the pieces pinned below (1 Nov): all-MiniLM reads the first 256 word-pieces of a heading plus text.
+# Past that are 995 of the 1,650 400-token pieces (60%; a median of 28% of such a piece unread, up to 56%) and
+# 587 of the 1,088 800-token pieces (54%; 62% unread at the median), against 3 of the 2,983 200-token pieces.
 experiment: E4
 baseline: dense-400          # the lab's pipeline: all-MiniLM-L6-v2 over 400-token pieces
 decision: >
-  Best Recall@budget within the latency budget, where the budget is about 1,200 retrieved tokens (k=6 at 200,
-  k=3 at 400, k=1 or 2 at 800) so bigger pieces can't inflate recall. Then faithfulness via the judge for the
-  top two setups and the long-context baseline. Known confound to report: all-MiniLM-L6-v2 embeds only the
-  first 256 word-pieces of a piece and the ms-marco cross-encoder 512, so 800-token pieces are partly
-  invisible to dense search (bge-small-en-v1.5 reads 512 and is the alternative embedder).
+  Best Recall@budget within the latency budget, where the budget is 1,200 retrieved Qwen3 tokens filled in rank
+  order (at least 6 pieces at 200, 3 at 400 and 1 at 800) so bigger pieces can't inflate recall. Setups within the
+  margin of the best count as ties, and the faster one wins. Then faithfulness via the judge for the top two setups
+  and the long-context baseline. Known confound to report: all-MiniLM-L6-v2 embeds only the first 256 word-pieces
+  of a piece and the ms-marco cross-encoder 512, so 800-token pieces are partly invisible to dense search
+  (bge-small-en-v1.5 reads 512 and is the alternative embedder).
+answer_key: data/eval/retrieval_gt.jsonl
+token_budget: 1200           # Qwen3 tokens of piece text (row 42)
+sizes: [200, 400, 800]
+methods: [bm25, dense, hybrid, rerank]
+extra_setups:
+  dense-400-bge: {method: dense, size: 400, embedder: BAAI/bge-small-en-v1.5}
+pieces_sha256:               # the 30 Oct cut the answer key's offsets belong to; the command refuses any other file
+  200: ed733293ca588b3caf098b1dc96f1d74e9ec17a3d90f0731840e75aefa2b27b6
+  400: eaf46e6179e3f9d312505174bc05e120e4b033dbc567ab7fe015542270acfe4a
+  800: e1ab7ef7e9e194f1a9f72d9a45d1f1d19624c817624d6d2cc2890959454ff68f
 margins:
   recall_at_budget: 0.05     # setups within 5 points of the best count as ties; pick the faster one
 budgets:

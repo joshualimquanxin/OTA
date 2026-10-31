@@ -18,6 +18,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `variants.py` | Reads `configs/eval_models.yaml`: one variant name is the whole recipe (model, adapter, prompt style, budgets). Says in one sentence what is not built yet | Done |
 | `harness.py` | Answers an eval set with one variant and writes the run folder; it is the command the console's eval job runs | Done |
 | `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` (reading the filled sheets back) is not built yet | Done (`score` not yet) |
+| `retrieval.py` | E4: runs every search setup over the answer key at an equal token budget, scores recall, MRR and speed, and gives the table and the decision; it is also the command | Done |
 
 ## Draft the questions
 
@@ -125,6 +126,37 @@ It writes four files to `--out`:
 
 What to look for: a summary of those counts, then `Give the raters only their sheet; the key stays with the lead.` If no question was answered in the required form by both runs, the command says so in one sentence and writes nothing. The sheets start with a UTF-8 byte-order mark, so they open as they are in Excel (double-click) and in Google Sheets (File > Import), emoji badges included.
 
+## Run E4, the search experiment
+
+It runs on a laptop's CPU and needs no cluster. First copy `chunks_200.jsonl`, `chunks_400.jsonl` and `chunks_800.jsonl` from the Drive folder's `sources/processed` subfolder into `data/processed/`, then:
+
+```powershell
+python -m ota.eval.retrieval --config configs/eval_e4.yaml
+```
+
+What to look for: one `loading` and one finished line per setup, then a table of 13 rows and a sentence starting `E4: ... wins with Recall@budget`. The first run downloads the cross-encoder and bge-small, then took about 10 minutes on Joshua's laptop, nearly all of it the three re-rank rows. Run it again and finished setups are reused, so a stopped run carries on. The Hugging Face messages about symlinks and `HF_TOKEN` during the downloads are harmless. A line starting `Warning:` under the table is not: it means some questions were left out or can't be found, so read it before using the numbers.
+
+| Column | What it means |
+|---|---|
+| `recall_at_budget` | Share of questions where a kept piece overlaps the right passage. Every setup gets the same 1,200 Qwen3 tokens of pieces, so bigger pieces can't win just by being bigger |
+| `mrr` | How high the right piece ranks: 1 if it comes first, 0.5 if second, 0 if it isn't kept |
+| `retrieval_latency_ms`, `retrieval_latency_p95_ms` | Time per question, the mean and the slow end. The budget is a p95 of 2.0 s |
+| `retrieved_tokens` | How much of the budget each setup used. The 800-token rows use less, because a big piece that doesn't fit ends the list |
+
+`recall_at_budget` counts only the one passage the answer key names. A kept piece that says the same thing in another place or another manual counts as a miss, so read it as a floor for comparing setups, not as how often the search finds something useful.
+
+It writes one run folder per setup in `results/runs/` (`config.yaml`, `env.txt`, `outputs.jsonl`, `metrics.json`; there is no `traces.jsonl`, since nothing calls a tool) and the table and the decision to `results/e4_summary.md`. `outputs.jsonl` holds each question's top 20 pieces as ids, offsets and token counts, never their text.
+
+If the answer key changes, the saved searches can be scored again, in about a second and with no models:
+
+```powershell
+python -m ota.eval.retrieval --config configs/eval_e4.yaml --rescore
+```
+
+A question whose wording or country changed needs a new search, so `--rescore` leaves it out with a warning. Setups that no longer match any folder, or match two, stop it with a sentence saying which.
+
+The rule that picks the winner is in `configs/eval_e4.yaml`, and the choices behind it are project log rows 90 to 93. The whole-chapter row and the faithfulness check of the top two are a second phase (row 93).
+
 ## What a run folder must contain
 
 `results/runs/<YYYYMMDD>_<experiment>_<hash>/`:
@@ -157,5 +189,5 @@ Still missing:
 - `judge_check score`, and J (how well the judge agrees with people).
 - The real eval sets from the sheet (`build_sets` on the CSV exports).
 - The robustness set, and E3.
-- E4's retrieval scorer.
+- E4's second phase: the whole-chapter row and the faithfulness check.
 - The guardrail hooks for E7.

@@ -64,7 +64,7 @@ Mind this for E4's write-up: all-MiniLM reads only the first 256 word-pieces of 
 
 ## S4 and S5
 
-S4 (Sat 31 Oct) is in the shared sheet: paste the sentence from the source that answers each test question into the "answer sentence" column; Joshua's script finds its position in the cleaned text. S5 (Mon 2 Nov) is the E4 command Joshua posts in the group chat by Sat 31 Oct.
+S4 (Sat 31 Oct) is in the shared sheet: paste the sentence from the source that answers each test question into the "answer sentence" column; Joshua's script finds its position in the cleaned text. S5 (Mon 2 Nov) is the E4 command Joshua posts in the group chat on Sun 1 Nov; [the eval README](../eval/README.md#run-e4-the-search-experiment) says what it does and what to look for.
 
 ## Handing in
 

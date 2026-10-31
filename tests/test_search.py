@@ -74,6 +74,18 @@ def test_dense_search_returns_the_closest_pieces_in_the_shared_format(index):
     assert results[0]["scores"]["dense"] >= results[1]["scores"]["dense"]
 
 
+def test_the_models_load_on_the_device_they_are_given(monkeypatch):
+    import sentence_transformers
+
+    seen = []
+    monkeypatch.setattr(sentence_transformers, "SentenceTransformer", lambda name, device=None: seen.append(device))
+    monkeypatch.setattr(sentence_transformers, "CrossEncoder", lambda name, device=None: seen.append(device))
+    search.Embedder("any", device="cpu")
+    search.Reranker("any", device="cpu")
+    search.Embedder("any")
+    assert seen == ["cpu", "cpu", None]
+
+
 def test_without_a_country_only_pieces_that_apply_anywhere_are_searched(index):
     results = index.search("snake bite", k=10)
     assert {r["country"] for r in results} == {None}
