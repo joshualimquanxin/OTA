@@ -48,7 +48,7 @@ All four are implemented in `search.py`: dense meaning search, BM25 keyword sear
 | Method | Where | Test that shows it works |
 |---|---|---|
 | keywords (BM25) | `Index.bm25_scores` | `test_bm25_ranks_the_piece_with_the_exact_words_first` |
-| both merged (reciprocal rank fusion) | `Index.fused_ranks` | `test_hybrid_search_merges_both_rankings` |
+| both merged (reciprocal rank fusion) | `Index.fused_ranks` | `test_fusion_adds_one_over_60_plus_rank_and_breaks_ties_by_index` (formula and ties) and `test_hybrid_search_merges_both_rankings` (the search path) |
 | re-ranking with a cross-encoder | `Index.rerank_scores` | `test_reranking_scores_each_piece_against_the_question` |
 
 The tests are in [tests/test_search.py](../../../tests/test_search.py). Run them with:
@@ -58,7 +58,7 @@ pytest tests/test_search.py
 python -m ota.retrieval.search "snake bit my ankle" --country MY --method bm25   # try it on the real pieces
 ```
 
-`REAL_QUESTIONS` at the bottom of `tests/test_search.py` has five questions that each find the right section. Those tests use the real embedding model and pieces, so they skip until both are on the machine.
+`REAL_QUESTIONS` at the bottom of `tests/test_search.py` has five questions that each find the right section with both dense and hybrid search. Those tests use the real embedding model and pieces, so they skip until both are on the machine.
 
 Mind this for E4's write-up: all-MiniLM reads only the first 256 word-pieces of a piece and the cross-encoder the first 512, so with 400- and 800-token pieces they see the start of each piece only.
 

@@ -165,6 +165,11 @@ def test_hybrid_search_merges_both_rankings(index):
     assert [r["scores"]["rrf_rank"] for r in results] == [1, 2, 3]
 
 
+def test_fusion_adds_one_over_60_plus_rank_and_breaks_ties_by_index(index):
+    assert index.fused_ranks([0, 2, 1], [3, 4, 1]) == [1, 0, 3, 2, 4]
+    assert index.fused_ranks([0, 0, 1]) == [0, 1]
+
+
 def test_reranking_scores_each_piece_against_the_question():
     index = search.Index(CHUNKS, FakeEmbedder(), reranker=FakeReranker())
     results = index.search("snake bite keep still", k=2, method="rerank")
@@ -203,7 +208,8 @@ REAL_CHUNKS = REPO / "data" / "processed" / "chunks_400.jsonl"
 
 
 @pytest.mark.skipif(not (REAL_CHUNKS.exists() and minilm_cached()), reason="needs data/processed/chunks_400.jsonl and the model")
+@pytest.mark.parametrize("method", ["dense", "hybrid"])
 @pytest.mark.parametrize("question, country, section", REAL_QUESTIONS)
-def test_the_real_index_finds_the_right_piece(question, country, section):
-    results = search.search(question, k=3, country=country, chunks_file=REAL_CHUNKS)
+def test_the_real_index_finds_the_right_piece(question, country, section, method):
+    results = search.search(question, k=3, country=country, method=method, chunks_file=REAL_CHUNKS)
     assert any(r["section"].startswith(section) for r in results), [r["section"] for r in results]
