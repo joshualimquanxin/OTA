@@ -1,5 +1,7 @@
 """Shared test helpers: a small tokenizer and model shaped like Qwen3, built offline."""
+import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -64,6 +66,33 @@ def tiny_model_dir(tmp_path_factory, tiny_tokenizer):
     path = tmp_path_factory.mktemp("tiny-qwen3")
     model.save_pretrained(path)
     tiny_tokenizer.save_pretrained(path)
+    return path
+
+
+CUSTOM_CODE = """\
+from transformers import Qwen3Config, Qwen3ForCausalLM
+
+
+class CustomConfig(Qwen3Config):
+    model_type = "ota_custom_code"
+
+
+class CustomForCausalLM(Qwen3ForCausalLM):
+    config_class = CustomConfig
+"""
+
+
+@pytest.fixture(scope="session")
+def custom_code_model_dir(tmp_path_factory, tiny_model_dir):
+    """The tiny model as a repository that ships its own Python, as LFM3-1.7B does: transformers has no
+    such model type, so loading the model means running the folder's code."""
+    path = tmp_path_factory.mktemp("custom-code")
+    shutil.copytree(tiny_model_dir, path, dirs_exist_ok=True)
+    (path / "custom_model.py").write_text(CUSTOM_CODE, encoding="utf-8")
+    config = json.loads((path / "config.json").read_text(encoding="utf-8"))
+    config.update(model_type="ota_custom_code", auto_map={"AutoConfig": "custom_model.CustomConfig",
+                                                          "AutoModelForCausalLM": "custom_model.CustomForCausalLM"})
+    (path / "config.json").write_text(json.dumps(config), encoding="utf-8")
     return path
 
 

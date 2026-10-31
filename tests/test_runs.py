@@ -1,5 +1,6 @@
 """Run folders: naming, which run --resume auto continues, and the files that mark a run."""
 import json
+import re
 
 import pytest
 
@@ -205,3 +206,37 @@ def test_model_revision_is_the_commit_the_cache_holds(cache_model):
 def test_model_revision_is_unknown_for_a_local_folder_or_a_model_not_in_the_cache(cache_model, tmp_path):
     assert runs.model_revision(str(tmp_path)) == "unknown"
     assert runs.model_revision("Qwen/Qwen3-1.7B") == "unknown"
+
+
+def test_model_revision_of_reviewed_code_is_the_commit_a_job_loads_not_the_newest(cache_model, monkeypatch):
+    reviewed, newer = "a" * 40, "b" * 40
+    monkeypatch.setitem(runs.REVIEWED_CODE, "org/model", reviewed)
+    cache_model("org/model", reviewed, revision="pinned")
+    cache_model("org/model", newer)  # main has moved on since the review
+    assert runs.model_revision("org/model") == reviewed
+
+
+# --- which models may run their own Python as they load ---------------------------------------------
+
+
+def test_a_model_off_the_reviewed_list_never_runs_its_own_code():
+    assert runs.load_settings("Qwen/Qwen3-1.7B") == {"revision": None}
+    assert runs.load_settings("Qwen/Qwen3-1.7B", "some-commit") == {"revision": "some-commit"}
+
+
+def test_a_listed_model_loads_only_at_the_commit_that_was_reviewed(monkeypatch):
+    monkeypatch.setitem(runs.REVIEWED_CODE, "org/model", "a" * 40)
+    trusted = {"revision": "a" * 40, "trust_remote_code": True}
+    assert runs.load_settings("org/model") == trusted
+    assert runs.load_settings("org/model", "a" * 40) == trusted
+
+
+def test_a_listed_model_at_any_other_commit_is_not_trusted(monkeypatch):
+    monkeypatch.setitem(runs.REVIEWED_CODE, "org/model", "a" * 40)
+    assert runs.load_settings("org/model", "b" * 40) == {"revision": "b" * 40}
+
+
+def test_the_reviewed_list_names_full_commits_never_a_branch():
+    """A branch name would let new code in with the next download, which is what the list is there to stop."""
+    assert "LiquidAI/LFM3-1.7B" in runs.REVIEWED_CODE
+    assert all(re.fullmatch("[0-9a-f]{40}", commit) for commit in runs.REVIEWED_CODE.values())
