@@ -11,7 +11,7 @@ The library of trusted sources and the search that finds the right passage. Your
 | `extract.py` | PDF pages to clean text: ligatures, bullets, running headers and footers, page numbers | Done |
 | `sections.py` | Finds the sections ("Snakebites: First aid steps") from bookmarks, numbered headings or headings in capitals | Done |
 | `chunk.py` | Cuts every source into pieces of 200, 400 and 800 tokens and writes the cleaned text | Done (S2 is running it) |
-| `search.py` | `search(question, k, country)` over the pieces, four methods | Meaning search done; the three others are yours (S3) |
+| `search.py` | `search(question, k, country)` over the pieces, four methods | Done (S3) |
 
 ## S1: collect and log the sources (Mon 26 Oct)
 
@@ -43,22 +43,22 @@ Already done for the four sources that are in, 24 Oct: IFRC 2025 gives 690 piece
 
 ## S3: the four search methods (Thu 29 Oct)
 
-Meaning search is the finished example: `Index.dense_scores` in `search.py`. You write the other three, each a short method on `Index` whose docstring says how; they're straight from the Topic 8 slides:
+All four are implemented in `search.py`: dense meaning search, BM25 keyword search, hybrid search with reciprocal rank fusion, and cross-encoder re-ranking.
 
-| Method | Where | Test that shows it's done |
+| Method | Where | Test that shows it works |
 |---|---|---|
 | keywords (BM25) | `Index.bm25_scores` | `test_bm25_ranks_the_piece_with_the_exact_words_first` |
-| both merged (reciprocal rank fusion) | `Index.fused_ranks` | `test_hybrid_search_merges_both_rankings` |
+| both merged (reciprocal rank fusion) | `Index.fused_ranks` | `test_fusion_adds_one_over_60_plus_rank_and_breaks_ties_by_index` (formula and ties) and `test_hybrid_search_merges_both_rankings` (the search path) |
 | re-ranking with a cross-encoder | `Index.rerank_scores` | `test_reranking_scores_each_piece_against_the_question` |
 
-The tests are in [tests/test_search.py](../../../tests/test_search.py), marked `xfail` ("expected to fail"). When one passes, delete its `@pytest.mark.xfail` line. Run them with:
+The tests are in [tests/test_search.py](../../../tests/test_search.py). Run them with:
 
 ```powershell
 pytest tests/test_search.py
 python -m ota.retrieval.search "snake bit my ankle" --country MY --method bm25   # try it on the real pieces
 ```
 
-Then add your 5 test questions to `REAL_QUESTIONS` at the bottom of `tests/test_search.py` (one example is there): a question, the country, and the section the right piece is in.
+`REAL_QUESTIONS` at the bottom of `tests/test_search.py` has five questions that each find the right section with both dense and hybrid search. Those tests use the real embedding model and pieces, so they skip until both are on the machine.
 
 Mind this for E4's write-up: all-MiniLM reads only the first 256 word-pieces of a piece and the cross-encoder the first 512, so with 400- and 800-token pieces they see the start of each piece only.
 
