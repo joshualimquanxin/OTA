@@ -30,15 +30,10 @@ import argparse
 import functools
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 
 import numpy as np
-
-# transformers 5.x can segfault while materialising weights in worker threads on
-# Python 3.15; synchronous loading is reliable and only a little slower.
-os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
 
 DEFAULT_CHUNKS = Path("data/processed/chunks_400.jsonl")
 INDEX_DIR = Path("data/index")
@@ -116,6 +111,7 @@ class Index:
         self.embedder = embedder
         self.reranker = reranker
         self.embeddings = embeddings if embeddings is not None else embedder.encode([embedding_text(c) for c in chunks])
+        self._bm25 = None
 
     @classmethod
     def build(cls, chunks_file: str | Path, embedder, index_dir: str | Path | None = None, reranker=None) -> "Index":
