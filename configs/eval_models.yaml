@@ -12,17 +12,17 @@ defaults:
 variants:
   e1-b0: {experiment: e1, label: "B0 base + plain prompt", backend: hf, model: Qwen/Qwen3-1.7B, prompt: plain}
   e1-b1: {experiment: e1, label: "B1 base + tuned prompt + one worked example", backend: hf, model: Qwen/Qwen3-1.7B, prompt: tuned-fewshot}
-  e1-sft: {experiment: e1, label: "SFT-LoRA r=16", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
+  e1-sft: {experiment: e1, label: "SFT-LoRA r=16", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261030_e1-sft_3578b4, prompt: tuned}
   # The first SFT run (30 Oct, v1 data: heading-only pieces, no empty search, no figures rule), kept as a row so the
   # report can show what the v2 data fixes were worth. Run it only after v2 is frozen (docs/SFT_V2_CHANGES.md).
   e1-sft-v1: {experiment: e1, label: "SFT-LoRA r=16, v1 data", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261030_e1-sft_cb8bd5, prompt: tuned}
   e1-qwen3-4b: {experiment: e1, label: "Qwen3-4B-Instruct-2507, prompted only", backend: hf, model: Qwen/Qwen3-4B-Instruct-2507, prompt: tuned-fewshot}
   # The base-model comparison (project log row 81): the same v2 data and recipe on three other 1 to 2B bases, each run
-  # through its own chat template. The adapter folders are filled in when the 30 Oct runs finish.
-  e1-sft-qwen35-2b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
-  e1-sft-lfm3-1.7b: {experiment: e1, label: "SFT-LoRA r=16, LFM3-1.7B", backend: hf, model: LiquidAI/LFM3-1.7B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
-  e1-sft-granite4-1b: {experiment: e1, label: "SFT-LoRA r=16, Granite-4.0-1B", backend: hf, model: ibm-granite/granite-4.0-1b, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
-  e1-sft-qwen35-0.8b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-0.8B", backend: hf, model: Qwen/Qwen3.5-0.8B, adapter: models/adapters/TO_FILL_IN, prompt: tuned}
+  # through its own chat template. The Qwen3-1.7B run above is two epochs, these are three.
+  e1-sft-qwen35-2b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/20261030_e1-sft_184c1a, prompt: tuned}
+  e1-sft-lfm3-1.7b: {experiment: e1, label: "SFT-LoRA r=16, LFM3-1.7B", backend: hf, model: LiquidAI/LFM3-1.7B, adapter: models/adapters/20261031_e1-sft_44d266, prompt: tuned}
+  e1-sft-granite4-1b: {experiment: e1, label: "SFT-LoRA r=16, Granite-4.0-1B", backend: hf, model: ibm-granite/granite-4.0-1b, adapter: models/adapters/20261031_e1-sft_139fa6-2, prompt: tuned}
+  e1-sft-qwen35-0.8b: {experiment: e1, label: "SFT-LoRA r=16, Qwen3.5-0.8B", backend: hf, model: Qwen/Qwen3.5-0.8B, adapter: models/adapters/20261031_e1-sft_d232cc, prompt: tuned}
   # Laptop stand-ins for trying the loop: Ollama's qwen3:1.7b, under experiment dev so no e1 run folder is made.
   dev-b0: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, plain prompt", backend: ollama, model: qwen3:1.7b, prompt: plain}
   dev-b1: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, tuned prompt + example", backend: ollama, model: qwen3:1.7b, prompt: tuned-fewshot}
