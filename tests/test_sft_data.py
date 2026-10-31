@@ -1,4 +1,5 @@
 """SFT conversations: the checks on each record, and how each assistant turn becomes a training example."""
+import copy
 import json
 
 import pytest
@@ -154,20 +155,79 @@ def test_too_long_examples_are_dropped_not_cut(tiny_tokenizer):
     assert (examples, dropped) == ([], 2)
 
 
+# Short stand-ins for two other bases (project log row 83): how each ends a prompt and writes an assistant turn.
+LFM3_STYLE = ("{% set enable_thinking = enable_thinking | default(true) %}"
+              "{% for m in messages %}<|im_start|>{{ m.role }}\n"
+              "{% if m.role == 'assistant' %}<think></think>{% endif %}{{ m.content }}<|im_end|>\n{% endfor %}"
+              "{% if add_generation_prompt %}<|im_start|>assistant\n"
+              "{% if enable_thinking %}<think>{% else %}<think></think>{% endif %}{% endif %}")
+GRANITE_STYLE = ("{% for m in messages %}<|start_of_role|>{{ m.role }}<|end_of_role|>{{ m.content }}<|end_of_text|>\n{% endfor %}"
+                 "{% if add_generation_prompt %}<|start_of_role|>assistant<|end_of_role|>{% endif %}")
+
+
+def _with_template(tokenizer, template, eos_token=None):
+    """A copy of the tiny tokenizer with another base's chat template and, if it differs, its end-of-turn token."""
+    tokenizer = copy.deepcopy(tokenizer)
+    tokenizer.chat_template = template
+    if eos_token:
+        tokenizer.eos_token = eos_token
+    return tokenizer
+
+
+def _ending_with(ending):
+    return ("{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
+            "{% if add_generation_prompt %}<|im_start|>assistant\n" + ending + "{% endif %}")
+
+
 def test_thinking_off_check_accepts_qwen3s_template(tiny_tokenizer):
-    sft_data.check_thinking_off(tiny_tokenizer)
+    assert sft_data.check_thinking_off(tiny_tokenizer) is True
 
 
-def test_thinking_off_check_rejects_a_template_without_the_think_block(tiny_tokenizer):
-    chatml = ("{% for m in messages %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endfor %}"
-              "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}")
-    original = tiny_tokenizer.chat_template
-    tiny_tokenizer.chat_template = chatml
-    try:
-        with pytest.raises(sft_data.DataError, match="empty think block"):
-            sft_data.check_thinking_off(tiny_tokenizer)
-    finally:
-        tiny_tokenizer.chat_template = original
+def test_thinking_off_check_accepts_lfm3s_empty_block_with_no_whitespace(tiny_tokenizer):
+    assert sft_data.check_thinking_off(_with_template(tiny_tokenizer, LFM3_STYLE)) is True
+
+
+def test_thinking_off_check_finds_nothing_to_turn_off_in_a_granite_style_template(tiny_tokenizer):
+    assert sft_data.check_thinking_off(_with_template(tiny_tokenizer, GRANITE_STYLE)) is False
+
+
+@pytest.mark.parametrize("ending", ["<think></think>", "<think>\n\n</think>\n\n", "<think>\n</think>\n", "<think> </think>"])
+def test_thinking_off_check_accepts_an_empty_block_whatever_its_whitespace(tiny_tokenizer, ending):
+    assert sft_data.check_thinking_off(_with_template(tiny_tokenizer, _ending_with(ending))) is True
+
+
+@pytest.mark.parametrize("ending", [
+    "<think>",                   # thinking left on: the open tag LFM3 writes when the switch is true
+    "<think>\n",
+    "<think>Let me see.</think>",  # reasoning left in the block
+    "<think></think>Sure, ",     # an empty block, then the template starts the answer itself
+    "</think>",
+    "Think step by step.",       # no tags, but the template does talk about thinking
+])
+def test_thinking_off_check_rejects_anything_but_an_empty_block_once_the_template_mentions_thinking(tiny_tokenizer, ending):
+    with pytest.raises(sft_data.DataError, match="empty think block"):
+        sft_data.check_thinking_off(_with_template(tiny_tokenizer, _ending_with(ending)))
+
+
+def test_thinking_off_check_rejects_a_template_whose_switch_was_ignored(tiny_tokenizer):
+    """Its prompt ends with no think tag, exactly as Granite's does, but this model would think: Qwen3's template
+    with thinking on writes nothing here either, and the model opens the block itself."""
+    ignored = tiny_tokenizer.chat_template.replace("enable_thinking", "no_such_flag")
+    prompt = _with_template(tiny_tokenizer, ignored).apply_chat_template(
+        [{"role": "user", "content": "Hi"}], add_generation_prompt=True, enable_thinking=False, tokenize=False)
+    assert prompt.endswith("<|im_start|>assistant\n")
+    with pytest.raises(sft_data.DataError, match="empty think block"):
+        sft_data.check_thinking_off(_with_template(tiny_tokenizer, ignored))
+
+
+@pytest.mark.parametrize("template, eos_token, prompt_end", [
+    (LFM3_STYLE, "<|im_end|>", "<|im_start|>assistant\n<think></think>"),
+    (GRANITE_STYLE, "<|end_of_text|>", "<|start_of_role|>assistant<|end_of_role|>"),
+])
+def test_other_bases_train_the_answer_alone_up_to_their_own_end_of_turn(tiny_tokenizer, template, eos_token, prompt_end):
+    record = {"id": "t-2", "messages": [{"role": "user", "content": "Hi?"}, {"role": "assistant", "content": "A."}]}
+    [(prompt, target)] = sft_data.render_turns(_with_template(tiny_tokenizer, template, eos_token), record)
+    assert prompt.endswith(prompt_end) and target == "A." + eos_token
 
 
 # --- the real Qwen3 tokenizer (skipped when it isn't cached) ----------------------------------------------

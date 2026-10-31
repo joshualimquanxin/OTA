@@ -1,5 +1,5 @@
 """SFT conversations: read and check them, then turn each assistant turn into a
-training example with Qwen3's thinking turned off (owner: M).
+training example with the model's thinking turned off (owner: M).
 
 One conversation per line of a ``.jsonl`` file, in the usual Hugging Face chat form::
 
@@ -13,7 +13,8 @@ One conversation per line of a ``.jsonl`` file, in the usual Hugging Face chat f
 
 Each assistant turn becomes its own example. The prompt is the conversation before
 that turn, rendered by the chat template with ``enable_thinking=False``, so it ends
-with the same empty think block the model sees when it answers with thinking off.
+with the same empty think block the model sees when it answers with thinking off
+(a template with no thinking mode has no block to end with).
 The target is the turn itself, up to the end-of-turn token, and only the target
 counts towards the loss. Rendering a whole conversation in one go would not do:
 Qwen3's template drops the empty think block from earlier turns, so a tool-call
@@ -24,11 +25,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
 ROLES = {"system", "user", "assistant", "tool"}
 THINKING_OFF = "<think>\n\n</think>\n\n"  # what Qwen3's template puts before an answer with thinking off
+EMPTY_THINK_BLOCK = re.compile(r"<think>\s*</think>\s*\Z")  # the same in any template: LFM3 writes <think></think>
 
 
 class DataError(ValueError):
@@ -113,17 +116,24 @@ def read_conversations(path: str | os.PathLike[str]) -> list[dict]:
     return records
 
 
-def check_thinking_off(tokenizer: Any) -> None:
-    """Stop early unless the chat template ends a prompt with the empty think block
-    when ``enable_thinking=False``, as Qwen3's does."""
+def check_thinking_off(tokenizer: Any) -> bool:
+    """Stop early unless thinking is off with ``enable_thinking=False``. True when the
+    chat template ends a prompt with an empty think block, whatever its whitespace.
+    False when the template never mentions thinking, so there is nothing to turn off
+    (Granite-4.0-1B). That reads the template, not the prompt: a prompt with no think
+    tag is also what a model gets when the switch was ignored, and Qwen3's template
+    with thinking on writes no tag either, because the model opens the block itself."""
     prompt = tokenizer.apply_chat_template(
         [{"role": "user", "content": "Hi"}], add_generation_prompt=True, enable_thinking=False, tokenize=False
     )
-    if not prompt.endswith(THINKING_OFF):
-        raise DataError(
-            "This chat template doesn't end the prompt with an empty think block when enable_thinking=False, "
-            f"so it can't train a model with thinking off. The prompt ends with {prompt[-40:]!r}."
-        )
+    if EMPTY_THINK_BLOCK.search(prompt):
+        return True
+    if "think" not in (tokenizer.chat_template or "").lower():
+        return False
+    raise DataError(
+        "This chat template doesn't end the prompt with an empty think block when enable_thinking=False, "
+        f"so it can't train a model with thinking off. The prompt ends with {prompt[-40:]!r}."
+    )
 
 
 def render_turns(tokenizer: Any, record: dict) -> list[tuple[str, str]]:

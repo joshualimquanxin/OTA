@@ -1,8 +1,10 @@
 # The base-model comparison (project log row 81): configs/train_lora_r16.yaml's recipe on LFM3-1.7B (Liquid AI,
 # 23 Oct 2026, LFM Open License 1.0; 1.7B parameters; a hybrid architecture made for agents on phones, about 1 GB
-# at 4-bit). Its chat template writes tool calls exactly as Qwen3's does, so the data, the render and the
-# assistant loop need no change. Everything but base_model and variant is the same as the Qwen3-1.7B config,
-# and a test keeps it so. Submitted from the console as "SFT training (LoRA)" on any 48 GB card.
+# at 4-bit). Its chat template writes each tool call as XML inside the <tool_call> tags, which the assistant loop
+# reads, and the data needs no change because each base's template renders it (project log row 85). It loads with
+# the Python in its repository, at the commit in runs.REVIEWED_CODE (row 84). Everything but base_model and variant
+# is the same as the Qwen3-1.7B config, and a test keeps it so. Submitted from the console as "SFT training (LoRA)"
+# on any 48 GB card.
 experiment: e1-sft
 variant: "SFT-LoRA r=16, LFM3-1.7B"
 seed: 42

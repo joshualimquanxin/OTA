@@ -64,6 +64,24 @@ def test_a_bad_name_and_an_unknown_variant_are_explained(tmp_path):
         load_variant("bad name!", write_config(tmp_path, {"bad name!": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}}, "b.yaml"))
 
 
+def test_an_ollama_row_renders_with_the_tokenizer_it_names(tmp_path, tiny_model_dir):
+    """Each base was trained through its own chat template, so its laptop row needs that template (project log row 85)."""
+    row = {"experiment": "t", "label": "t", "backend": "ollama", "model": "ota-granite4:q4", "prompt": "tuned",
+           "tokenizer": str(tiny_model_dir)}
+    backend = make_backend(load_variant("t", write_config(tmp_path, {"t": row})))
+    assert backend.tokenizer_name == str(tiny_model_dir) and backend.tokenizer.eos_token == "<|im_end|>"
+
+
+def test_a_row_that_names_no_tokenizer_has_none():
+    assert load_variant("dev-b1").tokenizer is None
+
+
+def test_a_tokenizer_on_a_row_that_would_ignore_it_is_refused(tmp_path):
+    row = {"experiment": "t", "label": "t", "backend": "hf", "model": "m", "prompt": "tuned", "tokenizer": "other/model"}
+    with pytest.raises(VariantError, match="only an ollama row"):
+        load_variant("t", write_config(tmp_path, {"t": row}))
+
+
 def test_make_backend_builds_the_fake_without_touching_a_model(tmp_path):
     v = load_variant("t", write_config(tmp_path, {"t": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}}))
     assert isinstance(make_backend(v), FakeBackend)

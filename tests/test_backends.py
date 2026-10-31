@@ -1,3 +1,4 @@
+import copy
 import shutil
 
 import httpx
@@ -5,15 +6,23 @@ import ollama
 import pytest
 from transformers import AutoTokenizer
 
+from ota import runs
 from ota.agent import prompt
 from ota.agent.backends import (OLLAMA_TOKENIZER, BackendError, FakeBackend, HFBackend, OllamaBackend, Turn, parse_tool_calls,
                                 render)
 from ota.eval import checks
+from ota.tools import registry
 from ota.training import sft_data
 
 ONE_CALL = '<tool_call>\n{"name": "search_manuals", "arguments": {"query": "burn", "k": 3, "country": "MY"}}\n</tool_call>'
 TWO_CALLS = ('<tool_call>\n{"name": "emergency_contacts", "arguments": {"country_code": "MY"}}\n</tool_call>\n'
              '<tool_call>\n{"name": "search_manuals", "arguments": {"query": "scald"}}\n</tool_call>')
+
+
+def xml_call(name, **parameters):
+    """A call as the chat templates of Qwen3.5 and LFM3 write it (project log row 85)."""
+    written = "".join(f"<parameter={key}>\n{value}\n</parameter>\n" for key, value in parameters.items())
+    return f"<tool_call>\n<function={name}>\n{written}</function>\n</tool_call>"
 
 
 def test_one_call_is_read_and_leaves_no_text():
@@ -48,6 +57,71 @@ def test_a_block_with_no_readable_name_has_none():
 
 def test_a_cut_off_block_is_one_broken_call_and_the_text_before_it_survives():
     text, [call] = parse_tool_calls('I will check.\n<tool_call>\n{"name": "daylight", "arguments": {"lat": 28')
+    assert text == "I will check." and call.name == "daylight" and call.error == "the tool call was cut off"
+
+
+def test_an_xml_call_is_read_with_the_types_the_tool_table_gives():
+    written = ("<tool_call>\n<function=search_manuals>\n<parameter=query>\nburn\n</parameter>\n<parameter=k>\n3\n</parameter>\n"
+               "<parameter=country>\nMY\n</parameter>\n</function>\n</tool_call>")
+    text, calls = parse_tool_calls(written)
+    assert text == "" and [(c.name, c.arguments, c.error) for c in calls] == \
+        [("search_manuals", {"query": "burn", "k": 3, "country": "MY"}, None)]
+
+
+def test_two_xml_calls_keep_their_order_and_the_text_around_them_is_separated():
+    text, calls = parse_tool_calls("Let me look that up.\n" + xml_call("emergency_contacts", country_code="MY") + "\n\n"
+                                   + xml_call("search_manuals", query="scald"))
+    assert text == "Let me look that up." and [c.name for c in calls] == ["emergency_contacts", "search_manuals"]
+
+
+def test_xml_numbers_and_lists_pass_the_tools_own_checks():
+    """XML writes every value as text; the registry checks exact types, so "4" for people would be refused."""
+    _, [water] = parse_tool_calls(xml_call("water_plan", hours=3.5, temp_c=30, exertion="high", people=4))
+    assert water.arguments == {"hours": 3.5, "temp_c": 30, "exertion": "high", "people": 4}
+    assert isinstance(water.arguments["people"], int) and registry.check_arguments("water_plan", water.arguments) is None
+    _, [report] = parse_tool_calls(xml_call("casualty_report", treatment_given='["pressure", "a splint"]'))
+    assert report.arguments == {"treatment_given": ["pressure", "a splint"]}
+
+
+def test_xml_text_that_looks_like_a_number_stays_text():
+    _, [call] = parse_tool_calls(xml_call("search_manuals", query="112"))
+    assert call.arguments == {"query": "112"}
+
+
+def test_xml_text_keeps_its_own_lines():
+    _, [call] = parse_tool_calls(xml_call("search_manuals", query="first line\nsecond line"))
+    assert call.arguments == {"query": "first line\nsecond line"}
+
+
+def test_an_xml_value_of_the_wrong_kind_is_left_for_the_tool_to_refuse():
+    _, [call] = parse_tool_calls(xml_call("heat_index", temp_c="hot", rh=80))
+    assert call.error is None and call.arguments == {"temp_c": "hot", "rh": 80}
+    assert "temp_c" in registry.check_arguments("heat_index", call.arguments)
+
+
+def test_an_xml_call_to_a_tool_we_do_not_have_keeps_its_values_as_text():
+    _, [call] = parse_tool_calls(xml_call("get_weather", days=3))
+    assert (call.name, call.arguments, call.error) == ("get_weather", {"days": "3"}, None)
+
+
+def test_an_xml_call_with_no_parameters_has_empty_arguments():
+    _, [call] = parse_tool_calls("<tool_call>\n<function=search_manuals>\n</function>\n</tool_call>")
+    assert (call.name, call.arguments, call.error) == ("search_manuals", {}, None)
+
+
+@pytest.mark.parametrize("written, name", [
+    ("<tool_call>\n<function=heat_index>\n<parameter=rh>\n80\n</parameter>\n</tool_call>", "heat_index"),  # no </function>
+    ("<tool_call>\n<function=heat_index>\n<parameter=rh>\n80\n</function>\n</tool_call>", "heat_index"),  # no </parameter>
+    ("<tool_call>\n<function=heat_index>\nhot and humid\n</function>\n</tool_call>", "heat_index"),  # text, no parameters
+    ("<tool_call>\n<function=heat_index>\n<parameter=rh>\n80\n</parameter>\nand hot\n</function>\n</tool_call>", "heat_index"),
+])
+def test_a_broken_xml_call_keeps_its_name_and_is_never_run(written, name):
+    _, [call] = parse_tool_calls(written)
+    assert (call.name, call.arguments) == (name, None) and call.error and call.raw.startswith("<function=")
+
+
+def test_a_cut_off_xml_block_names_its_function_and_the_text_before_it_survives():
+    text, [call] = parse_tool_calls("I will check.\n<tool_call>\n<function=daylight>\n<parameter=lat>\n28")
     assert text == "I will check." and call.name == "daylight" and call.error == "the tool call was cut off"
 
 
@@ -102,6 +176,14 @@ def test_the_thinking_switch_is_left_out_when_the_template_has_none(tiny_model_d
     assert backend.thinking_switch is False and not backend.render([{"role": "user", "content": "U"}]).endswith(sft_data.THINKING_OFF)
 
 
+def test_a_model_that_ships_code_is_refused_until_it_is_on_the_reviewed_list(custom_code_model_dir, monkeypatch):
+    with pytest.raises(ValueError, match="trust_remote_code"):
+        HFBackend(str(custom_code_model_dir), max_new_tokens=4, device="cpu")
+    monkeypatch.setitem(runs.REVIEWED_CODE, str(custom_code_model_dir), "main")
+    backend = HFBackend(str(custom_code_model_dir), max_new_tokens=4, device="cpu")
+    assert type(backend.model).__name__ == "CustomForCausalLM"
+
+
 def test_a_model_that_is_not_cached_says_how_to_download_it(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(BackendError, match="Download a Hugging Face model"):
@@ -154,6 +236,21 @@ def test_the_reply_gives_the_calls_the_timings_and_the_truncation_flag(tiny_toke
     assert (turn.prompt_tokens, turn.completion_tokens, turn.ttft_s, turn.gen_s, turn.truncated) == (3000, 200, 2.0, 10.0, False)
     full = OllamaBackend("qwen3:1.7b", client=FakeOllama(prompt_eval_count=8192), tokenizer=tiny_tokenizer).complete(USER)
     assert full.truncated is True
+
+
+def test_ollama_stops_at_the_end_of_turn_of_the_tokenizer_it_renders_with(tiny_tokenizer):
+    """Granite's turns end in <|end_of_text|>, not Qwen3's <|im_end|>."""
+    granite_style = copy.deepcopy(tiny_tokenizer)
+    granite_style.eos_token = "<|end_of_text|>"
+    fake = FakeOllama(response="Rest and drink water.<|end_of_text|>\n")
+    turn = OllamaBackend("ota-granite4:q4", client=fake, tokenizer=granite_style).complete(USER)
+    assert fake.requests[0]["options"]["stop"] == ["<|end_of_text|>"] and turn.raw_text == "Rest and drink water."
+
+
+def test_ollama_reads_the_xml_calls_of_a_model_that_writes_them(tiny_tokenizer):
+    fake = FakeOllama(response=xml_call("search_manuals", query="burn", k=3))
+    turn = OllamaBackend("ota-qwen35:q4", client=fake, tokenizer=tiny_tokenizer).complete(USER)
+    assert [(c.name, c.arguments) for c in turn.tool_calls] == [("search_manuals", {"query": "burn", "k": 3})]
 
 
 def test_ollama_down_and_a_missing_model_are_explained(tiny_tokenizer):

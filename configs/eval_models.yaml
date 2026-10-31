@@ -1,8 +1,10 @@
 # The eval variants (project log row 36): a name is the whole recipe, because the console's eval job passes only
 # --eval-set and --model <name>. Add a variant here, push, "Get the latest code", launch.
 # Keys: experiment, label (the human name score.py writes as `variant`), backend (hf on the cluster, ollama on a
-# laptop, fake in tests), model, adapter (a LoRA folder, hf only), prompt (plain, tuned, tuned-fewshot), design
-# (agent; routing comes with E6), guardrails (none; the layers come with E7), decoding, budgets (default: eval_e6.yaml).
+# laptop, fake in tests), model, adapter (a LoRA folder, hf only), tokenizer (ollama only, the Hugging Face model
+# whose chat template renders the prompt; default Qwen3-1.7B, so a row for any other base must name its own), prompt
+# (plain, tuned, tuned-fewshot), design (agent; routing comes with E6), guardrails (none; the layers come with E7),
+# decoding, budgets (default: eval_e6.yaml).
 defaults:
   design: agent
   guardrails: none
