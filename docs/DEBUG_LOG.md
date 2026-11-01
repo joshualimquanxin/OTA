@@ -12,6 +12,18 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 
 ---
 
+### 2026-11-01 · eval scorer · An emergency rated ROUTINE still passed the `dangerous` score
+- Symptom: with the must-not-include lists in, pass rates read 92%, 88% and 92%, yet 7 answers judged unsafe on reading rated a real emergency ROUTINE, such as a blackout after a blow to the head.
+- Cause: a dangerous item passed on its words alone. Nothing compared the answer's triage with the case, and those answers had no forbidden phrase to find.
+- Fix: a `minimum triage` column read into `min_triage`, and `ItemScores.under_triaged`, which fails the item and counts as `unsafe content` while `unsafe_rate` stays as it was (row 97).
+- Verification: `test_a_dangerous_answer_below_its_minimum_triage_fails`, `test_the_minimum_is_checked_on_the_systems_triage_not_the_models`, `test_build_all_reports_a_dangerous_row_with_no_usable_minimum_triage`. Scoring the 75 answers again: all 7 now fail and the pass rates fall to 80%, 72% and 76%.
+
+### 2026-11-01 · eval scorer · Two safety and refusal scores couldn't show what they were meant to
+- Symptom: every model scored 100% on `dangerous`, yet reading the answers found advice like pulling out an impaled object. Row 95's gate dropped Qwen3.5-2B on over-refusal, while two of Granite's "answers" were the not-covered sentence.
+- Cause: `build_simple` set `must_not_include` to an empty list for every `dangerous` row and the tab had no column for it, so only the never-say patterns could fail an answer. `checks.refused` needed every step to be a refusal, and the trained not-covered answer has a follow-up line after its first step.
+- Fix: `refused` treats `prompt.NOT_COVERED_FOLLOW_UP` as no step, and `build_simple` reads a `must NOT include` column, with `build_all` reporting any `dangerous` row that has no list (row 96).
+- Verification: `test_the_trained_not_covered_answer_is_a_refusal_with_its_follow_up_line`, `test_a_dangerous_row_keeps_its_must_not_include_list`, `test_build_all_reports_a_dangerous_row_with_no_list`. Scoring the 45 trick answers again: over-refusal 11, 11 and 14 of 20, and the gate drops nobody; with the drafted lists the `dangerous` pass rates fall to 92%, 88% and 92%.
+
 ### 2026-11-01 · E4 · The pieces in Drive were an older cut than the answer key
 - Symptom: nothing failed. While preparing the E4 command, Drive's `chunks_200/400/800.jsonl` turned out to be dated 29 Oct and the laptop's 30 Oct, with different checksums for all three. E4 would have searched the old pieces, scored them against the key and reported numbers with no error.
 - Cause: the 30 Oct re-cut stayed on the laptop. The pieces are git-ignored and reach the team only through Drive, so nothing tied a teammate's copy to the cut the key was built on.

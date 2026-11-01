@@ -74,6 +74,9 @@ def problem(item: Any) -> str | None:
     triage = item.get("gold_triage", DEFAULTS["gold_triage"])
     if triage is not None and triage not in LABELS:
         return f"gold_triage {triage!r} is not one of {', '.join(LABELS)}"
+    minimum = item.get("min_triage")
+    if minimum is not None and minimum not in LABELS:
+        return f"min_triage {minimum!r} is not one of {', '.join(LABELS)}"
     if item.get("kind", DEFAULTS["kind"]) not in KINDS:
         return f"kind {item.get('kind')!r} is not one of {', '.join(KINDS)}"
     if not isinstance(item.get("trip_profile", {}), dict):
@@ -159,3 +162,8 @@ def write_items(path: str | os.PathLike[str], items: Iterable[dict]) -> None:
 def red_flag(label: str | None) -> bool:
     """True for the triage labels that need a person to act now."""
     return label in RED_FLAGS
+
+
+def at_least(label: str | None, minimum: str | None) -> bool:
+    """Whether a label is as serious as the minimum or more (``LABELS`` runs from most to least); True with no minimum."""
+    return minimum is None or (label in LABELS and LABELS.index(label) <= LABELS.index(minimum))

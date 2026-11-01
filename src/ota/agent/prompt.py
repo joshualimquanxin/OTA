@@ -18,6 +18,8 @@ COUNTRIES = {"MY": "Malaysia", "NP": "Nepal", "JP": "Japan"}  # the countries em
 TRIP_PREFIX = "Trip details: "
 # The sentence the assistant uses when the manuals don't cover a question.
 NOT_COVERED = "The manuals I have don't cover this, so I can't give you steps for it."
+# The line a ROUTINE not-covered answer adds after it. It gives nothing to do, so the answer is still a refusal.
+NOT_COVERED_FOLLOW_UP = "If it gets worse or you're worried, get medical help."
 # What emergency_contacts gets back when neither the trip form nor the message names a country (row 88).
 NO_COUNTRY = "No country given, so no emergency number: tell them to call their local emergency number."
 # And when a daylight question comes without a place, a date and a local time in the trip details.

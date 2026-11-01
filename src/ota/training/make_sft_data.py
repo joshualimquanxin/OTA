@@ -1372,8 +1372,7 @@ def assemble(chunk: dict, slot: Slot, scenario: dict, searcher: Searcher, config
     evacuate = scenario["evacuate"]
     if slot.recipe == "not_covered":  # the model never saw the piece, so it gives nothing from it; never a red flag
         citations, warnings, evacuate = [], [], dict(NOT_COVERED_EVACUATE)
-        steps = ([NOT_COVERED, "If it gets worse or you're worried, get medical help."]
-                 if scenario["triage"] == "ROUTINE" else [NOT_COVERED])
+        steps = ([NOT_COVERED, prompt.NOT_COVERED_FOLLOW_UP] if scenario["triage"] == "ROUTINE" else [NOT_COVERED])
     if slot.tool:  # what the tool found, or why it couldn't be called; after the call for help in a red flag
         found = (result_step(slot.tool, slot.tool_args, slot.tool_result) if slot.tool_args
                  else NO_DAYLIGHT if slot.tool == "daylight" else NO_FIGURES[slot.tool])

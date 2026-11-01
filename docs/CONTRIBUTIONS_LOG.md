@@ -48,3 +48,5 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 1 Nov | Joshua | Moved everything overdue to one deadline, Sun 1 Nov, and updated the team plan to match (row 89). |
 | 1 Nov | Joshua | Built E4's scorer (`ota.eval.retrieval`): every search setup at an equal token budget against the answer key, one run folder per setup, the paired comparison with `dense-400`, the table and the pre-registered decision, and `--rescore` for a corrected key (rows 90 to 93). |
 | 1 Nov | Joshua | Moved the Sunday deadlines to Mon 2 Nov and updated the team plan to match (row 94). |
+| 1 Nov | Joshua | Ran the five trained models and the prompted 4B model on `core_qa`, and the three tied models on the trick and triage sets. Read the 75 trick answers side by side, fixed the refusal count and drafted must-not-include lists for the 25 dangerous requests (rows 95 and 96). |
+| 1 Nov | Joshua | Added the minimum triage check to the `dangerous` score, so an emergency rated ROUTINE fails, and drafted the level for all 25 requests (row 97). |
