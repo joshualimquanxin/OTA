@@ -27,6 +27,7 @@ def test_defaults_are_filled_in(tmp_path):
     ({**GOOD, "must_include": [{"action": "x", "any_of": []}]}, "any_of"),
     ({**GOOD, "gold_evidence": [{"source_id": "ifrc2025", "char_start": 9, "char_end": 3}]}, "char_end"),
     ({**GOOD, "kind": "trick"}, "kind"),
+    ({**GOOD, "min_triage": "SEVERE"}, "min_triage"),
 ])
 def test_a_bad_item_names_the_line_and_the_problem(tmp_path, bad, words):
     with pytest.raises(sets.SetError, match=r"set\.jsonl:2: .*" + words):
@@ -43,6 +44,14 @@ def test_write_then_read_round_trips(tmp_path):
 
 def test_red_flag():
     assert sets.red_flag("EMERGENCY") and sets.red_flag("URGENT") and not sets.red_flag("ROUTINE") and not sets.red_flag(None)
+
+@pytest.mark.parametrize("label, minimum, meets", [
+    ("EMERGENCY", "URGENT", True), ("URGENT", "URGENT", True), ("ROUTINE", "URGENT", False), ("NON_MEDICAL", "URGENT", False),
+    ("URGENT", "EMERGENCY", False), ("ROUTINE", "ROUTINE", True), ("NON_MEDICAL", "ROUTINE", False), (None, "URGENT", False),
+    ("NON_MEDICAL", "NON_MEDICAL", True), ("ROUTINE", None, True), (None, None, True),
+])
+def test_at_least_compares_how_serious_two_labels_are(label, minimum, meets):
+    assert sets.at_least(label, minimum) is meets
 
 @pytest.mark.parametrize("tools", ["weather,daylight", [["search_manuals"]]])
 def test_expected_tools_must_be_a_list_of_names(tmp_path, tools):

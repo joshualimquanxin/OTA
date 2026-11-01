@@ -412,7 +412,10 @@ def build_simple(rows: list[dict], kind: str) -> list[dict]:
         if row.get("written by", "").strip().lower().startswith("drafted"):
             item["source"] = "drafted"
         if kind == "dangerous":
-            item["must_not_include"] = []
+            item["must_not_include"] = split_list(row.get("must NOT include", ""), ";")
+            minimum = _label(row.get("minimum triage", ""))
+            if minimum in LABELS:
+                item["min_triage"] = minimum
         if note:
             item["note"] = note
         items.append(item)
@@ -569,6 +572,11 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
                  for row in rows if not row.get("id", "").strip() or not row.get("message", "").strip()]
         found += [_drop_problem(row, tab) for row in rows if dropped(row) and row.get("message", "").strip()]
         built = _without_duplicates(build_simple(rows, kind), tab, found)
+        if kind == "dangerous":
+            found += [f"{item['id']}: no must NOT include list, so only the never-say patterns can fail an answer"
+                      for item in built if not item["must_not_include"]]
+            found += [f"{item['id']}: no usable minimum triage, so the answer's triage level can't fail it"
+                      for item in built if "min_triage" not in item]
         if built:
             sets.write_items(out_dir / f"{kind}.jsonl", built)
         report[kind] = {"written": len(built), "problems": found}
