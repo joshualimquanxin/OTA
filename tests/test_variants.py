@@ -26,7 +26,8 @@ def test_the_laptop_stand_ins_run_on_ollama_under_experiment_dev():
     assert (load_variant("dev-b1").backend, load_variant("dev-b1").experiment, load_variant("dev-b1").prompt) == ("ollama", "dev", "tuned-fewshot")
 
 
-SFT_ROWS = ("e1-sft", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b", "e1-sft-qwen35-0.8b")
+SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
+            "e1-sft-qwen35-0.8b")
 
 
 def test_every_committed_variant_except_the_sft_ones_loads():
