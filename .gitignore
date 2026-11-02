@@ -32,8 +32,6 @@ models/**/*.gguf
 models/**/*.safetensors
 models/**/*.bin
 models/adapters/
-results/runs/**/checkpoints/
-results/runs/**/checkpoint-*/
 *.gguf
 *.safetensors
 
@@ -69,3 +67,8 @@ data/draft_cache/
 # saved replies; the flags and the sample it draws are committed in data/eval/check_plan.json
 data/eval/screen/
 data/screen_cache/
+
+# run folders: their answers and traces quote the manuals, so they stay in the laptop's console backup;
+# the results that matter are written up in results/*.md and the report
+results/runs/*
+!results/runs/.gitkeep
