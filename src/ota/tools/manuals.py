@@ -22,11 +22,13 @@ def search_pieces(chunks_file: str | Path | None, query: str, k: int = 3, countr
     Runs ``ota.retrieval.search.search`` and shows the model the pieces the way the training data does
     (``prompt.search_view``): chunk_id, title, section and text, without scores or offsets. Nothing at all
     when the closest piece scores under ``MIN_SCORE``; a result without scores (a fake in the tests) isn't gated.
+    The closest piece can be a clinical one that ranked below the top k, so ``best_dense`` is read first (row 100).
     """
     from ota.retrieval import search as retrieval  # loads the embedding model on first use
 
     results = retrieval.search(query, k, country, chunks_file=chunks_file or retrieval.DEFAULT_CHUNKS)
-    best = results[0].get("scores", {}).get("dense") if results else None
+    scores = results[0].get("scores", {}) if results else {}
+    best = scores.get("best_dense", scores.get("dense"))
     if best is not None and best < MIN_SCORE:
         return []
     return prompt.search_view(results)

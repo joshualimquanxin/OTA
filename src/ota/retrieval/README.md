@@ -11,7 +11,7 @@ The library of trusted sources and the search that finds the right passage. Your
 | `extract.py` | PDF pages to clean text: ligatures, bullets, running headers and footers, page numbers | Done |
 | `sections.py` | Finds the sections ("Snakebites: First aid steps") from bookmarks, numbered headings or headings in capitals | Done |
 | `chunk.py` | Cuts every source into pieces of 200, 400 and 800 tokens and writes the cleaned text | Done (S2 is running it) |
-| `search.py` | `search(question, k, country)` over the pieces, four methods | Done (S3) |
+| `search.py` | `search(question, k, country)` over the pieces: the four methods E4 compares, plus `steps`, the dense search the assistant uses (project log row 100) | Done (S3) |
 
 ## S1: collect and log the sources (Mon 26 Oct)
 

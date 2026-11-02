@@ -8,6 +8,11 @@ Four ways to search, all from the Topic 8 slides, chosen with ``method``:
 - ``hybrid``: both merged with reciprocal rank fusion (``Index.fused_ranks``).
 - ``rerank``: the hybrid results re-scored by a cross-encoder (``Index.rerank_scores``).
 
+E4 compares those four. The assistant uses a fifth, ``steps`` (project log row 100): dense search
+that ranks clinical guidelines a little lower and adds the first "First aid steps" piece of the
+topic it landed on, because at most 9 of 379 pieces found on ``core_qa`` were steps, so the model
+was writing them from memory.
+
 The embeddings of a pieces file are saved in ``data/index/`` and rebuilt when the pieces or
 the model change, so a search starts in a second once the index exists. With ``country``
 given, the pieces that apply anywhere plus that country's own are searched; without it,
@@ -30,6 +35,7 @@ import argparse
 import functools
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -38,10 +44,17 @@ import numpy as np
 DEFAULT_CHUNKS = Path("data/processed/chunks_400.jsonl")
 INDEX_DIR = Path("data/index")
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+MAX_WORD_PIECES = 256  # where all-MiniLM stops reading
 RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-METHODS = ("bm25", "dense", "hybrid", "rerank")
+METHODS = ("bm25", "dense", "hybrid", "rerank", "steps")
+ASSISTANT_METHOD = "steps"  # the one search_manuals uses; a run records it (config.yaml, search_method)
 RRF_K = 60  # the constant in reciprocal rank fusion, 1 / (RRF_K + rank)
 RERANK_CANDIDATES = 20  # how many hybrid results the cross-encoder re-scores
+# The steps search, chosen on the SFT questions and fixed before it ran on the test questions (row 100).
+CLINICAL_SOURCES = ("wms_", "who_", "my_snakebite", "np_snakebite")  # guidelines written for clinicians
+CLINICAL_PENALTY = 0.08  # taken off a clinical piece's dense score when ranking
+STEPS_SOURCE = "ifrc2025"  # the only source with a steps section per topic
+STEPS_SECTION = "First aid steps"
 PIECE_KEYS = ("chunk_id", "source_id", "title", "section", "char_start", "char_end", "country", "text")
 EMBEDDED = "section and text"  # what each vector is made from; a saved index made another way is rebuilt
 
@@ -66,6 +79,33 @@ class Embedder:
                                  convert_to_numpy=True).astype(np.float32)
 
 
+class PlainEmbedder:
+    """The same vectors as ``Embedder`` from plain transformers, for the phone: scikit-learn won't build in
+    Termux, and sentence-transformers needs it (project log row 102). Mean of the word-pieces, cut at 256 as
+    the model's own settings say, then unit length. Eager attention on one thread, because PyTorch 2.15 in
+    Termux gave a different vector each run with the default attention on 8 threads. Used with
+    OTA_EMBEDDER=plain; the name stays the model's, so the laptop's saved index is found."""
+
+    def __init__(self, name: str = EMBEDDING_MODEL):
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+
+        torch.set_num_threads(1)
+        self.torch = torch
+        self.name = name
+        self.tokenizer = AutoTokenizer.from_pretrained(name)
+        self.model = AutoModel.from_pretrained(name, attn_implementation="eager").eval()
+
+    def encode(self, texts: list[str]) -> np.ndarray:
+        batch = self.tokenizer(list(texts), return_tensors="pt", truncation=True, max_length=MAX_WORD_PIECES,
+                               padding=True)
+        with self.torch.no_grad():
+            words = self.model(**batch).last_hidden_state
+        mask = batch["attention_mask"].unsqueeze(-1)
+        vectors = self.torch.nn.functional.normalize((words * mask).sum(1) / mask.sum(1))
+        return vectors.numpy().astype(np.float32)
+
+
 class Reranker:
     """A cross-encoder: scores (question, text) pairs, higher is more relevant."""
 
@@ -79,8 +119,8 @@ class Reranker:
         return [float(s) for s in self.model.predict(list(pairs), show_progress_bar=False)]
 
 
-def load_embedder(name: str = EMBEDDING_MODEL) -> Embedder:
-    return Embedder(name)
+def load_embedder(name: str = EMBEDDING_MODEL) -> Embedder | PlainEmbedder:
+    return PlainEmbedder(name) if os.environ.get("OTA_EMBEDDER") == "plain" else Embedder(name)
 
 
 def load_reranker(name: str = RERANK_MODEL) -> Reranker:
@@ -103,6 +143,12 @@ def _tokens(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", text.lower())
 
 
+def topic(piece: dict) -> tuple[str, str] | None:
+    """The source and topic of a piece whose heading reads "Topic: part", or None."""
+    name, colon, _ = piece["section"].partition(":")
+    return (piece["source_id"], name.strip()) if colon else None
+
+
 class Index:
     """The pieces of one chunks file with their embeddings, and the search over them."""
 
@@ -112,6 +158,11 @@ class Index:
         self.reranker = reranker
         self.embeddings = embeddings if embeddings is not None else embedder.encode([embedding_text(c) for c in chunks])
         self._bm25 = None
+        self._clinical = np.array([c["source_id"].startswith(CLINICAL_SOURCES) for c in chunks], dtype=np.float32)
+        self._first_steps: dict[tuple[str, str], int] = {}
+        for i, c in enumerate(chunks):
+            if c["source_id"] == STEPS_SOURCE and c["section"].endswith(f": {STEPS_SECTION}"):
+                self._first_steps.setdefault(topic(c), i)
 
     @classmethod
     def build(cls, chunks_file: str | Path, embedder, index_dir: str | Path | None = None, reranker=None) -> "Index":
@@ -201,6 +252,8 @@ class Index:
         if method == "dense":
             scores = self.dense_scores(question)
             return [self._result(i, dense=scores[i]) for i in sorted(allowed, key=lambda i: -scores[i])[:k]]
+        if method == "steps":
+            return self._steps_search(question, k, allowed)
         if method == "bm25":
             scores = self.bm25_scores(question)
             return [self._result(i, bm25=scores[i]) for i in sorted(allowed, key=lambda i: -scores[i])[:k]]
@@ -214,6 +267,21 @@ class Index:
         for result, score in zip(top, self.rerank_scores(question, top)):
             result["scores"]["rerank"] = round(float(score), 4)
         return sorted(top, key=lambda r: -r["scores"]["rerank"])[:k]
+
+    def _steps_search(self, question: str, k: int, allowed: list[int]) -> list[dict]:
+        """The top ``k`` with clinical pieces ranked lower, plus one steps piece: the first topic among them
+        with steps not already shown gives its first. ``dense`` stays the true score, and ``best_dense`` is
+        the closest allowed piece's, shown or not, which is what the relevance gate reads."""
+        scores = self.dense_scores(question)
+        ranking = scores - CLINICAL_PENALTY * self._clinical
+        picks = sorted(allowed, key=lambda i: -ranking[i])[:k]
+        for found in dict.fromkeys(topic(self.chunks[i]) for i in picks):
+            steps = self._first_steps.get(found)
+            if steps is not None and steps not in picks:
+                picks.append(steps)
+                break
+        best = max((scores[i] for i in allowed), default=0.0)
+        return [self._result(i, dense=scores[i], best_dense=best) for i in picks]
 
     def _result(self, i: int, **scores) -> dict:
         piece = {key: self.chunks[i][key] for key in PIECE_KEYS}
@@ -230,7 +298,7 @@ def load_index(chunks_file: str = str(DEFAULT_CHUNKS), model: str = EMBEDDING_MO
     return Index.build(Path(chunks_file), load_embedder(model), INDEX_DIR, reranker=reranker)
 
 
-def search(question: str, k: int = 3, country: str | None = None, method: str = "dense",
+def search(question: str, k: int = 3, country: str | None = None, method: str = ASSISTANT_METHOD,
            chunks_file: str | Path = DEFAULT_CHUNKS) -> list[dict]:
     """The top ``k`` pieces for a question (docs/INTERFACES.md, "Search result")."""
     index = load_index(str(chunks_file), EMBEDDING_MODEL, RERANK_MODEL if method == "rerank" else None)
@@ -252,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("question")
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--country", default=None, help="two-letter code, e.g. MY")
-    parser.add_argument("--method", default="dense", choices=METHODS)
+    parser.add_argument("--method", default=ASSISTANT_METHOD, choices=METHODS)
     parser.add_argument("--chunks", default=str(DEFAULT_CHUNKS), help="the pieces file to search")
     args = parser.parse_args(argv)
     if not Path(args.chunks).is_file():
