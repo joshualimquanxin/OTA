@@ -312,7 +312,10 @@ def parse_row(row: dict, sources: list[Source], texts: dict[str, str],
                                     f"{CONTACTS[country]['country']}'s emergency numbers ({', '.join(allowed)})")
 
     for name in split_list(row.get("expected tools", ""), ",;"):
-        if name in sets.TOOL_NAMES:
+        if name == "daylight":
+            problems.append(f"{row_id}: expected tool daylight left out of the key: a test question has no date, "
+                            "local time or map position, so take it out of the sheet (project log row 101)")
+        elif name in sets.TOOL_NAMES:
             item["expected_tools"].append(name)
         else:
             problems.append(f"{row_id}: expected tool {name!r} is not one of the tools in prompt.TOOLS")
