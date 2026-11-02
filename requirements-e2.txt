@@ -1,4 +1,0 @@
-# Only for E2 (LoRA vs QLoRA), which is the first experiment to cut if we fall behind.
-# Install on top of requirements.txt on the cluster before an E2 run:
-#   pip install -r requirements-e2.txt
-bitsandbytes==0.50.2
