@@ -46,7 +46,7 @@ from ota.agent.backends import BackendError, ChatBackend
 from ota.eval import score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
-from ota.retrieval.search import EMBEDDING_MODEL, read_pieces
+from ota.retrieval.search import ASSISTANT_METHOD, EMBEDDING_MODEL, read_pieces
 from ota.tools import manuals, registry
 
 PIECES = (Path("data/processed/chunks_400.jsonl"), Path("data/chunks_400.jsonl"))  # the console uploads only into data/
@@ -192,7 +192,7 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
                              max_retrieval_calls=variant.budgets["max_retrieval_calls"])
 
     recipe = {"variant": variant.name, "recipe": variant.as_written, "budgets": variant.budgets,
-              "decoding": variant.decoding}
+              "decoding": variant.decoding, "search_method": ASSISTANT_METHOD}
     if subset:
         recipe["subset"] = sorted(item["id"] for item in items)
     digest = runs.run_hash(recipe, [eval_set_path, pieces_path])
@@ -224,7 +224,8 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
             "model": variant.model, "adapter": variant.adapter, "prompt": variant.prompt, "design": variant.design,
             "guardrails": variant.guardrails, "backend": variant.backend, "eval_set": eval_set_path.stem,
             "eval_set_path": eval_set_path.as_posix(), "eval_set_sha256": eval_set_sha256,
-            "pieces_file": pieces_path.as_posix(), "seed": SEED, "decoding": variant.decoding, "budgets": variant.budgets,
+            "pieces_file": pieces_path.as_posix(), "search_method": ASSISTANT_METHOD, "seed": SEED,
+            "decoding": variant.decoding, "budgets": variant.budgets,
         }
         _write_whole(run_dir / "config.yaml", yaml.safe_dump(config, sort_keys=False, allow_unicode=True))
         runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,

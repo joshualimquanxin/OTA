@@ -163,6 +163,85 @@ def test_results_print_one_line_per_piece(index):
     assert "nws_light" in text and "Lightning Safety" in text and "dense=" in text
 
 
+# --------------------------------------------------------------------- the assistant's search (project log row 100)
+class FixedQuestion:
+    """Stands in for all-MiniLM: every question is the first axis, so a piece's dense score is its first number."""
+
+    name = "fixed-question"
+
+    def encode(self, texts):
+        return np.array([[1.0, 0.0] for _ in texts], dtype=np.float32)
+
+
+def scored_index(*rows):
+    """An index over (piece, dense score) pairs."""
+    chunks = [row[0] for row in rows]
+    return search.Index(chunks, FixedQuestion(), np.array([[row[1], 0.0] for row in rows], dtype=np.float32))
+
+
+HEAT_INTRO = piece("heat_intro", "Hyperthermia: Introduction", "Heat illness happens when the body overheats.")
+HEAT_STEPS = piece("heat_steps", "Hyperthermia: First aid steps", "Cool the person in cold water.")
+HEAT_STEPS_2 = piece("heat_steps_2", "Hyperthermia: First aid steps", "Keep cooling until they recover.")
+COLD_INTRO = piece("cold_intro", "Hypothermia: Introduction", "The body loses heat faster than it makes it.")
+COLD_STEPS = piece("cold_steps", "Hypothermia: First aid steps", "Remove wet clothes and warm them.")
+WMS_HEAT = piece("wms_heat", "Heat stroke: Field treatment", "Clinical recommendations on cooling.", source_id="wms_heat_2024")
+ATP_MAP = piece("atp_map", "Navigation: Reading a map", "Orient the map to the ground.", source_id="atp3-50-21")
+
+
+def ids(results):
+    return [result["chunk_id"] for result in results]
+
+
+def test_the_assistant_search_adds_the_first_steps_piece_of_the_topic_it_landed_on():
+    index = scored_index((HEAT_INTRO, 0.7), (ATP_MAP, 0.6), (HEAT_STEPS, 0.1), (HEAT_STEPS_2, 0.1))
+    assert ids(index.search("heat", k=2, method="steps")) == ["heat_intro", "atp_map", "heat_steps"]
+
+
+def test_the_assistant_search_adds_nothing_when_no_topic_found_has_steps():
+    index = scored_index((ATP_MAP, 0.7), (HEAT_STEPS, 0.1))
+    assert ids(index.search("map", k=1, method="steps")) == ["atp_map"]
+
+
+def test_the_assistant_search_moves_on_to_the_next_topic_when_the_steps_are_already_there():
+    index = scored_index((HEAT_STEPS, 0.8), (COLD_INTRO, 0.7), (COLD_STEPS, 0.1))
+    assert ids(index.search("heat", k=2, method="steps")) == ["heat_steps", "cold_intro", "cold_steps"]
+
+
+def test_the_assistant_search_ranks_clinical_sources_a_little_lower():
+    index = scored_index((WMS_HEAT, 0.60), (HEAT_INTRO, 0.55), (ATP_MAP, 0.50))
+    assert ids(index.search("heat", k=2, method="steps")) == ["heat_intro", "wms_heat"]
+    assert ids(index.search("heat", k=2, method="dense")) == ["wms_heat", "heat_intro"]  # E4's method doesn't change
+
+
+def test_the_assistant_search_shows_a_clinical_piece_that_stays_close_enough():
+    index = scored_index((WMS_HEAT, 0.60), (HEAT_INTRO, 0.51))
+    assert ids(index.search("heat", k=1, method="steps")) == ["wms_heat"]
+
+
+def test_the_assistant_search_keeps_the_true_scores_and_the_closest_one():
+    """The relevance gate reads ``best_dense``: a clinical piece can be the closest and still rank out of the top k."""
+    index = scored_index((WMS_HEAT, 0.42), (HEAT_INTRO, 0.36))
+    [result] = index.search("heat", k=1, method="steps")
+    assert result["chunk_id"] == "heat_intro"
+    assert result["scores"] == {"dense": pytest.approx(0.36), "best_dense": pytest.approx(0.42)}
+
+
+def test_the_assistant_search_keeps_to_the_country():
+    nepal = piece("np_only", "Hyperthermia: Local advice", "Local advice.", country="NP", source_id="fcdo_np")
+    index = scored_index((nepal, 0.9), (HEAT_INTRO, 0.5))
+    [result] = index.search("heat", k=1, method="steps")
+    assert result["chunk_id"] == "heat_intro" and result["scores"]["best_dense"] == pytest.approx(0.5)
+
+
+def test_the_search_function_is_the_assistants_search(tmp_path, monkeypatch):
+    chunks_file = tmp_path / "chunks_400.jsonl"
+    write_chunks(chunks_file, CHUNKS)
+    monkeypatch.setattr(search, "INDEX_DIR", tmp_path / "index")
+    monkeypatch.setattr(search, "load_embedder", lambda name: FakeEmbedder())
+    search.load_index.cache_clear()
+    assert "best_dense" in search.search("warm a shivering person", k=1, chunks_file=chunks_file)[0]["scores"]
+
+
 # --------------------------------------------------------------------- S3 (Xavier): the three other methods
 def test_bm25_ranks_the_piece_with_the_exact_words_first(index):
     results = index.search("tourniquet", k=2, country="NP", method="bm25")
@@ -217,6 +296,56 @@ REAL_QUESTIONS = [
      "Hyperthermia"),
 ]
 REAL_CHUNKS = REPO / "data" / "processed" / "chunks_400.jsonl"
+
+
+def test_the_laptop_keeps_sentence_transformers_unless_told(monkeypatch):
+    monkeypatch.delenv("OTA_EMBEDDER", raising=False)
+    monkeypatch.setattr(search, "Embedder", lambda name: ("sentence-transformers", name))
+    monkeypatch.setattr(search, "PlainEmbedder", lambda name: ("plain", name))
+    assert search.load_embedder("m") == ("sentence-transformers", "m")
+
+
+def test_the_phone_asks_for_the_plain_embedder(monkeypatch):
+    monkeypatch.setenv("OTA_EMBEDDER", "plain")
+    monkeypatch.setattr(search, "Embedder", lambda name: ("sentence-transformers", name))
+    monkeypatch.setattr(search, "PlainEmbedder", lambda name: ("plain", name))
+    assert search.load_embedder("m") == ("plain", "m")
+
+
+@pytest.fixture
+def plain_embedder():
+    """The plain embedder, with PyTorch's thread count put back afterwards: it sets one thread for the process."""
+    import torch
+
+    threads = torch.get_num_threads()
+    yield search.PlainEmbedder()
+    torch.set_num_threads(threads)
+
+
+@pytest.mark.skipif(not minilm_cached(), reason="all-MiniLM-L6-v2 isn't in this machine's Hugging Face cache")
+def test_the_plain_embedder_gives_the_same_vectors(plain_embedder):
+    """The saved index was made with sentence-transformers, so the phone's questions must land in the same space:
+    a short phrase, and a message long enough to be cut at 256 word-pieces."""
+    texts = ["snake bite", "My friend is shivering hard and slurring his words at 3,000 m in Nepal. " * 30]
+    expected = search.Embedder(device="cpu").encode(texts)
+    found = plain_embedder.encode(texts)
+    assert found.dtype == np.float32 and found.shape == (2, 384)
+    assert np.abs(found - expected).max() < 1e-5
+
+
+@pytest.mark.skipif(not minilm_cached(), reason="all-MiniLM-L6-v2 isn't in this machine's Hugging Face cache")
+def test_the_plain_embedder_avoids_the_setup_that_gave_random_vectors_on_the_phone(plain_embedder):
+    """PyTorch 2.15 in Termux gave a different vector each run with sdpa attention on 8 threads (project log row 102)."""
+    import torch
+
+    assert plain_embedder.model.config._attn_implementation == "eager"
+    assert torch.get_num_threads() == 1 and not plain_embedder.model.training
+
+
+@pytest.mark.skipif(not minilm_cached(), reason="all-MiniLM-L6-v2 isn't in this machine's Hugging Face cache")
+def test_the_plain_embedder_finds_the_saved_index(plain_embedder):
+    """The name goes into the saved index's file name, so the phone reuses the laptop's embeddings."""
+    assert plain_embedder.name == search.EMBEDDING_MODEL
 
 
 @pytest.mark.skipif(not (REAL_CHUNKS.exists() and minilm_cached()), reason="needs data/processed/chunks_400.jsonl and the model")

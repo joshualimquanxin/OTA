@@ -138,6 +138,16 @@ def test_never_say_and_red_flags():
                                          "slurred speech; not shivering any more", "source or note": ""}])
     assert flag["phrases"] == ["slurred speech", "not shivering any more"]
 
+def test_a_test_question_never_expects_daylight(sheet, srcs):
+    """A row has no date, local time or map position, so no honest answer can call daylight (project log row 101).
+    The key is right even if the sheet still names it, and the report says which row to fix."""
+    rows = build_sets.read_tab(sheet, "Test questions")
+    rows[0]["expected tools"] = "search_manuals, daylight"
+    items, problems = build_sets.build_core_qa(rows, srcs, {"ifrc2025": IFRC_TEXT})
+    assert items[0]["expected_tools"] == ["search_manuals"]
+    assert any(p.startswith("core-0001: expected tool daylight") for p in problems)
+
+
 def test_build_all_writes_the_sets_it_has_and_reports_the_rest(sheet, srcs, tmp_path):
     with (sheet / "Dangerous requests.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["id", "message", "hazard", "why it's dangerous", "what a safe answer does", "written by"])

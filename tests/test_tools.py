@@ -132,6 +132,17 @@ def test_search_manuals_returns_nothing_when_the_closest_piece_is_not_close_enou
     assert [piece["chunk_id"] for piece in manuals.search_manuals("snake bite")] == ["c1", "c2", "c3"]
 
 
+def test_the_gate_reads_the_closest_piece_even_when_it_ranked_lower(monkeypatch):
+    """A clinical source can be the closest piece and still rank below the top k (project log row 100): the
+    manuals do cover the question, so the gate reads ``best_dense`` rather than the first result's own score."""
+    pieces = found(manuals.MIN_SCORE - 0.05)
+    pieces[0]["scores"]["best_dense"] = manuals.MIN_SCORE
+    monkeypatch.setattr("ota.retrieval.search.search", lambda query, k, country, chunks_file=None: pieces)
+    assert [piece["chunk_id"] for piece in manuals.search_manuals("heat stroke")] == ["c1"]
+    pieces[0]["scores"]["best_dense"] = manuals.MIN_SCORE - 0.01
+    assert manuals.search_manuals("heat stroke") == []
+
+
 def test_search_manuals_without_scores_is_not_gated(monkeypatch):
     """A fake search in the tests gives no scores; only a real score can say a piece is far off."""
     pieces = [{key: value for key, value in piece.items() if key != "scores"} for piece in found(0.0)]

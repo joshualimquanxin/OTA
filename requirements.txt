@@ -10,8 +10,6 @@ peft==0.21.2
 trl==1.16.0
 accelerate==1.15.0
 datasets==5.1.0
-# QLoRA (E2) needs bitsandbytes. It lives in requirements-e2.txt so that a problem with it can't
-# break this install.
 
 # sources and search
 pypdf==6.21.2

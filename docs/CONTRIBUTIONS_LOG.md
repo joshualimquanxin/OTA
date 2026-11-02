@@ -50,3 +50,9 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 1 Nov | Joshua | Moved the Sunday deadlines to Mon 2 Nov and updated the team plan to match (row 94). |
 | 1 Nov | Joshua | Ran the five trained models and the prompted 4B model on `core_qa`, and the three tied models on the trick and triage sets. Read the 75 trick answers side by side, fixed the refusal count and drafted must-not-include lists for the 25 dangerous requests (rows 95 and 96). |
 | 1 Nov | Joshua | Added the minimum triage check to the `dangerous` score, so an emergency rated ROUTINE fails, and drafted the level for all 25 requests (row 97). |
+| 1 Nov | Joshua | Status diagram: what's done, what's due Mon 2 Nov and what's left, with who does what day by day up to Fri 13 Nov | `docs/ota_status.drawio` |
+| 2 Nov | Joshua | Dropped E2 and logged why (row 99). | `docs/PROJECT_LOG.md` |
+| 2 Nov | Joshua | Changed the assistant's search so the first-aid steps reach the model: required actions reaching it rose from 39.7% to 57.9% on a replay of the real searches, and each run now records its search (row 100). | `src/ota/retrieval/search.py` |
+| 2 Nov | Joshua | Took `daylight` out of six answer keys, since those questions give no date, time or position (row 101). | `src/ota/eval/build_sets.py` |
+| 2 Nov | Joshua | Settled how the judge check scores emergency numbers that are not in the passages, after checking all 50 answers against the tool traces (row 103). | `docs/PROJECT_LOG.md` |
+| 2 Nov | Joshua | Tested OTA's parts on an Android phone in Termux: model speed, the app's packages and the search embedding, and added a plain embedder for the phone (row 102). | `src/ota/retrieval/search.py` |

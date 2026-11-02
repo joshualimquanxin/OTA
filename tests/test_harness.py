@@ -234,6 +234,16 @@ def test_search_reads_the_pieces_file_the_run_uses(tmp_path, monkeypatch):
         [("ifrc2025_s05_c01", 0, 100), ("ifrc2025_s05_c02", 100, 200), ("ifrc2025_s05_c03", 200, 300)]
 
 
+def test_a_run_records_its_search_and_a_new_search_gets_a_new_folder(tmp_path, monkeypatch):
+    """Answers searched another way are a different run: without this, a re-run after a search change would
+    land on the old run's hash and read as the same thing (project log row 100)."""
+    now = generate_in(tmp_path, n=1)
+    assert yaml.safe_load((now / "config.yaml").read_text(encoding="utf-8"))["search_method"] == "steps"
+    monkeypatch.setattr(harness, "ASSISTANT_METHOD", "dense")
+    other = generate_in(tmp_path, n=1)
+    assert now.name.rsplit("_", 1)[1] != other.name.rsplit("_", 1)[1]
+
+
 def test_the_runs_search_goes_through_the_relevance_gate(tmp_path, monkeypatch):
     """The harness binds search_manuals to the run's pieces file through the tool itself, so a question
     the manuals don't cover gets the same empty result on the cluster as in the app (project log row 76)."""
