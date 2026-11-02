@@ -105,4 +105,5 @@ New to pull requests? Send Joshua the file in the group chat instead; that's fin
 ## What never goes in git
 
 - Downloaded sources, the pieces cut from them, model weights (`*.gguf`, `*.safetensors`), checkpoints and search indexes. `.gitignore` already skips them; sources are listed in `data/DATA_CARD.md` and shared through Drive.
+- Run folders in `results/runs/`. Their answers and traces quote the manuals, so they stay in the console's backup on the laptop; the results go in `results/*.md` and the report.
 - API keys. Put yours in a `.env` file (copy `.env.example`); `.env` is never committed.
