@@ -56,3 +56,4 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 2 Nov | Joshua | Took `daylight` out of six answer keys, since those questions give no date, time or position (row 101). | `src/ota/eval/build_sets.py` |
 | 2 Nov | Joshua | Settled how the judge check scores emergency numbers that are not in the passages, after checking all 50 answers against the tool traces (row 103). | `docs/PROJECT_LOG.md` |
 | 2 Nov | Joshua | Tested OTA's parts on an Android phone in Termux: model speed, the app's packages and the search embedding, and added a plain embedder for the phone (row 102). | `src/ota/retrieval/search.py` |
+| 3 Nov | Joshua | Scored the raters' judge-check sheets against each other: 72% agreement on 25 pairs, kappa 0.47 (row 106). | `src/ota/eval/judge_check.py` |

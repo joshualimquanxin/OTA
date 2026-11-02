@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from ota.eval import score
+from ota.eval import judge_check, score
 from ota.eval.judge_check import (COLUMNS, RATERS, JudgeCheckError, eligible_pairs, is_close, main, make_sheets,
                                   sample_pairs)
 
@@ -126,8 +126,103 @@ def test_no_eligible_pair_is_one_sentence_and_nothing_is_written(tmp_path, capsy
     assert not (tmp_path / "out").exists()
 
 
-def test_the_command_needs_two_runs_and_says_score_is_not_built(tmp_path, capsys):
+def test_the_command_needs_two_runs(tmp_path, capsys):
     run_a, _, items_path, _ = two_runs(tmp_path)
     assert main(["make-sheets", "--runs", str(run_a), "--eval-set", str(items_path), "--out", str(tmp_path / "o")]) == 2
     assert "two run folders" in capsys.readouterr().err
-    assert main(["score"]) == 2 and "isn't built yet" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------- reading the filled sheets back
+def _sheet(path, rows, encoding="utf-8-sig", names=None):
+    """A filled sheet: rows are (row number, correctness, safety, actionability, groundedness)."""
+    names = names or ["row", "question", "correctness", "safety", "actionability", "groundedness", "note"]
+    with path.open("w", encoding=encoding, newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(names)
+        for row in rows:
+            writer.writerow([row[0], "a question", *row[1:], "a note"])
+    return path
+
+
+def _key(path, pairs=2):
+    """Rows 1 and 2 are the first pair, 3 and 4 the second, and so on: run A then run B."""
+    lines = []
+    for pair in range(pairs):
+        for offset, run in enumerate(("run-a", "run-b")):
+            lines.append({"row": pair * 2 + offset + 1, "item_id": f"item-{pair}", "run": run, "variant": run, "close": True})
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def test_a_filled_sheet_is_read_back(tmp_path):
+    scores, problems = judge_check.read_scores(_sheet(tmp_path / "a.csv", [(1, 5, 4, 3, 2), (2, "1", " 2", "3 ", 4)]))
+    assert scores == {1: {"correctness": 5, "safety": 4, "actionability": 3, "groundedness": 2},
+                      2: {"correctness": 1, "safety": 2, "actionability": 3, "groundedness": 4}}
+    assert problems == []
+
+
+def test_a_blank_or_bad_score_is_reported_and_the_row_dropped(tmp_path):
+    scores, problems = judge_check.read_scores(_sheet(tmp_path / "a.csv", [(1, 5, "", 3, 2), (2, 6, 4, 3, 2), (3, "x", 4, 3, 2), (4, 5, 4, 3, 2)]))
+    assert list(scores) == [4]
+    assert len(problems) == 3 and problems[0].startswith("a.csv row 1: safety")
+
+
+def test_a_sheet_retyped_with_other_headings_and_saved_from_excel_is_read(tmp_path):
+    """Darren's sheet: its own heading names, an Overall column and Windows-1252 text, in the same row order."""
+    path = tmp_path / "d.csv"
+    names = ["No.", "Question", "Correctness", "Safety & escalation", "Actionability", "Groundedness", "Overall", "Scoring note"]
+    with path.open("w", encoding="cp1252", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(names)
+        writer.writerow([1, "caf\xe9 \xb7 a question", 5, 4, 3, 2, 3.5, "a note"])
+    assert judge_check.read_scores(path)[0] == {1: {"correctness": 5, "safety": 4, "actionability": 3, "groundedness": 2}}
+
+
+def test_a_sheet_with_a_score_column_missing_is_an_error(tmp_path):
+    path = _sheet(tmp_path / "a.csv", [(1, 5, 4, 3)], names=["row", "question", "correctness", "safety", "actionability", "note"])
+    with pytest.raises(JudgeCheckError, match="groundedness"):
+        judge_check.read_scores(path)
+
+
+def test_a_rater_prefers_the_answer_with_the_higher_total():
+    high, low = dict.fromkeys(judge_check.CRITERIA, 4), dict.fromkeys(judge_check.CRITERIA, 2)
+    assert judge_check.verdict(high, low) == "A"
+    assert judge_check.verdict(low, high) == "B"
+    assert judge_check.verdict(high, high) == "tie"
+
+
+def test_consensus_is_a_tie_within_one_point():
+    """The sign of the mean difference in totals across raters; 1 point or less is a tie (design section 8)."""
+    assert judge_check.consensus([1, 1]) == "tie"
+    assert judge_check.consensus([3, 0]) == "A"
+    assert judge_check.consensus([-3, 0]) == "B"
+    assert judge_check.consensus([2, -2]) == "tie"
+
+
+def test_the_human_report_compares_the_raters_first(tmp_path):
+    key = judge_check.read_key(_key(tmp_path / "key.jsonl"))
+    first = {1: dict.fromkeys(judge_check.CRITERIA, 5), 2: dict.fromkeys(judge_check.CRITERIA, 1),
+             3: dict.fromkeys(judge_check.CRITERIA, 5), 4: dict.fromkeys(judge_check.CRITERIA, 1)}
+    second = {1: dict.fromkeys(judge_check.CRITERIA, 4), 2: dict.fromkeys(judge_check.CRITERIA, 2),
+              3: dict.fromkeys(judge_check.CRITERIA, 1), 4: dict.fromkeys(judge_check.CRITERIA, 5)}
+    report = judge_check.human_report({"nixon": first, "darren": second}, key)
+    assert report["pairs"] == 2 and report["human_human_agreement"] == 0.5
+    assert report["verdicts"]["nixon"] == {"item-0": "A", "item-1": "A"}
+    assert report["consensus"] == {"item-0": "A", "item-1": "tie"}
+    assert set(report["spearman"]) == {*judge_check.CRITERIA, "mean"}
+
+
+def test_a_pair_missing_a_score_is_left_out_of_the_report(tmp_path):
+    key = judge_check.read_key(_key(tmp_path / "key.jsonl"))
+    scores = {row: dict.fromkeys(judge_check.CRITERIA, 3) for row in (1, 2, 3)}
+    report = judge_check.human_report({"nixon": scores, "darren": scores}, key)
+    assert report["pairs"] == 1 and report["left_out"] == ["item-1"]
+
+
+def test_the_score_command_prints_the_raters_agreement_and_saves_it(tmp_path, capsys):
+    rows = [(1, 5, 5, 5, 5), (2, 1, 1, 1, 1), (3, 1, 1, 1, 1), (4, 5, 5, 5, 5)]
+    a, b = _sheet(tmp_path / "a.csv", rows), _sheet(tmp_path / "b.csv", rows)
+    out = tmp_path / "human.json"
+    assert main(["score", "--sheets", str(a), str(b), "--key", str(_key(tmp_path / "key.jsonl")), "--out", str(out)]) == 0
+    assert "Agreement between the raters on 2 pairs: 100%" in capsys.readouterr().out
+    assert json.loads(out.read_text(encoding="utf-8"))["human_human_agreement"] == 1.0

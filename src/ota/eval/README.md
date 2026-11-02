@@ -17,7 +17,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
 | `variants.py` | Reads `configs/eval_models.yaml`: one variant name is the whole recipe (model, adapter, prompt style, budgets). Says in one sentence what is not built yet | Done |
 | `harness.py` | Answers an eval set with one variant and writes the run folder; it is the command the console's eval job runs | Done |
-| `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` (reading the filled sheets back) is not built yet | Done (`score` not yet) |
+| `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` reads the filled sheets back and compares the two raters; the judge's half of protocol J is not built yet | Done (the judge's half not yet) |
 | `retrieval.py` | E4: runs every search setup over the answer key at an equal token budget, scores recall, MRR and speed, and gives the table and the decision; it is also the command | Done |
 
 ## Draft the questions

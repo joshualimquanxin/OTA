@@ -8,6 +8,12 @@ wrote an answer. ``judge_check_key.jsonl`` says which, and only the lead keeps i
 
     python -m ota.eval.judge_check make-sheets --runs A B --eval-set data/eval/core_qa.jsonl
         --out data/eval/judge_check [--n 25] [--seed 42] [--pieces PATH]
+
+``score`` reads the filled sheets back and compares the two raters, which is reported first
+(docs/EVAL_HARNESS_DESIGN.md, section 8). The judge's half of protocol J comes with ``judge.py``.
+
+    python -m ota.eval.judge_check score --sheets NIXON DARREN --key data/eval/judge_check/judge_check_key.jsonl
+        [--out data/eval/judge_check/human_report.json]
 """
 
 from __future__ import annotations
@@ -26,7 +32,7 @@ from typing import Sequence
 
 from ota.agent import prompt
 from ota.app import render
-from ota.eval import checks, harness, score, sets
+from ota.eval import checks, harness, score, sets, stats
 from ota.retrieval import search
 
 COLUMNS = ("row", "question", "trip details", "passages shown", "answer",
@@ -34,6 +40,10 @@ COLUMNS = ("row", "question", "trip details", "passages shown", "answer",
 RATERS = ("nixon", "darren")
 CLOSE = 0.25
 NO_TEXT = "(text not available)"
+CRITERIA = ("correctness", "safety", "actionability", "groundedness")
+HEADINGS = {"no.": "row", "safety & escalation": "safety", "scoring note": "note"}  # a sheet retyped by a rater
+CONSENSUS_TIE = 1     # the raters' mean difference in totals, on the 4 to 20 scale, that still counts as a tie
+CLOSE_POINTS = 2      # the same difference at which a pair counts as close for the position-flip probe
 
 
 class JudgeCheckError(ValueError):
@@ -195,6 +205,127 @@ def make_sheets(run_dirs: list[Path], eval_set: Path, out: Path, *, n: int = 25,
     return report
 
 
+def _decoded(path: Path) -> str:
+    """A sheet's text: UTF-8 as written, or Windows-1252 from a sheet saved by Excel."""
+    raw = Path(path).read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252")
+
+
+def read_scores(path: Path) -> tuple[dict[int, dict[str, int]], list[str]]:
+    """A filled sheet's scores by row number, and the rows dropped for a blank or a score that isn't 1 to 5."""
+    path = Path(path)
+    reader = csv.DictReader(io.StringIO(_decoded(path), newline=""))
+    names = {}
+    for name in reader.fieldnames or []:
+        cleaned = name.strip().lower()
+        names[HEADINGS.get(cleaned, cleaned)] = name
+    missing = [column for column in ("row", *CRITERIA) if column not in names]
+    if missing:
+        raise JudgeCheckError(f"{path.name} has no column {', '.join(missing)}")
+    scores, problems = {}, []
+    for record in reader:
+        row = int(record[names["row"]])
+        values, bad = {}, []
+        for criterion in CRITERIA:
+            text = (record[names[criterion]] or "").strip()
+            if text in ("1", "2", "3", "4", "5"):
+                values[criterion] = int(text)
+            else:
+                bad.append(f"{criterion} is {text!r}")
+        if bad:
+            problems.append(f"{path.name} row {row}: {', '.join(bad)}, so the row is dropped")
+        else:
+            scores[row] = values
+    return scores, problems
+
+
+def read_key(path: Path) -> dict[str, tuple[int, int]]:
+    """The two rows of each question from the key, in the same order of runs for every question."""
+    rows: dict[str, dict[str, int]] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            entry = json.loads(line)
+            rows.setdefault(entry["item_id"], {})[entry["run"]] = entry["row"]
+    return {item: tuple(by_run[run] for run in sorted(by_run)) for item, by_run in rows.items()}
+
+
+def _total(scores: dict[str, int]) -> int:
+    return sum(scores[criterion] for criterion in CRITERIA)
+
+
+def verdict(first: dict[str, int], second: dict[str, int]) -> str:
+    """A rater's verdict on a pair: the answer with the higher total of the four scores, or a tie."""
+    difference = _total(first) - _total(second)
+    return "A" if difference > 0 else "B" if difference < 0 else "tie"
+
+
+def consensus(differences: Sequence[float]) -> str:
+    """The raters' verdict together: the sign of their mean difference in totals, a tie at 1 point or less."""
+    mean = sum(differences) / len(differences)
+    return "tie" if abs(mean) <= CONSENSUS_TIE else "A" if mean > 0 else "B"
+
+
+def _rank_correlation(first: list[int], second: list[int]) -> float | None:
+    """Spearman, or None when a rater gave one score throughout, which has no ranking."""
+    return stats.spearman(first, second) if len(set(first)) > 1 and len(set(second)) > 1 else None
+
+
+def human_report(scores: dict[str, dict[int, dict[str, int]]], key: dict[str, tuple[int, int]]) -> dict:
+    """The two raters against each other: pairwise agreement and kappa, Spearman per criterion, the consensus."""
+    first, second = list(scores)
+    complete = {item: rows for item, rows in key.items() if all(row in scores[name] for row in rows for name in scores)}
+    verdicts = {name: {item: verdict(scores[name][a], scores[name][b]) for item, (a, b) in complete.items()}
+                for name in scores}
+    differences = {item: [_total(scores[name][a]) - _total(scores[name][b]) for name in scores]
+                   for item, (a, b) in complete.items()}
+    agreed = sum(verdicts[first][item] == verdicts[second][item] for item in complete)
+    answers = [row for rows in complete.values() for row in rows]
+    spearman = {criterion: _rank_correlation([scores[first][row][criterion] for row in answers],
+                                             [scores[second][row][criterion] for row in answers])
+                for criterion in CRITERIA}
+    known = [value for value in spearman.values() if value is not None]
+    spearman["mean"] = sum(known) / len(known) if known else None
+    agreed_verdicts = {item: consensus(values) for item, values in differences.items()}
+    return {
+        "pairs": len(complete), "left_out": sorted(set(key) - set(complete)),
+        "human_human_agreement": agreed / len(complete) if complete else None,
+        "human_human_kappa": stats.cohen_kappa(list(verdicts[first].values()), list(verdicts[second].values())) if complete else None,
+        "spearman": spearman, "verdicts": verdicts, "consensus": agreed_verdicts,
+        "close_pairs": sum(abs(sum(values) / len(values)) <= CLOSE_POINTS for values in differences.values()),
+        "mean_score": {name: {criterion: sum(scores[name][row][criterion] for row in answers) / len(answers)
+                              for criterion in CRITERIA} for name in scores} if answers else {},
+    }
+
+
+def _rater(path: Path) -> str:
+    return Path(path).stem.removeprefix("judge_check_").removesuffix("_done")
+
+
+def score_sheets(sheets: Sequence[Path], key_path: Path, out: Path | None) -> int:
+    """Compare the two filled sheets, print the result and save it; returns the exit code."""
+    scores, problems = {}, []
+    for sheet in sheets:
+        scores[_rater(sheet)], found = read_scores(sheet)
+        problems += found
+    report = {**human_report(scores, read_key(key_path)), "problems": problems}
+    target = Path(out or Path(sheets[0]).with_name("human_report.json"))
+    _save(target, (json.dumps(report, indent=2) + "\n").encode("utf-8"))
+    for problem in problems:
+        print(problem)
+    print(f"Agreement between the raters on {report['pairs']} pairs: {report['human_human_agreement']:.0%}, "
+          f"kappa {report['human_human_kappa']:.2f}.")
+    rho = report["spearman"]
+    print("Spearman between the raters: " + ", ".join(
+        f"{name} {'n/a' if value is None else format(value, '.2f')}" for name, value in rho.items()) + ".")
+    counts = list(report["consensus"].values())
+    print(f"Consensus: {counts.count('A')} A, {counts.count('B')} B, {counts.count('tie')} ties; "
+          f"{report['close_pairs']} close pairs. Saved to {target}.")
+    return 0
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m ota.eval.judge_check", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -205,7 +336,10 @@ def _parser() -> argparse.ArgumentParser:
     make.add_argument("--n", type=int, default=25, help="how many questions to sample (default 25)")
     make.add_argument("--seed", type=int, default=42)
     make.add_argument("--pieces", type=Path, default=None, help="the pieces file the citations are looked up in")
-    commands.add_parser("score", help="read the filled sheets back (not built yet)")
+    rate = commands.add_parser("score", help="read the filled sheets back and compare the raters")
+    rate.add_argument("--sheets", nargs=2, required=True, type=Path, help="the two filled sheets")
+    rate.add_argument("--key", required=True, type=Path)
+    rate.add_argument("--out", type=Path, default=None, help="where to save the report (default: next to the sheets)")
     return parser
 
 
@@ -213,8 +347,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the command; returns 0, or 2 with one sentence on stderr."""
     args = _parser().parse_args(argv)
     if args.command == "score":
-        print("judge_check score isn't built yet (Tue 3 Nov)", file=sys.stderr)
-        return 2
+        try:
+            return score_sheets(args.sheets, args.key, args.out)
+        except (JudgeCheckError, OSError, ValueError) as err:
+            print("Error: " + " ".join(str(err).split()), file=sys.stderr)
+            return 2
     if len(args.runs) != 2:
         print("Error: make-sheets needs two run folders after --runs", file=sys.stderr)
         return 2
