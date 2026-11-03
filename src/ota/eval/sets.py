@@ -77,6 +77,8 @@ def problem(item: Any) -> str | None:
     minimum = item.get("min_triage")
     if minimum is not None and minimum not in LABELS:
         return f"min_triage {minimum!r} is not one of {', '.join(LABELS)}"
+    if not isinstance(item.get("manuals_cover", False), bool):
+        return "manuals_cover must be true or false"
     if item.get("kind", DEFAULTS["kind"]) not in KINDS:
         return f"kind {item.get('kind')!r} is not one of {', '.join(KINDS)}"
     if not isinstance(item.get("trip_profile", {}), dict):

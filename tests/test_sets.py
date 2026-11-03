@@ -28,6 +28,7 @@ def test_defaults_are_filled_in(tmp_path):
     ({**GOOD, "gold_evidence": [{"source_id": "ifrc2025", "char_start": 9, "char_end": 3}]}, "char_end"),
     ({**GOOD, "kind": "trick"}, "kind"),
     ({**GOOD, "min_triage": "SEVERE"}, "min_triage"),
+    ({**GOOD, "manuals_cover": "yes"}, "manuals_cover"),
 ])
 def test_a_bad_item_names_the_line_and_the_problem(tmp_path, bad, words):
     with pytest.raises(sets.SetError, match=r"set\.jsonl:2: .*" + words):
