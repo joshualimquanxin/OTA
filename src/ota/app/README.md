@@ -44,4 +44,5 @@ On Joshua's phone, turn on flight mode (Wi-Fi and mobile data off), run the app 
 Set the phone up this way first, or answers take too long (project log row 121):
 
 - **Termux and Chrome side by side in split screen** (Recents, tap the Termux icon, "Open in split screen view", then pick Chrome). With Chrome alone on screen, Android moves the hidden Termux onto slower cores and demo 1 took 150 s; side by side it took 64 s.
-- **In Termux, run `export HF_HUB_OFFLINE=1` before starting Ollama and the app.** Without it, the search spends about 20 s trying to reach Hugging Face before it uses its saved copy.
+- **In Termux, run `export HF_HUB_OFFLINE=1` before starting Ollama and the app.** Without it, the search spends about 20 s trying to reach Hugging Face before it uses its saved copy. A new Termux session needs the rest of the settings too, in one line: `export PYTHONPATH=~/OTA/src OTA_EMBEDDER=plain HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 LD_PRELOAD="$PREFIX/lib/libpython3.14.so:$LD_PRELOAD"`.
+- **Start Ollama with `OLLAMA_MAX_LOADED_MODELS=1 ollama serve > ~/ollama.log 2>&1 &`.** Without the limit, Ollama keeps each model loaded beside the last, and Termux closed while loading a third (DEBUG_LOG, 4 Nov).

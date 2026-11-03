@@ -1,0 +1,33 @@
+# The triage classifier (the router): python3 -m ota.training.train_router --config configs/train_router.yaml
+# Pre-registered 4 Nov 2026 before any training (project log row 125); nothing here changes after the test is read.
+#
+# Order of the job: 5-fold cross-validation on train + val (every encoder x learning rate), pick the setting and
+# epoch count with the lowest mean validation loss (a smaller encoder within one standard error wins), set the
+# threshold from the out-of-fold answers, train the final seeds on all 286 messages, and only then read the test.
+experiment: router
+data:
+  train: data/eval/triage_train.jsonl
+  val: data/eval/triage_val.jsonl
+  test: data/eval/triage_test.jsonl   # read once, after every final seed is saved
+encoders:                             # smallest first: the one-standard-error rule prefers earlier entries
+  - {name: sentence-transformers/all-MiniLM-L6-v2, revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41}   # 22M
+  - {name: BAAI/bge-small-en-v1.5, revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a}                   # 33M
+  - {name: bert-base-cased, revision: cd5ef92a9fb2f889e972770a36d4ed042daf221e}                          # 110M
+learning_rates: [2.0e-5, 5.0e-5, 1.0e-4]
+cv:
+  folds: 5
+  seed: 42
+training:
+  max_epochs: 15       # evaluated every epoch; the final seeds keep this schedule and stop at the chosen epoch
+  batch_size: 16
+  weight_decay: 0.01
+  warmup: 0.1          # passed as warmup_steps (Transformers 5 has no warmup_ratio)
+  max_length: 128
+final:
+  seeds: [42, 43, 44]
+  ship_seed: 42
+threshold:
+  target_recall: 0.97  # out-of-fold escalation recall; E7's target is 0.95
+test:
+  resamples: 1000
+  seed: 42

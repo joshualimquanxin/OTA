@@ -1,0 +1,15 @@
+# The Ollama model for the laptop: Qwen3.5-2B's adapter (export --name ota-qwen35), for the base comparison on the phone
+# (project log rows 109, 122). Build it once the GGUF export has written the file next to this one:
+#   ollama create ota-qwen35-q8 -f models/Modelfile.qwen35.q8_0
+FROM ./ota-qwen35-q8_0.gguf
+# 8192, not Ollama's default of 4096. The system prompt and tool list are about 1,600 tokens and three
+# extracts about 2,400 more; a second search reaches about 6,000. Ollama drops the start of a prompt
+# that doesn't fit, which would silently remove the system prompt.
+PARAMETER num_ctx 8192
+# Safety steps should come out the same every time, so sampling is nearly off (T5-6 Part 01).
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+# No SYSTEM or TEMPLATE line on purpose: the app renders the whole prompt itself (system prompt, tool list,
+# conversation) with the model's own chat template, exactly as training did, and sends it in Ollama's raw mode
+# (ota.agent.backends.OllamaBackend). Ollama's own template differs from the training render (30 Oct, debug log),
+# so it is never used.

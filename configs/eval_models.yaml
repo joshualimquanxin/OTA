@@ -33,3 +33,9 @@ variants:
   e1-sft-3ep-q4: {experiment: dev, label: "dev: e1-sft-3ep as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-q4, prompt: tuned}
   # The same at q8_0, built as ota-q8 (models/Modelfile.q8_0, or its .phone twin; project log rows 118, 119).
   e1-sft-3ep-q8: {experiment: dev, label: "dev: e1-sft-3ep as a q8_0 GGUF on Ollama", backend: ollama, model: ota-q8, prompt: tuned}
+  # The other two bases as GGUFs, to time them on the phone (rows 109, 122), each rendered with its own chat
+  # template (models/Modelfile.<granite or qwen35>.<quant>, or their .phone twins).
+  e1-sft-granite4-1b-q4: {experiment: dev, label: "dev: e1-sft-granite4-1b as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-granite-q4, tokenizer: ibm-granite/granite-4.0-1b, prompt: tuned}
+  e1-sft-granite4-1b-q8: {experiment: dev, label: "dev: e1-sft-granite4-1b as a q8_0 GGUF on Ollama", backend: ollama, model: ota-granite-q8, tokenizer: ibm-granite/granite-4.0-1b, prompt: tuned}
+  e1-sft-qwen35-2b-q4: {experiment: dev, label: "dev: e1-sft-qwen35-2b as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-qwen35-q4, tokenizer: Qwen/Qwen3.5-2B, prompt: tuned}
+  e1-sft-qwen35-2b-q8: {experiment: dev, label: "dev: e1-sft-qwen35-2b as a q8_0 GGUF on Ollama", backend: ollama, model: ota-qwen35-q8, tokenizer: Qwen/Qwen3.5-2B, prompt: tuned}

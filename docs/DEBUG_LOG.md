@@ -251,3 +251,21 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: Android limits an app that isn't on screen to some of the cores. A log of `Cpus_allowed_list` showed `0-7` with Termux on screen and `0-1,5-6` while it was hidden. Ollama's 6 threads then crowded 4 cores, without the fastest ones. No setting short of root changes which cores a hidden app gets.
 - Fix: the app runs with Termux and Chrome side by side in split screen, and the phone Modelfiles use 4 threads (row 121; `src/ota/app/README.md`, T4).
 - Verification: on the phone, demo 1 with 4 threads took 32.9 s with Termux on screen and 63.7 s in split screen, against 150.0 s with Chrome full screen. `tests/test_export_gguf.py::test_the_phone_modelfile_is_the_laptop_one_plus_four_threads` failed on both phone Modelfiles before the change and passes after it.
+
+### 2026-11-03 · export · Ollama refused Granite's GGUF: tensor 'blk.0.ssm_in.weight' not found
+- Symptom: `ollama run ota-granite-q4` stopped with `error loading model: check_tensor_dims: tensor 'blk.0.ssm_in.weight' not found`. The export itself had finished without an error. The converter's log showed `general.architecture = granitehybrid` and `head_count_kv` set to 0 on all 40 layers, which is how llama.cpp marks a Mamba layer.
+- Cause: Granite-4.0-1B is the all-attention member of a hybrid family. Its published `config.json` lists 40 layers as `"attention"`, and llama.cpp's converter (b11751) switches such a model to plain `granite` when no layer is Mamba. But Transformers 5.20 renames the type to `"full_attention"` when the merge saves the model, the converter matches only `"attention"`, so it took every layer for Mamba and wrote no attention head counts. Qwen3-1.7B publishes no layer list and Qwen3.5-2B keeps its names when saved, so only Granite is affected.
+- Fix: `export_gguf.keep_published_layer_types` writes the base's published `layer_types` back into the merged config before the converter reads it (row 123).
+- Verification: the four layer-type tests in `tests/test_export_gguf.py` failed before the change and pass with it. Exported again, the file says `granite` with 4 key/value heads on all 40 layers, loads in Ollama and answers. Through the harness, demo 1 at q4_k_m gives altitude advice, as Qwen3's q4_k_m did (row 115), and at q8_0 the warming steps (`20261103_dev_8195d8`, `20261103_dev_465af3`).
+
+### 2026-11-04 · phone · Termux closed while loading the third model of a run
+- Symptom: one loop over three GGUFs on the phone (Qwen3, Granite, Qwen3.5-2B at q8_0, demo 1 each) answered the first two in 51.6 and 72.5 s, then Termux closed 3 s into loading the third. Ollama was gone afterwards, and the restarted session had lost its settings (`No module named 'ota'`). 3.99 GB was available with nothing loaded.
+- Cause: Ollama keeps a model loaded for 5 minutes after its last answer, and here it loaded each new model beside the old ones: the log has a load line for each of the three and no unload or evict line. Qwen3 at q8_0 alone takes about 2.9 GB loaded (row 118), so three models were well past what the phone had, and Android closed Termux.
+- Fix: on the phone Ollama starts with `OLLAMA_MAX_LOADED_MODELS=1`, so it unloads one model before it loads the next, and the session's settings go in one line (`src/ota/app/README.md`, T4).
+- Verification: the same loop in the same layout, with that setting: all three answered (49.6, 64.4, 44.8 s) and Termux stayed open; the crashed Qwen3.5-2B folder resumed and finished (row 124).
+
+### 2026-11-04 · router · the laptop smoke run stopped after cross-validation on a Greek letter
+- Symptom: the router job's laptop smoke run (`configs/train_router_smoke.yaml`) finished both folds, then stopped with `UnicodeEncodeError: 'charmap' codec can't encode character 'τ'` while printing the chosen setting.
+- Cause: the summary line said "τ" and "±", and the Windows console writes cp1252, which has neither.
+- Fix: everything the job prints is plain ASCII ("tau", "+/-"); the files it writes stay UTF-8.
+- Verification: run again, the job continued the same run folder, skipped the two finished folds (resume works on a real run), chose, trained seed 42 and wrote `metrics.json` (`20261104_router-smoke_a83abb`).
