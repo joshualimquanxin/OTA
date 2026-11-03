@@ -1,0 +1,27 @@
+# A quick check of the router job's plumbing, not a result: MiniLM only, one learning rate, 2 folds, 2 epochs,
+# one seed. Its "test" is the validation file, so the real test set stays unread (project log row 125).
+experiment: router-smoke
+data:
+  train: data/eval/triage_train.jsonl
+  val: data/eval/triage_val.jsonl
+  test: data/eval/triage_val.jsonl
+encoders:
+  - {name: sentence-transformers/all-MiniLM-L6-v2, revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41}
+learning_rates: [5.0e-5]
+cv:
+  folds: 2
+  seed: 42
+training:
+  max_epochs: 2
+  batch_size: 16
+  weight_decay: 0.01
+  warmup: 0.1
+  max_length: 128
+final:
+  seeds: [42]
+  ship_seed: 42
+threshold:
+  target_recall: 0.97
+test:
+  resamples: 1000
+  seed: 42

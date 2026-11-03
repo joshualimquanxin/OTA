@@ -263,3 +263,9 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: Ollama keeps a model loaded for 5 minutes after its last answer, and here it loaded each new model beside the old ones: the log has a load line for each of the three and no unload or evict line. Qwen3 at q8_0 alone takes about 2.9 GB loaded (row 118), so three models were well past what the phone had, and Android closed Termux.
 - Fix: on the phone Ollama starts with `OLLAMA_MAX_LOADED_MODELS=1`, so it unloads one model before it loads the next, and the session's settings go in one line (`src/ota/app/README.md`, T4).
 - Verification: the same loop in the same layout, with that setting: all three answered (49.6, 64.4, 44.8 s) and Termux stayed open; the crashed Qwen3.5-2B folder resumed and finished (row 124).
+
+### 2026-11-04 · router · the laptop smoke run stopped after cross-validation on a Greek letter
+- Symptom: the router job's laptop smoke run (`configs/train_router_smoke.yaml`) finished both folds, then stopped with `UnicodeEncodeError: 'charmap' codec can't encode character 'τ'` while printing the chosen setting.
+- Cause: the summary line said "τ" and "±", and the Windows console writes cp1252, which has neither.
+- Fix: everything the job prints is plain ASCII ("tau", "+/-"); the files it writes stay UTF-8.
+- Verification: run again, the job continued the same run folder, skipped the two finished folds (resume works on a real run), chose, trained seed 42 and wrote `metrics.json` (`20261104_router-smoke_a83abb`).

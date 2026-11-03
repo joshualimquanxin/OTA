@@ -198,3 +198,40 @@ class FakeAnthropic:
             return SimpleNamespace(content=[], stop_reason="refusal", model=model, usage=usage)
         content = [SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(answer))]
         return SimpleNamespace(content=content, stop_reason="end_turn", model=model, usage=usage)
+
+
+# Words the tiny triage classifier's tokenizer knows; anything else is [UNK].
+TINY_BERT_WORDS = ("[PAD] [UNK] [CLS] [SEP] [MASK] help he she is not breathing unconscious snake bit bite bitten "
+                   "my ankle hurts sore knee water how much carry for a day hike map route sunset camp tent "
+                   "fever vomiting bleeding badly cut lips blue cold shivering dizzy headache , . ! ?").split()
+
+
+def make_tiny_bert(path, labels=("EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL"), seed=0, router=None):
+    """A randomly initialised two-layer BERT classifier with a word-level vocabulary, saved in ``path``,
+    plus ``router.json`` when ``router`` is given."""
+    import torch
+    from transformers import BertConfig, BertForSequenceClassification, BertTokenizer
+
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "vocab.txt").write_text("\n".join(TINY_BERT_WORDS) + "\n", encoding="utf-8")
+    tokenizer = BertTokenizer(vocab_file=str(path / "vocab.txt"))
+    torch.manual_seed(seed)
+    config = BertConfig(vocab_size=len(TINY_BERT_WORDS), hidden_size=32, num_hidden_layers=2, num_attention_heads=2,
+                        intermediate_size=64, max_position_embeddings=512, num_labels=len(labels),
+                        id2label=dict(enumerate(labels)), label2id={label: i for i, label in enumerate(labels)})
+    BertForSequenceClassification(config).save_pretrained(path)
+    tokenizer.save_pretrained(path)
+    if router is not None:
+        (path / "router.json").write_text(json.dumps(router), encoding="utf-8")
+    return path
+
+
+TINY_ROUTER = {"labels": ["EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL"], "threshold": 0.4, "max_length": 128,
+               "encoder": "tiny", "encoder_commit": "unknown", "run": "test", "seed": 42}
+
+
+@pytest.fixture(scope="session")
+def tiny_bert_dir(tmp_path_factory):
+    """A tiny saved triage classifier with its router.json (threshold 0.4)."""
+    return make_tiny_bert(tmp_path_factory.mktemp("tiny-bert"), router=TINY_ROUTER)
