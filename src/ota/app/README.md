@@ -40,3 +40,8 @@ pytest tests/test_app.py
 ## T4: the Wi-Fi-off test (Fri 6 Nov)
 
 On Joshua's phone, turn on flight mode (Wi-Fi and mobile data off), run the app through the three demo scenarios, record it with the phone's screen recorder and upload the recording to the Drive folder's `recordings` subfolder. If the phone fails on the day, run the same test on the laptop (Windows: Snipping Tool, then Record; Mac: Cmd+Shift+5).
+
+Set the phone up this way first, or answers take too long (project log row 121):
+
+- **Termux and Chrome side by side in split screen** (Recents, tap the Termux icon, "Open in split screen view", then pick Chrome). With Chrome alone on screen, Android moves the hidden Termux onto slower cores and demo 1 took 150 s; side by side it took 64 s.
+- **In Termux, run `export HF_HUB_OFFLINE=1` before starting Ollama and the app.** Without it, the search spends about 20 s trying to reach Hugging Face before it uses its saved copy.

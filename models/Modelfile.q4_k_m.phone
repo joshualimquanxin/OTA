@@ -2,9 +2,10 @@
 # Build it once the GGUF is in the same folder as this file:
 #   ollama create ota-q4 -f Modelfile.q4_k_m.phone
 FROM ./ota-q4_k_m.gguf
-# The six fast cores. Left to choose, Ollama read 44.7 tokens/s and wrote 8.5; on these it read 95.2 and wrote 13.2
-# (project log row 102).
-PARAMETER num_thread 6
+# Four threads, as in Modelfile.q8_0.phone (project log row 121): the count is about the phone's cores, and four beat
+# six at q8_0. Left to choose, Ollama read 44.7 tokens/s and wrote 8.5; on six it read 95.2 and wrote 13.2 (row 102).
+# Four is untimed at q4_k_m.
+PARAMETER num_thread 4
 # The rest is as in Modelfile.q4_k_m, which says why, including why there is no SYSTEM or TEMPLATE line.
 PARAMETER num_ctx 8192
 PARAMETER temperature 0.2
