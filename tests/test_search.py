@@ -343,6 +343,22 @@ def test_the_plain_embedder_avoids_the_setup_that_gave_random_vectors_on_the_pho
 
 
 @pytest.mark.skipif(not minilm_cached(), reason="all-MiniLM-L6-v2 isn't in this machine's Hugging Face cache")
+def test_the_plain_embedder_embeds_64_texts_at_a_time(plain_embedder, monkeypatch):
+    """Building an index embeds every piece. All 1,650 at once took several GB on the phone and Android closed
+    Termux (debug log, 3 Nov), so they go 64 at a time, as the laptop's embedder does, with the same vectors."""
+    texts = ["snake bite", "My friend is shivering hard and slurring his words at 3,000 m in Nepal. " * 30]
+    texts += [f"step {i}: move the person to shade and cool them with water" for i in range(128)]
+    sizes = []
+    forward = plain_embedder.model.forward
+    monkeypatch.setattr(plain_embedder.model, "forward", lambda **batch: sizes.append(len(batch["input_ids"])) or forward(**batch))
+    found = plain_embedder.encode(texts)
+    assert sizes == [64, 64, 2]
+    alone = np.concatenate([plain_embedder.encode([text]) for text in texts])
+    assert found.dtype == np.float32 and found.shape == (130, 384)
+    assert np.abs(found - alone).max() < 1e-5
+
+
+@pytest.mark.skipif(not minilm_cached(), reason="all-MiniLM-L6-v2 isn't in this machine's Hugging Face cache")
 def test_the_plain_embedder_finds_the_saved_index(plain_embedder):
     """The name goes into the saved index's file name, so the phone reuses the laptop's embeddings."""
     assert plain_embedder.name == search.EMBEDDING_MODEL

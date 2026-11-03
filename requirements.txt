@@ -10,6 +10,7 @@ peft==0.21.2
 trl==1.16.0
 accelerate==1.15.0
 datasets==5.1.0
+sentencepiece==0.2.2    # llama.cpp's GGUF converter imports it for every Qwen model, though Qwen3 has no sentencepiece file
 
 # sources and search
 pypdf==6.21.2

@@ -26,6 +26,12 @@ def test_the_laptop_stand_ins_run_on_ollama_under_experiment_dev():
     assert (load_variant("dev-b1").backend, load_variant("dev-b1").experiment, load_variant("dev-b1").prompt) == ("ollama", "dev", "tuned-fewshot")
 
 
+@pytest.mark.parametrize("name, model", [("e1-sft-3ep-q4", "ota-q4"), ("e1-sft-3ep-q8", "ota-q8")])
+def test_the_exported_model_runs_on_ollama_with_the_prompt_it_was_trained_on(name, model):
+    v = load_variant(name)
+    assert (v.backend, v.experiment, v.model, v.adapter, v.prompt) == ("ollama", "dev", model, None, "tuned")
+
+
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
             "e1-sft-qwen35-0.8b")
 
