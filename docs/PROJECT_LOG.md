@@ -56,7 +56,7 @@ What we have done, what we will do, and why we chose each thing over the alterna
 | Tue 27 Oct | Drafted test questions and trick questions in the sheet (Joshua, evening) |
 | Fri 30 Oct | Quiz 7 (Agents) in class; nothing due |
 | Mon 2 Nov | Each member finishes the sampled test questions in their check file, Darren also the 10 sampled trick questions (row 54; moved from Sat 31 Oct, then Sun 1 Nov, row 94); judge check (T6, F7); E4 results (S5); app screen (T3) |
-| Fri 6 Nov (to be confirmed) | Wi-Fi-off test after class, 2 hours, all together, on Joshua's phone with the laptop as fallback (row 109) |
+| Fri 6 Nov, 11:30 am | Wi-Fi-off test right after class ends (time set by Joshua on 3 Nov), 2 hours, all together, on Joshua's phone with the laptop as fallback (row 109) |
 | Sat 7 Nov | Feature freeze |
 | Tue 10 Nov | Report sections written |
 | Thu 12 Nov | Contribution statements; presentation practice (to be confirmed) |
