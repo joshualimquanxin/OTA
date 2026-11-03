@@ -45,6 +45,7 @@ DEFAULT_CHUNKS = Path("data/processed/chunks_400.jsonl")
 INDEX_DIR = Path("data/index")
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MAX_WORD_PIECES = 256  # where all-MiniLM stops reading
+BATCH_SIZE = 64  # texts embedded at once, so building an index takes little memory, even on the phone
 RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 METHODS = ("bm25", "dense", "hybrid", "rerank", "steps")
 ASSISTANT_METHOD = "steps"  # the one search_manuals uses; a run records it (config.yaml, search_method)
@@ -75,7 +76,7 @@ class Embedder:
         self.model = SentenceTransformer(name, device=device)
 
     def encode(self, texts: list[str]) -> np.ndarray:
-        return self.model.encode(list(texts), normalize_embeddings=True, batch_size=64, show_progress_bar=False,
+        return self.model.encode(list(texts), normalize_embeddings=True, batch_size=BATCH_SIZE, show_progress_bar=False,
                                  convert_to_numpy=True).astype(np.float32)
 
 
@@ -83,8 +84,9 @@ class PlainEmbedder:
     """The same vectors as ``Embedder`` from plain transformers, for the phone: scikit-learn won't build in
     Termux, and sentence-transformers needs it (project log row 102). Mean of the word-pieces, cut at 256 as
     the model's own settings say, then unit length. Eager attention on one thread, because PyTorch 2.15 in
-    Termux gave a different vector each run with the default attention on 8 threads. Used with
-    OTA_EMBEDDER=plain; the name stays the model's, so the laptop's saved index is found."""
+    Termux gave a different vector each run with the default attention on 8 threads. ``BATCH_SIZE`` texts at a
+    time, as ``Embedder`` does: all 1,650 pieces in one batch took several GB and Android closed Termux (debug log,
+    3 Nov). Used with OTA_EMBEDDER=plain; the name stays the model's, so the laptop's saved index is found."""
 
     def __init__(self, name: str = EMBEDDING_MODEL):
         import torch
@@ -97,7 +99,12 @@ class PlainEmbedder:
         self.model = AutoModel.from_pretrained(name, attn_implementation="eager").eval()
 
     def encode(self, texts: list[str]) -> np.ndarray:
-        batch = self.tokenizer(list(texts), return_tensors="pt", truncation=True, max_length=MAX_WORD_PIECES,
+        texts = list(texts)
+        return np.concatenate([self._encode_batch(texts[start:start + BATCH_SIZE])
+                               for start in range(0, len(texts), BATCH_SIZE)])
+
+    def _encode_batch(self, texts: list[str]) -> np.ndarray:
+        batch = self.tokenizer(texts, return_tensors="pt", truncation=True, max_length=MAX_WORD_PIECES,
                                padding=True)
         with self.torch.no_grad():
             words = self.model(**batch).last_hidden_state
