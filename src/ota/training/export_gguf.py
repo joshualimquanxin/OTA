@@ -1,6 +1,6 @@
 """A trained adapter as the GGUF file Ollama runs: the console's GGUF export job (owner: M).
 
-    python -m ota.training.export_gguf --adapter models/adapters/<run> --quant q4_k_m
+    python -m ota.training.export_gguf --adapter models/adapters/<run> --quant q4_k_m [--name ota-granite]
 
 1. Find the base the adapter was trained on: its name is in ``adapter_config.json``, its commit in the
    training run's ``env.txt``. An adapter's changes mean nothing on any other weights, so the export stops
@@ -8,7 +8,8 @@
 2. Merge the adapter into the base on the CPU (``merge_adapter``).
 3. Convert the result to a GGUF at f16 with llama.cpp's ``convert_hf_to_gguf.py``.
 4. Quantise that with llama.cpp's ``llama-quantize``, unless the quant is f16, and write
-   ``models/ota-<quant>.gguf``. Its size and sha256 are printed, to check a copy against.
+   ``models/<name>-<quant>.gguf``. Its size and sha256 are printed, to check a copy against. The name is ``ota``
+   unless ``--name`` gives another, so a second base's export doesn't replace the first's file.
 
 Every check runs before step 2, since loading a model takes minutes.
 
@@ -17,7 +18,7 @@ llama.cpp comes from the folder in ``LLAMA_CPP_DIR``: the source tree of one rel
 imports its own ``conversion`` and ``gguf-py`` from the tree, so the only package it adds to
 ``requirements.txt`` is sentencepiece (``check_converter_package``).
 
-The work happens in ``models/export-<quant>/`` and the file moves into place once whole, so a job that
+The work happens in ``models/export-<name>-<quant>/`` and the file moves into place once whole, so a job that
 stops leaves any earlier file alone. A requeued job starts again from the top and clears that folder.
 """
 
@@ -38,6 +39,8 @@ from ota import runs
 
 QUANTS = {"q4_k_m": "Q4_K_M", "q8_0": "Q8_0", "f16": None}  # llama-quantize's name for each; f16 is the converter's own output
 MODELS_DIR = Path("models")
+DEFAULT_NAME = "ota"
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # a file name, never a path
 LLAMA_DIR = "LLAMA_CPP_DIR"
 CONVERTER = "convert_hf_to_gguf.py"
 QUANTIZER = "llama-quantize"
@@ -160,17 +163,19 @@ def _run(argv: list) -> None:
     subprocess.run([str(part) for part in argv], check=True)
 
 
-def export(adapter: Path, quant: str, *, models_dir: Path = MODELS_DIR, merge: Callable = merge_adapter,
-           run: Callable = _run) -> Path:
-    """Write ``ota-<quant>.gguf`` in ``models_dir`` and print its size and sha256. ``merge`` and ``run`` are the
+def export(adapter: Path, quant: str, *, name: str = DEFAULT_NAME, models_dir: Path = MODELS_DIR,
+           merge: Callable = merge_adapter, run: Callable = _run) -> Path:
+    """Write ``<name>-<quant>.gguf`` in ``models_dir`` and print its size and sha256. ``merge`` and ``run`` are the
     two steps that need a real model and llama.cpp; tests pass stand-ins for them."""
+    if not NAME.fullmatch(name):
+        raise ExportError(f"--name {name} isn't a plain file name: use letters, digits, '.', '_' and '-'")
     converter, quantizer = llama_tools(os.environ.get(LLAMA_DIR))
     model, commit = training_base(adapter)
     check_weights(model, commit)
     check_converter_package()
 
-    output = models_dir / f"ota-{quant}.gguf"
-    work = models_dir / f"export-{quant}"
+    output = models_dir / f"{name}-{quant}.gguf"
+    work = models_dir / f"export-{name}-{quant}"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
@@ -200,12 +205,13 @@ def export(adapter: Path, quant: str, *, models_dir: Path = MODELS_DIR, merge: C
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the command; returns 0, or 2 (with one sentence on stderr) when a check refuses or a step fails."""
     parser = argparse.ArgumentParser(prog="python -m ota.training.export_gguf",
-                                     description="Merge a trained adapter into its base and write models/ota-<quant>.gguf.")
+                                     description="Merge a trained adapter into its base and write models/<name>-<quant>.gguf.")
     parser.add_argument("--adapter", type=Path, required=True, help="the adapter's folder, e.g. models/adapters/<run>")
     parser.add_argument("--quant", required=True, choices=list(QUANTS), help="the GGUF's number format")
+    parser.add_argument("--name", default=DEFAULT_NAME, help="the file's name before the quant (default: ota)")
     args = parser.parse_args(argv)
     try:
-        export(args.adapter, args.quant)
+        export(args.adapter, args.quant, name=args.name)
     except (ExportError, OSError, subprocess.CalledProcessError) as err:
         print("Error: " + " ".join(str(err).split()), file=sys.stderr)
         return 2

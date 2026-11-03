@@ -263,7 +263,7 @@ def test_the_work_folder_is_gone_afterwards(ready):
 def test_a_stopped_job_s_leftovers_are_cleared_by_the_next_run(ready):
     """The cluster can stop a job at any point and start it again from the top."""
     adapter, models = ready
-    leftovers = models / "export-q4_k_m" / "merged"
+    leftovers = models / "export-ota-q4_k_m" / "merged"
     leftovers.mkdir(parents=True)
     (leftovers / "half-written.safetensors").write_bytes(b"half")
     export_gguf.export(adapter, "q4_k_m", models_dir=models, merge=FakeMerge(), run=FakeTools())
@@ -279,6 +279,26 @@ def test_a_tool_that_fails_leaves_the_earlier_file_whole_and_no_half_file(ready,
         export_gguf.export(adapter, "q4_k_m", models_dir=models, merge=FakeMerge(), run=FakeTools(fail=step))
     assert [path.name for path in models.iterdir()] == ["ota-q4_k_m.gguf"]
     assert (models / "ota-q4_k_m.gguf").read_bytes() == b"the earlier export"
+
+
+def test_a_name_gives_another_base_its_own_file_and_leaves_the_first_alone(ready):
+    """Granite's and Qwen3.5-2B's exports would otherwise replace Qwen3-1.7B's ota-q4_k_m.gguf (3 Nov)."""
+    adapter, models = ready
+    models.mkdir(parents=True)
+    (models / "ota-q4_k_m.gguf").write_bytes(b"the first base")
+    output = export_gguf.export(adapter, "q4_k_m", name="ota-granite", models_dir=models, merge=FakeMerge(), run=FakeTools())
+    assert output == models / "ota-granite-q4_k_m.gguf" and output.read_bytes() == b"GGUF quantize"
+    assert (models / "ota-q4_k_m.gguf").read_bytes() == b"the first base"
+    assert sorted(path.name for path in models.iterdir()) == ["ota-granite-q4_k_m.gguf", "ota-q4_k_m.gguf"]
+
+
+@pytest.mark.parametrize("name", ["../ota", "models/ota", "", "-ota", "ota q4"])
+def test_a_name_that_is_not_a_plain_file_name_is_refused_before_anything_loads(ready, name):
+    adapter, models = ready
+    merge = FakeMerge()
+    with pytest.raises(ExportError, match="plain file name"):
+        export_gguf.export(adapter, "q4_k_m", name=name, models_dir=models, merge=merge, run=FakeTools())
+    assert merge.calls == [] and not models.exists()
 
 
 def test_a_tool_that_writes_nothing_is_an_error_not_a_success(ready):
@@ -384,9 +404,16 @@ def test_an_adapter_that_does_not_load_into_the_base_is_refused(tmp_path, tiny_m
 @pytest.mark.parametrize("quant", ["q4_k_m", "q8_0", "f16"])
 def test_the_console_s_command_takes_all_three(monkeypatch, quant):
     seen = []
-    monkeypatch.setattr(export_gguf, "export", lambda adapter, chosen: seen.append((adapter, chosen)))
+    monkeypatch.setattr(export_gguf, "export", lambda adapter, chosen, name: seen.append((adapter, chosen, name)))
     assert export_gguf.main(["--adapter", f"models/adapters/{RUN}", "--quant", quant]) == 0
-    assert seen == [(Path("models/adapters") / RUN, quant)]
+    assert seen == [(Path("models/adapters") / RUN, quant, "ota")]
+
+
+def test_the_command_passes_a_name_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(export_gguf, "export", lambda adapter, chosen, name: seen.append(name))
+    assert export_gguf.main(["--adapter", "x", "--quant", "q4_k_m", "--name", "ota-qwen35"]) == 0
+    assert seen == ["ota-qwen35"]
 
 
 def test_any_other_quant_is_refused_by_the_command():
@@ -404,7 +431,7 @@ def test_a_refusal_is_one_line_on_stderr(ready, capsys, monkeypatch):
 
 
 def test_a_tool_that_fails_is_reported_as_a_refusal_is(monkeypatch, capsys):
-    def failed(adapter, quant):
+    def failed(adapter, quant, name):
         raise subprocess.CalledProcessError(3, ["llama-quantize", "in.gguf"])
 
     monkeypatch.setattr(export_gguf, "export", failed)
