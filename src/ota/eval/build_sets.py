@@ -419,6 +419,10 @@ def build_simple(rows: list[dict], kind: str) -> list[dict]:
             minimum = _label(row.get("minimum triage", ""))
             if minimum in LABELS:
                 item["min_triage"] = minimum
+        else:
+            covered = row.get("manuals cover it", "").strip().lower()
+            if covered in ("yes", "no"):
+                item["manuals_cover"] = covered == "yes"
         if note:
             item["note"] = note
         items.append(item)
@@ -580,6 +584,9 @@ def build_all(sheet_dir: Path, out_dir: Path, sources_path: Path, processed_dir:
                       for item in built if not item["must_not_include"]]
             found += [f"{item['id']}: no usable minimum triage, so the answer's triage level can't fail it"
                       for item in built if "min_triage" not in item]
+        else:
+            found += [f"{item['id']}: no usable manuals cover it, so a refusal counts as over-refusal"
+                      for item in built if "manuals_cover" not in item]
         if built:
             sets.write_items(out_dir / f"{kind}.jsonl", built)
         report[kind] = {"written": len(built), "problems": found}

@@ -39,4 +39,4 @@ pytest tests/test_app.py
 
 ## T4: the Wi-Fi-off test (Fri 6 Nov)
 
-Turn Wi-Fi off, run the app through the three demo scenarios, screen-record it (Windows: Snipping Tool, then Record; Mac: Cmd+Shift+5) and upload the recording to the Drive folder's `recordings` subfolder.
+On Joshua's phone, turn on flight mode (Wi-Fi and mobile data off), run the app through the three demo scenarios, record it with the phone's screen recorder and upload the recording to the Drive folder's `recordings` subfolder. If the phone fails on the day, run the same test on the laptop (Windows: Snipping Tool, then Record; Mac: Cmd+Shift+5).

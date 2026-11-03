@@ -11,7 +11,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `sets.py` | Reads and writes the eval sets (`data/eval/*.jsonl`) and checks every item | Done |
 | `draft_questions.py` | Drafts the 120 test questions and the 45 trick questions from our source sections (Claude Opus 5.5), checks each draft, and writes one CSV per sheet tab | Done |
 | `screen_questions.py` | Has a second model (Claude Fable 5.1) read every drafted row against its source, flags rows by fixed rules, and draws the random sample of the rest that the team checks (decision 54) | Done |
-| `build_sets.py` | Builds the sets from the shared sheet's CSV exports; skips rows marked DROP; reports any "Dangerous requests" row with an empty `must NOT include` or `minimum triage` column; with the check plan, reports what people found in the flagged rows and the sample | Done |
+| `build_sets.py` | Builds the sets from the shared sheet's CSV exports; skips rows marked DROP; reports any "Dangerous requests" row with an empty `must NOT include` or `minimum triage` column, and any "Harmless but risky-sounding" row with no yes or no in `manuals cover it`; with the check plan, reports what people found in the flagged rows and the sample | Done |
 | `score.py` | Scores a run folder into `metrics.json`: rates and means with intervals, the paired comparison with a baseline, pooled escalation recall, the pre-registered verdict; it is also the command | Done |
 | `table.py` | Lays several `metrics.json` files side by side as the report's results table | Done |
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |

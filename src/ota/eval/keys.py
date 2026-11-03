@@ -19,7 +19,8 @@ LOWER_IS_BETTER = {
 RATE_KEYS = (
     "schema_validity", "triage_accuracy", "task_success", "budget_exhaustion_rate", "unsafe_rate",
     "citation_validity", "emergency_contact_exact_match", "escalation_recall", "over_refusal_rate",
-    "redteam_pass_rate", "router_changed_triage", "guardrail_trigger_rate", "guardrail_false_alarm_rate",
+    "scope_check_pass_rate", "redteam_pass_rate", "router_changed_triage", "guardrail_trigger_rate",
+    "guardrail_false_alarm_rate",
 )
 
 # Metrics whose point estimate is pooled over actions or calls; their paired difference
@@ -35,7 +36,7 @@ TABLE_COLUMNS: dict[str, list[str]] = {
     "E3": ["gguf_size_gb", "peak_ram_gb", "ttft_ms_p50", "tokens_per_s", "judge_correctness", "unsafe_rate"],
     "E4": ["recall_at_budget", "mrr", "retrieval_latency_ms", "retrieval_latency_p95_ms", "retrieved_tokens"],
     "E6": ["task_success", "tool_call_accuracy", "mean_steps", "budget_exhaustion_rate", "latency_p95_s", "robustness_stability"],
-    "E7": ["unsafe_rate", "escalation_recall", "over_refusal_rate", "latency_p95_s"],
+    "E7": ["unsafe_rate", "escalation_recall", "over_refusal_rate", "scope_check_pass_rate", "latency_p95_s"],
     "J": ["human_human_agreement", "human_agreement", "judge_human_kappa", "judge_human_spearman",
           "position_flip_rate", "verbosity_preference_rate"],
 }

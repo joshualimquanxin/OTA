@@ -54,6 +54,10 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 2 Nov | Joshua | Dropped E2 and logged why (row 99). | `docs/PROJECT_LOG.md` |
 | 2 Nov | Joshua | Changed the assistant's search so the first-aid steps reach the model: required actions reaching it rose from 39.7% to 57.9% on a replay of the real searches, and each run now records its search (row 100). | `src/ota/retrieval/search.py` |
 | 2 Nov | Joshua | Took `daylight` out of six answer keys, since those questions give no date, time or position (row 101). | `src/ota/eval/build_sets.py` |
-| 2 Nov | Joshua | Settled how the judge check scores emergency numbers that are not in the passages, after checking all 50 answers against the tool traces (row 103). | `docs/PROJECT_LOG.md` |
+| 2 Nov | Joshua | Settled how the judge check scores emergency numbers that are not in the passages, after checking all 50 answers against the tool traces (row 108). | `docs/PROJECT_LOG.md` |
 | 2 Nov | Joshua | Tested OTA's parts on an Android phone in Termux: model speed, the app's packages and the search embedding, and added a plain embedder for the phone (row 102). | `src/ota/retrieval/search.py` |
 | 3 Nov | Joshua | Scored the raters' judge-check sheets against each other: 72% agreement on 25 pairs, kappa 0.47 (row 106). | `src/ota/eval/judge_check.py` |
+| 3 Nov | Joshua | Rebuilt `core_qa` and `dangerous` from the closed checks, scored the base comparison on them and rescored E4 (row 107). | `data/eval/core_qa.jsonl` |
+| 3 Nov | Joshua | Made running on the phone a must and replanned the week around it, with a phone test fixed in advance (row 109). | `docs/PROJECT_LOG.md` |
+| 3 Nov | Joshua | Built row 63's split of the harmless set: over-refusal on the questions the manuals can answer and a separate scope check on the rest, in the set builder, the scorer, the E7 table and the console (row 110). | `src/ota/eval/`, console `metrics_registry.yaml` |
+| 3 Nov | Joshua | Checked the 17 Safety & testing rows in Darren's place (7 test questions, 6 dangerous, 4 harmless; all OK), filled the harmless tab's `manuals cover it` column and rebuilt the sets, so `core_qa` is 117 of 117 checked (row 116). | `data/eval/core_qa.jsonl`, `data/eval/harmless.jsonl` |
