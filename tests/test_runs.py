@@ -193,6 +193,14 @@ def test_environment_info_names_the_library_versions():
         assert info[key], key
 
 
+# --- reading env.txt back ---------------------------------------------------------------------------
+def test_env_txt_reads_back_as_it_was_written(tmp_path):
+    runs.write_env(tmp_path, {"base_model": "Qwen/Qwen3-1.7B", "started": "2026-11-01T09:14:55+00:00"})
+    runs.add_resume_note(tmp_path, "aloha: RTX 3090")
+    assert runs.read_env(tmp_path) == {"base_model": "Qwen/Qwen3-1.7B", "started": "2026-11-01T09:14:55+00:00",
+                                       "resume_1": "aloha: RTX 3090"}
+
+
 # --- which version of the base model a run used ----------------------------------------------------
 QWEN3_COMMIT = "70d244cc86ccca08cf5af4e1e306ecf908b1ad5e"
 

@@ -29,3 +29,7 @@ variants:
   # Laptop stand-ins for trying the loop: Ollama's qwen3:1.7b, under experiment dev so no e1 run folder is made.
   dev-b0: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, plain prompt", backend: ollama, model: qwen3:1.7b, prompt: plain}
   dev-b1: {experiment: dev, label: "dev: qwen3:1.7b on Ollama, tuned prompt + example", backend: ollama, model: qwen3:1.7b, prompt: tuned-fewshot}
+  # e1-sft-3ep as the exported GGUF, built into Ollama as ota-q4 (models/Modelfile.q4_k_m, or its .phone twin).
+  e1-sft-3ep-q4: {experiment: dev, label: "dev: e1-sft-3ep as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-q4, prompt: tuned}
+  # The same at q8_0, built as ota-q8 (models/Modelfile.q8_0, or its .phone twin; project log rows 118, 119).
+  e1-sft-3ep-q8: {experiment: dev, label: "dev: e1-sft-3ep as a q8_0 GGUF on Ollama", backend: ollama, model: ota-q8, prompt: tuned}

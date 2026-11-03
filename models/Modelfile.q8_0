@@ -1,0 +1,8 @@
+# The Ollama model for the laptop at q8_0, the level that kept demo 1's answer where q4_k_m lost it (project log
+# rows 118 and 119). Build it once the GGUF export has written the file next to this one:
+#   ollama create ota-q8 -f models/Modelfile.q8_0
+FROM ./ota-q8_0.gguf
+# The same settings as Modelfile.q4_k_m, which says why, including why there is no SYSTEM or TEMPLATE line.
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9

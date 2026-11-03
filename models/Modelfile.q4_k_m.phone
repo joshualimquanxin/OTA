@@ -1,0 +1,11 @@
+# The Ollama model for the phone (Galaxy S24 Ultra, Ollama in Termux): Modelfile.q4_k_m plus the thread count.
+# Build it once the GGUF is in the same folder as this file:
+#   ollama create ota-q4 -f Modelfile.q4_k_m.phone
+FROM ./ota-q4_k_m.gguf
+# The six fast cores. Left to choose, Ollama read 44.7 tokens/s and wrote 8.5; on these it read 95.2 and wrote 13.2
+# (project log row 102).
+PARAMETER num_thread 6
+# The rest is as in Modelfile.q4_k_m, which says why, including why there is no SYSTEM or TEMPLATE line.
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9

@@ -57,7 +57,7 @@ pytest
 - **Sources:** the PDFs are in the Drive folder's `sources` subfolder, each named by its ID in [data/DATA_CARD.md](data/DATA_CARD.md) (`ifrc2025.pdf`), with the chunker's settings for each in `data/sources.yaml`. Copy that folder into `data/raw/`, or run the chunker with `--raw` pointing at it. Nothing in `data/raw/` or `data/processed/` goes to GitHub.
 - **Pieces and cleaned text:** made by the chunker (`python -m ota.retrieval.chunk`; Xavier runs it in task S2) and shared in `sources/processed` in Drive; copy them to `data/processed/` if you don't run it yourself. The search saves its index in `data/index/` (not in git) and rebuilds it when the pieces change.
 - **Base model:** `Qwen/Qwen3-1.7B` from Hugging Face. The cluster downloads it through the console (Setup actions). On a laptop the tests only need its tokenizer: `hf download Qwen/Qwen3-1.7B tokenizer.json tokenizer_config.json vocab.json merges.txt config.json`.
-- **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-q4 -f models/Modelfile.q4_k_m`. The download link goes here after the first export.
+- **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-q8 -f models/Modelfile.q8_0` (or `ota-q4` from `models/Modelfile.q4_k_m`; E3 picks the level). On the phone, use the `.phone` twin, which adds the thread count. The download link goes here after the first export.
 
 ## Running things
 
@@ -76,7 +76,7 @@ python -m ota.tools emergency_contacts country_code=NP                     # run
 streamlit run src/ota/app/ui.py                                            # the app screen (run from the repo root)
 ```
 
-Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness's three commands are above: `ota.eval.build_sets` builds the sets, `ota.eval.harness` answers a set with one variant (the console's eval job runs it on the cluster with `--generate-only`), and `ota.eval.score` scores a run folder. The router training and the GGUF export are next on Joshua's list (see the project log); the router training is one command that takes `--config`, and the export is `python3 -m ota.training.export_gguf --adapter <models/adapters/...> --quant <q4_k_m or q8_0 or f16>`.
+Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness's three commands are above: `ota.eval.build_sets` builds the sets, `ota.eval.harness` answers a set with one variant (the console's eval job runs it on the cluster with `--generate-only`), and `ota.eval.score` scores a run folder. The router training is next on Joshua's list (see the project log) and is one command that takes `--config`. The GGUF export is `python3 -m ota.training.export_gguf --adapter <models/adapters/...> --quant <q4_k_m or q8_0 or f16>`. It writes `models/ota-<quant>.gguf` and prints the file's size and sha256. It needs the base's weights at the commit in the training run's `env.txt`, and `LLAMA_CPP_DIR` set to a llama.cpp source tree with the same release's `llama-quantize` in `bin/` or `build/bin/`.
 
 Seeds are 42 everywhere (training, data generation, bootstrap). Every run writes `results/runs/<date>_<experiment>_<hash>/` with its `config.yaml`, `env.txt` and `metrics.json`, and every number in the report comes from a `metrics.json`.
 

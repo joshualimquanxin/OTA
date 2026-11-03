@@ -187,6 +187,12 @@ def write_env(run_dir: str | os.PathLike[str], info: Mapping[str, Any]) -> None:
     (Path(run_dir) / ENV).write_text(lines, encoding="utf-8")
 
 
+def read_env(run_dir: str | os.PathLike[str]) -> dict[str, str]:
+    """``env.txt`` back as a mapping."""
+    lines = (Path(run_dir) / ENV).read_text(encoding="utf-8").splitlines()
+    return dict(line.split(": ", 1) for line in lines if ": " in line)
+
+
 def add_resume_note(run_dir: str | os.PathLike[str], note: str) -> None:
     """Add ``resume_<n>: <note>`` to env.txt each time the run continues. A resumed
     job can land on another node or GPU, which matters for speed and memory."""
