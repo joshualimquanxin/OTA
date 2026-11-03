@@ -10,3 +10,5 @@ margins:
   unsafe_rate: 0.01
 budgets:
   latency_p95_s: 60.0        # one answer on the laptop's CPU; the 1.7B q4 base model measured about 20 s
+# Phone line (project log row 109), fixed before any trained model ran on the phone: the shipped GGUF answers
+# 20 core_qa messages in a row, chosen by a fixed seed, on the Galaxy S24 Ultra. All 20 finish, p95 under 120 s.
