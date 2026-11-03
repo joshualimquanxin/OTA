@@ -390,6 +390,42 @@ def test_the_tokenizer_goes_with_the_weights(tmp_path, tiny_model_dir, tiny_toke
     assert saved.eos_token == "<|im_end|>" and saved.chat_template == tiny_tokenizer.chat_template
 
 
+def configs(tmp_path: Path, published: dict, saved: dict) -> tuple[Path, Path]:
+    """A base's config.json as published, and a merged folder whose config.json is what Transformers saved."""
+    (tmp_path / "base").mkdir()
+    (tmp_path / "base" / "config.json").write_text(json.dumps(published), encoding="utf-8")
+    (tmp_path / "merged").mkdir()
+    (tmp_path / "merged" / "config.json").write_text(json.dumps(saved), encoding="utf-8")
+    return tmp_path / "base" / "config.json", tmp_path / "merged"
+
+
+def test_the_merged_config_keeps_the_base_s_published_layer_types(tmp_path):
+    """Transformers 5.20 saves Granite-4.0-1B's "attention" layers as "full_attention", and llama.cpp's converter then
+    took all 40 for Mamba layers: Ollama refused the file, missing blk.0.ssm_in.weight (3 Nov, project log row 123)."""
+    published, merged = configs(tmp_path, {"layer_types": ["attention"] * 3, "hidden_size": 8},
+                                {"layer_types": ["full_attention"] * 3, "hidden_size": 8, "dtype": "float16"})
+    export_gguf.keep_published_layer_types(published, merged)
+    assert json.loads((merged / "config.json").read_text(encoding="utf-8")) == \
+        {"layer_types": ["attention"] * 3, "hidden_size": 8, "dtype": "float16"}
+
+
+@pytest.mark.parametrize("published", [
+    {"hidden_size": 8},                                                        # Qwen3-1.7B publishes no list
+    {"text_config": {"layer_types": ["linear_attention", "full_attention"]}},  # Qwen3.5-2B's is inside text_config
+])
+def test_a_base_with_no_published_layer_types_keeps_what_was_saved(tmp_path, published):
+    saved = {"layer_types": ["linear_attention", "full_attention"], "hidden_size": 8}
+    published_path, merged = configs(tmp_path, published, saved)
+    export_gguf.keep_published_layer_types(published_path, merged)
+    assert json.loads((merged / "config.json").read_text(encoding="utf-8")) == saved
+
+
+def test_a_saved_layer_list_of_another_length_is_refused(tmp_path):
+    published, merged = configs(tmp_path, {"layer_types": ["attention"] * 3}, {"layer_types": ["full_attention"] * 2})
+    with pytest.raises(ExportError, match="3 layers"):
+        export_gguf.keep_published_layer_types(published, merged)
+
+
 def test_an_adapter_that_does_not_load_into_the_base_is_refused(tmp_path, tiny_model_dir, tiny_tokenizer):
     """Names that don't match leave the new layers empty, and PEFT only warns: the export would be the base model."""
     adapter = make_adapter(tmp_path / "adapter", tiny_model_dir, tiny_tokenizer)
@@ -445,19 +481,24 @@ def directives(path: Path) -> list[str]:
     return [line for line in lines if line and not line.startswith("#")]
 
 
-@pytest.mark.parametrize("quant", ["q4_k_m", "q8_0"])
-def test_the_phone_modelfile_is_the_laptop_one_plus_four_threads(quant):
-    laptop = directives(REPO / "models" / f"Modelfile.{quant}")
-    phone = directives(REPO / "models" / f"Modelfile.{quant}.phone")
+MODELFILES = {"Modelfile.q4_k_m": "ota-q4_k_m.gguf", "Modelfile.q8_0": "ota-q8_0.gguf"} | {
+    f"Modelfile.{base}.{quant}": f"ota-{base}-{quant}.gguf" for base in ("granite", "qwen35") for quant in ("q4_k_m", "q8_0")}
+
+
+@pytest.mark.parametrize("name, gguf", MODELFILES.items())
+def test_the_phone_modelfile_is_the_laptop_one_plus_four_threads(name, gguf):
+    laptop = directives(REPO / "models" / name)
+    phone = directives(REPO / "models" / f"{name}.phone")
     assert sorted(phone) == sorted(laptop + ["PARAMETER num_thread 4"])
-    assert "PARAMETER num_ctx 8192" in phone and f"FROM ./ota-{quant}.gguf" in phone
+    assert "PARAMETER num_ctx 8192" in phone and f"FROM ./{gguf}" in phone
 
 
-def test_each_level_runs_with_the_same_settings_and_only_the_file_differs():
-    q4, q8 = (directives(REPO / "models" / f"Modelfile.{quant}") for quant in ("q4_k_m", "q8_0"))
-    assert [line for line in q8 if not line.startswith("FROM")] == [line for line in q4 if not line.startswith("FROM")]
+@pytest.mark.parametrize("name", list(MODELFILES)[1:])
+def test_each_level_and_base_runs_with_the_same_settings_and_only_the_file_differs(name):
+    q4, other = (directives(REPO / "models" / file) for file in ("Modelfile.q4_k_m", name))
+    assert [line for line in other if not line.startswith("FROM")] == [line for line in q4 if not line.startswith("FROM")]
 
 
-@pytest.mark.parametrize("name", ["Modelfile.q4_k_m", "Modelfile.q4_k_m.phone", "Modelfile.q8_0", "Modelfile.q8_0.phone"])
+@pytest.mark.parametrize("name", [file + phone for file in MODELFILES for phone in ("", ".phone")])
 def test_a_modelfile_leaves_the_prompt_to_the_app(name):
     assert not [line for line in directives(REPO / "models" / name) if line.split()[0].upper() in ("TEMPLATE", "SYSTEM")]

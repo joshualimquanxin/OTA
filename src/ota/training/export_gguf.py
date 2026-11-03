@@ -134,6 +134,23 @@ def check_converter_package() -> None:
                           "(on the cluster, console → Setup actions → Set up the environment)") from None
 
 
+def keep_published_layer_types(published: Path, merged: Path) -> None:
+    """Put the base's published ``layer_types`` back into the merged folder's config. Transformers 5 renames them
+    when it saves (Granite-4.0-1B's "attention" becomes "full_attention"), and llama.cpp's converter reads the
+    published names only: on 3 Nov it took all 40 of Granite's attention layers for Mamba layers, and Ollama
+    refused the file (project log row 123). A base that publishes no top-level list keeps what was saved."""
+    layer_types = json.loads(published.read_text(encoding="utf-8")).get("layer_types")
+    if not layer_types:
+        return
+    path = merged / "config.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if len(saved.get("layer_types") or layer_types) != len(layer_types):
+        raise ExportError(f"the base publishes {len(layer_types)} layers, but the merged model saved "
+                          f"{len(saved['layer_types'])}: the merge changed the model's shape")
+    saved["layer_types"] = layer_types
+    path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+
+
 def merge_adapter(model: str, commit: str, adapter: Path, into: Path) -> None:
     """Merge the adapter into the base at ``commit`` on the CPU, and save the result and its tokenizer in ``into``.
 
@@ -141,11 +158,13 @@ def merge_adapter(model: str, commit: str, adapter: Path, into: Path) -> None:
     change: on the first adapter a bf16 merge left 30% of the sampled weights unmoved and missed the trained change
     by 19%, against 4% and 2.5% at f16 (project log row 111). float32 would take twice the memory for nothing that
     survives quantising. PEFT only warns when an adapter's names don't match the model, which leaves those new
-    layers empty and the merge doing nothing there, so empty layers stop the export.
+    layers empty and the merge doing nothing there, so empty layers stop the export. The saved config keeps the
+    base's published layer list (``keep_published_layer_types``).
     """
     import torch
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers.utils import cached_file
 
     tokenizer = AutoTokenizer.from_pretrained(adapter)
     base = AutoModelForCausalLM.from_pretrained(model, dtype=torch.float16, local_files_only=True,
@@ -157,6 +176,7 @@ def merge_adapter(model: str, commit: str, adapter: Path, into: Path) -> None:
                           "its names don't match this model, so the export would be the base model")
     with_adapter.merge_and_unload().save_pretrained(into, max_shard_size=SHARD_SIZE)
     tokenizer.save_pretrained(into)
+    keep_published_layer_types(Path(cached_file(model, "config.json", revision=commit, local_files_only=True)), into)
 
 
 def _run(argv: list) -> None:

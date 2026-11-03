@@ -32,6 +32,18 @@ def test_the_exported_model_runs_on_ollama_with_the_prompt_it_was_trained_on(nam
     assert (v.backend, v.experiment, v.model, v.adapter, v.prompt) == ("ollama", "dev", model, None, "tuned")
 
 
+@pytest.mark.parametrize("name, model, tokenizer", [
+    ("e1-sft-granite4-1b-q4", "ota-granite-q4", "ibm-granite/granite-4.0-1b"),
+    ("e1-sft-granite4-1b-q8", "ota-granite-q8", "ibm-granite/granite-4.0-1b"),
+    ("e1-sft-qwen35-2b-q4", "ota-qwen35-q4", "Qwen/Qwen3.5-2B"),
+    ("e1-sft-qwen35-2b-q8", "ota-qwen35-q8", "Qwen/Qwen3.5-2B"),
+])
+def test_the_other_bases_gguf_render_with_their_own_chat_template(name, model, tokenizer):
+    """Ollama's prompt is rendered here, so a base whose template isn't Qwen3's must name its tokenizer (row 122)."""
+    v = load_variant(name)
+    assert (v.backend, v.experiment, v.model, v.tokenizer, v.prompt) == ("ollama", "dev", model, tokenizer, "tuned")
+
+
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
             "e1-sft-qwen35-0.8b")
 

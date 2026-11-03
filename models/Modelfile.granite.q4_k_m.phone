@@ -1,0 +1,11 @@
+# The Ollama model for the phone (Galaxy S24 Ultra, Ollama in Termux): Modelfile.granite.q4_k_m plus the thread count.
+# Build it once the GGUF is in the same folder as this file:
+#   ollama create ota-granite-q4 -f Modelfile.granite.q4_k_m.phone
+FROM ./ota-granite-q4_k_m.gguf
+# Four threads (project log row 121). With six, demo 1 took 43.8 and 57.2 s with Termux on screen and 85 s in split
+# screen with Chrome; with four, 32.9 and 63.7 s. Left to choose, Ollama was slower still (row 102).
+PARAMETER num_thread 4
+# The rest is as in Modelfile.q4_k_m, which says why, including why there is no SYSTEM or TEMPLATE line.
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
