@@ -419,10 +419,10 @@ def directives(path: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("quant", ["q4_k_m", "q8_0"])
-def test_the_phone_modelfile_is_the_laptop_one_plus_six_threads(quant):
+def test_the_phone_modelfile_is_the_laptop_one_plus_four_threads(quant):
     laptop = directives(REPO / "models" / f"Modelfile.{quant}")
     phone = directives(REPO / "models" / f"Modelfile.{quant}.phone")
-    assert sorted(phone) == sorted(laptop + ["PARAMETER num_thread 6"])
+    assert sorted(phone) == sorted(laptop + ["PARAMETER num_thread 4"])
     assert "PARAMETER num_ctx 8192" in phone and f"FROM ./ota-{quant}.gguf" in phone
 
 
