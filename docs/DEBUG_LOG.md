@@ -269,3 +269,9 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: the summary line said "τ" and "±", and the Windows console writes cp1252, which has neither.
 - Fix: everything the job prints is plain ASCII ("tau", "+/-"); the files it writes stay UTF-8.
 - Verification: run again, the job continued the same run folder, skipped the two finished folds (resume works on a real run), chose, trained seed 42 and wrote `metrics.json` (`20261104_router-smoke_a83abb`).
+
+### 2026-11-04 · router · the phone check's report said the probabilities matched exactly
+- Symptom: `report.json` and `metrics.json` gave the phone-vs-laptop and laptop-vs-cluster differences as 0.0, while the report's own printout said 7.15e-07 for the second.
+- Cause: `runs.write_metrics` (and the report, which uses the same tidying) rounds every number to 4 decimal places, so any difference under 5e-5 is written as 0.
+- Fix: the comparison also stores the difference as text (`max_prob_diff_text`, e.g. `1.8e-06`), and that is what goes into `metrics.json`.
+- Verification: rerun on run `20261104_router_4089ec`: phone `1.8e-06`, cluster `7.2e-07`, both from the raw answer files; `results/router_summary.md` gives these.
