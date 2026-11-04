@@ -12,3 +12,6 @@ budgets:
   latency_p95_s: 60.0        # one answer on the laptop's CPU; the 1.7B q4 base model measured about 20 s
 # Phone line (project log row 109), fixed before any trained model ran on the phone: the shipped GGUF answers
 # 20 core_qa messages in a row, chosen by a fixed seed, on the Galaxy S24 Ultra. All 20 finish, p95 under 120 s.
+# The 20, drawn on 5 Nov before any phone answer (project log row 135): sorted(random.Random(42).sample(
+# sorted core_qa ids, 20)) over the frozen core_qa (117 items, sha256 a28fcb5f35cd8bdb...).
+phone_items: [core-0004, core-0005, core-0012, core-0014, core-0015, core-0018, core-0028, core-0029, core-0030, core-0032, core-0036, core-0055, core-0065, core-0070, core-0077, core-0079, core-0084, core-0089, core-0098, core-0118]
