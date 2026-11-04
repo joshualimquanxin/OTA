@@ -100,7 +100,7 @@ Trip details: Nepal (NP), alpine trail at about 3,000 m, lat 28.40 lon 83.80, gr
 
 The training data is made with the same function, so the model is trained on exactly this line. Any key may be missing; an empty form adds no line.
 
-`lat` and `lon` (both or neither), `date` and `time` are the `daylight` tool's arguments. The app fills `date` and `time` from the laptop's clock when a message is sent (`ota.app.profile.with_clock`), so the laptop's clock must show the local time of the trip. `lat` and `lon` come from the trip form's place (a region picker or typed coordinates, T3). The model should read them straight off the line, so they are written as `lat 28.40 lon 83.80`, with a sign for south and west, and the time as `HH:MM`. `members` stay on the laptop and are not shown to the model for now.
+`lat` and `lon` (both or neither), `date` and `time` are the `daylight` tool's arguments. The app fills `date` and `time` from the laptop's clock when a message is sent (`ota.app.trip.with_clock`), so the laptop's clock must show the local time of the trip. `lat` and `lon` come from the trip form's place (a region picker or typed coordinates, T3). The model should read them straight off the line, so they are written as `lat 28.40 lon 83.80`, with a sign for south and west, and the time as `HH:MM`. `members` stay on the laptop and are not shown to the model for now.
 
 ## Test question (`data/eval/core_qa.jsonl`, made from the shared sheet)
 
