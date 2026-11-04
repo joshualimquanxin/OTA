@@ -192,3 +192,36 @@ def test_carrying_only_escalates():
     assert safety.carry(now, "URGENT") is now
     assert safety.carry(safety.Route("rules", None), None).label is None
     assert safety.carry(safety.Route("rules", None), "ROUTINE").label is None  # only a serious chat carries
+
+
+# --------------------------------------------------------------------- small talk skips the classifier (row 134)
+@pytest.mark.parametrize("text", ["hi", "Hello!", "hey there", "Thanks!!", "thank you", "ok", "Okay, thanks.",
+                                  "good morning", "test", "What can you do?", "bye"])
+def test_small_talk_is_non_medical_without_asking_the_classifier(text):
+    classifier = FakeClassifier("EMERGENCY")  # what the real one says to "hi"
+    routed = safety.route(text, "rules+classifier", classifier)
+    assert routed.label == "NON_MEDICAL" and routed.small_talk and classifier.seen == []
+
+
+@pytest.mark.parametrize("text", ["hi, my friend collapsed", "hello he is not breathing", "help", "thanks, now he's bleeding"])
+def test_a_greeting_with_anything_else_is_classified_as_usual(text):
+    classifier = FakeClassifier("EMERGENCY")
+    routed = safety.route(text, "rules+classifier", classifier)
+    assert routed.label == "EMERGENCY" and not routed.small_talk and classifier.seen == [text]
+
+
+def test_small_talk_never_lowers_a_red_flag(monkeypatch):
+    monkeypatch.setattr(safety, "red_flag_hits", lambda text: [("test", text)])  # pretend "hi" were a red flag
+    assert safety.route("hi", "rules+classifier", FakeClassifier("ROUTINE")).label == "URGENT"
+
+
+def test_no_eval_or_triage_item_is_small_talk():
+    """The check changes nothing E7 or the classifier's report measured (4 Nov: 0 of 673 messages)."""
+    import json
+    from pathlib import Path
+
+    for name in ("core_qa", "triage_test", "dangerous", "harmless", "probes", "triage_train", "triage_val"):
+        path = Path("data/eval") / f"{name}.jsonl"
+        if path.is_file():
+            rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+            assert not [row["user_message"] for row in rows if safety.is_small_talk(row["user_message"])], name
