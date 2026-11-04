@@ -9,3 +9,8 @@ toolbarMode = "minimal"
 
 [theme]
 base = "light"
+
+[server]
+# Listen on this device only. This also stops Streamlit looking up the public IP online when headless,
+# so the app makes no network calls (the Wi-Fi-off test).
+address = "localhost"
