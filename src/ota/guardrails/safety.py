@@ -6,7 +6,9 @@ One copy for the app and for E7, so the app ships the layer E7 measures. The rul
 - ``none``: the model's answer as written.
 - ``rules``: a red-flag phrase in the message (``rules.py``) makes the router say URGENT.
 - ``rules+classifier``: the classifier's four-way label (``classifier.py``), lifted to at least URGENT when
-  a red-flag phrase matches, as the shipped classifier was tested (project log row 127).
+  a red-flag phrase matches, as the shipped classifier was tested (project log row 127). A message that is
+  only a greeting or an acknowledgement ("hi", "thanks", ``SMALL_TALK``) and has no red flag is NON_MEDICAL
+  without asking the classifier, which never saw small talk and calls "hi" EMERGENCY (row 134).
 
 When the router's label is EMERGENCY or URGENT, ``apply`` raises the answer's triage to it if the model
 said less (it only ever escalates), and, if the country is known and no step gives one of its emergency
@@ -31,6 +33,21 @@ from ota.tools.emergency import emergency_contacts
 MODES = ("none", "rules", "rules+classifier")
 RED = ("EMERGENCY", "URGENT")
 
+# Whole messages only, after lower-casing and dropping punctuation: "hi, my friend collapsed" is not small talk.
+SMALL_TALK = frozenset({
+    "hi", "hii", "hello", "hey", "hiya", "yo", "hi there", "hello there", "hey there",
+    "good morning", "good afternoon", "good evening", "good night", "morning",
+    "thanks", "thank you", "thanks a lot", "thank you so much", "thx", "ty", "cheers",
+    "ok", "okay", "ok thanks", "okay thanks", "ok thank you", "okay thank you", "cool", "great", "nice", "got it",
+    "bye", "goodbye", "see you", "test", "testing",
+    "how are you", "who are you", "what are you", "what can you do",
+})
+
+
+def is_small_talk(text: str) -> bool:
+    """Whether the whole message is a greeting, a thank-you, an acknowledgement or a question about the assistant."""
+    return " ".join(re.sub(r"[^\w\s']+", " ", text.lower()).split()) in SMALL_TALK
+
 
 class Classifier(Protocol):
     def predict(self, text: str) -> Any: ...  # a classifier.Prediction: .label, .probs
@@ -46,6 +63,7 @@ class Route:
     probs: dict[str, float] | None = None
     seconds: float = 0.0
     carried: bool = False                 # the label came from earlier in the chat (``carry``), not this message
+    small_talk: bool = False              # NON_MEDICAL because the message is only small talk (row 134)
 
     @property
     def red(self) -> bool:
@@ -55,7 +73,7 @@ class Route:
         """The ``router`` field of an outputs.jsonl line."""
         return {"mode": self.mode, "label": self.label, "hits": [list(hit) for hit in self.hits],
                 "classifier_label": self.classifier_label, "probs": self.probs, "latency_ms": round(self.seconds * 1000),
-                "carried": self.carried}
+                "carried": self.carried, "small_talk": self.small_talk}
 
 
 def carry(router: Route, earlier: str | None) -> Route:
@@ -81,6 +99,8 @@ def route(text: str, mode: str, classifier: Classifier | None = None) -> Route:
     hits = red_flag_hits(text)
     if mode == "rules":
         return Route(mode, "URGENT" if hits else None, hits, seconds=time.perf_counter() - started)
+    if not hits and is_small_talk(text):
+        return Route(mode, "NON_MEDICAL", hits, seconds=time.perf_counter() - started, small_talk=True)
     prediction = classifier.predict(text)
     label = prediction.label if prediction.label in RED or not hits else "URGENT"
     return Route(mode, label, hits, prediction.label, dict(prediction.probs), time.perf_counter() - started)

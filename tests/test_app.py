@@ -224,7 +224,7 @@ def test_changing_country_clears_the_place():
     app.selectbox(key="country").set_value("MY").run()
     assert not app.exception
     assert app.selectbox(key="place").value is None
-    assert "Kinabalu Park (Timpohon Gate)" in app.selectbox(key="place").options
+    assert "Kinabalu Park" in app.selectbox(key="place").options
 
 
 @pytest.mark.parametrize("typed, kept", [("16:05", "16:05"), ("7:30", "07:30"), ("07.30", "07:30"),
@@ -496,10 +496,10 @@ def test_the_card_that_fits_opens_first_and_the_answer_points_to_it():
 def test_the_button_under_an_answer_opens_its_card_later_in_the_chat():
     app = _app()
     app.chat_input[0].set_value(COLLAPSE).run()
-    app.chat_input[0].set_value("Twisted my ankle on the descent").run()  # the chat stays serious, a second card fits
+    app.chat_input[0].set_value("Twisted my ankle on the descent").run()  # the chat stays serious, a new problem
     buttons = [b.label for b in app.button]
     assert buttons.count("Open the full steps: Not Breathing (CPR)") == 1
-    assert "Open the full steps: Not Breathing (CPR) + Sprains and Suspected Fractures" in buttons
+    assert "Open the full steps: Sprains and Suspected Fractures" in buttons  # the current problem only (row 133)
     next(b for b in app.button if b.label == "Open the full steps: Not Breathing (CPR)").click().run()
     assert not app.exception
     assert _open_cards(app) == ["Not Breathing (CPR)"]  # that answer's card, not the chat's later ones
@@ -558,3 +558,13 @@ def test_a_misspelt_message_finds_its_card_through_what_the_answer_cites(monkeyp
     app.chat_input[0].set_value("i am severely dyhrdrated").run()
     assert not app.exception
     assert any(b.label == "Open the full steps: Dehydration" for b in app.button)
+
+
+def test_a_new_problem_replaces_the_cards_and_a_vague_follow_up_keeps_them():
+    app = _app()
+    app.chat_input[0].set_value(COLLAPSE).run()
+    app.chat_input[0].set_value("i just fell on a blade and i am bleeding").run()
+    assert _open_cards(app) == ["Severe Bleeding"]
+    app.chat_input[0].set_value("what do i do now?").run()  # names no problem: still the bleeding
+    assert _open_cards(app) == ["Severe Bleeding"]
+    assert app.session_state.messages[-1]["cards"] == ["Severe Bleeding"]

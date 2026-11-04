@@ -142,10 +142,14 @@ def serious_router(router: safety.Route, text: str) -> safety.Route:
 
 
 def mark_serious(label: str | None, text: str = "") -> None:
-    """Raise the chat's serious state to ``label`` if it is EMERGENCY or URGENT, and keep the cards ``text`` fits."""
+    """Raise the chat's serious state to ``label`` if it is EMERGENCY or URGENT, and make the cards ``text`` fits the
+    chat's cards: the current problem's only (row 133). A message that fits none ("what do I do now?") keeps the
+    last problem's, so a follow-up doesn't lose its card."""
     if label in safety.RED:
         st.session_state.serious = safety.more_serious(st.session_state.get("serious"), label)
-        st.session_state.cards = card_finder.merged(st.session_state.get("cards", []), card_finder.matching(text))
+        found = card_finder.matching(text)
+        if found:
+            st.session_state.cards = found
 
 
 def new_chat() -> None:

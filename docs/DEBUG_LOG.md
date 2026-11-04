@@ -288,3 +288,9 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Fix: the cards were rebuilt from the real sections word for word, lightning from the NWS brochure (row 131), and `tests/test_cards.py` checks every sentence against the IFRC extract and the pieces (letters and digits only, so PDF line breaks, dropped dashes and page footers don't count).
 - Verification: the check finds every sentence of the rebuilt cards, and run on the old cards it finds 1 to 3 sentences of 9 to 15 for seven of them, so it fails on what it should.
 
+### 2026-11-04 · router · "hi" opened the Emergency pop-up
+- Symptom: typing "hi" in the app gave a red EMERGENCY box with every country's number and opened the Emergency pop-up.
+- Cause: the triage classifier labels small talk it never saw in training as serious: "hi" EMERGENCY at 0.45, "hello", "hey there", "good morning" and "test" EMERGENCY; "thanks", "ok" and "what can you do?" are NON_MEDICAL by a little, but EMERGENCY + URGENT passes the 0.421 threshold, so they become URGENT. Its training messages are all about a medical problem or a trip plan.
+- Fix: whole-message small talk with no red flag is NON_MEDICAL before the classifier runs (`safety.SMALL_TALK`, row 134).
+- Verification: `tests/test_safety.py` (small talk skips the classifier; a greeting with anything else doesn't; a red flag still wins; no eval or triage item is small talk).
+
