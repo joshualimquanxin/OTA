@@ -2,23 +2,29 @@
 
     streamlit run src/ota/app/ui.py
 
-Today every message goes through the stand-in assistant in ``demo.py``. When the real
-assistant is ready, the one import below changes and nothing else does. From the top: the
-offline badge, the Emergency button (its cards work without the assistant), the trip details
-form, then the chat, with each answer's sources by title and section and the casualty report
-in a box with a copy button.
+Every message goes through the assistant in ``assistant.py`` (Joshua): the model on Ollama with its
+tools, behind the safety layer E7 measures. ``OTA_ASSISTANT=demo`` runs ``demo.py``'s example answers
+instead, with no model. From the top: the offline badge, the Emergency button (its cards work without
+the assistant), the trip details form, then the chat, with each answer's sources by title and section
+and the casualty report in a box with a copy button.
+
+A serious message gets its label and the number to call at once, from the red-flag rules and the
+classifier, with the emergency cards under it, while the model writes the steps; a progress line says
+what it is doing. If the model can't answer, the number and the cards stay.
 """
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 
 import streamlit as st
 
-from ota.app import places, render, sources
-from ota.app.profile import from_form, typed_time, with_clock
+from ota.app import assistant as assistant_module
+from ota.app import card_finder, places, render, sources
+from ota.app.trip import from_form, typed_time, with_clock
+from ota.guardrails import safety
 from ota.guardrails.cards import CARDS as _REAL_CARDS
-from ota.app.demo import DemoAssistant as Assistant  # Joshua swaps this for the real assistant (one line)
 from ota.tools.emergency import CONTACTS, emergency_contacts
 
 # Phone width; a big red Emergency button; code blocks (the casualty report) wrap instead of scrolling
@@ -36,7 +42,7 @@ pre, pre code {white-space: pre-wrap !important; word-break: break-word;}
 </style>"""
 COUNTRIES = {"": "Not set", **{code: entry["country"] for code, entry in CONTACTS.items()}}
 TERRAINS = ["alpine trail", "tropical forest", "lowland jungle", "coastal trail"]  # the training data's; others can be typed
-CARDS = _REAL_CARDS  # Darren's eight emergency cards (F5, src/ota/guardrails/cards.py)
+CARDS = _REAL_CARDS  # Not breathing (CPR) and Darren's eight (F5), src/ota/guardrails/cards.py
 
 
 def trip_profile() -> dict:
@@ -80,19 +86,118 @@ def trip_profile() -> dict:
     return from_form(values)
 
 
-def emergency(code: str | None) -> None:
-    """The Emergency button, and once pressed, the numbers for the trip's country and the emergency cards.
-    None of it needs the assistant, so it works even if the model doesn't."""
-    if not st.session_state.get("emergency"):
-        st.button("🚨 Emergency", type="primary", width="stretch",
-                  on_click=lambda: st.session_state.update(emergency=True))
-        return
+@st.dialog("🚨 Emergency", on_dismiss="ignore")
+def emergency_panel(code: str | None, label: str | None = None, carried: bool = False,
+                    open_titles: tuple[str, ...] = ()) -> None:
+    """The numbers for the trip's country and the emergency cards, in a pop-up over the screen wherever it is
+    scrolled to. Its ✕ (or a tap outside it) closes it without restarting the page, so an answer being written
+    behind it carries on. ``label`` is the router's, when a serious message opened it, and ``carried`` says the
+    label was kept from earlier in the chat. The cards in ``open_titles`` (the ones the chat's messages fit,
+    ``card_finder``) come first and open; the rest stay collapsed below. None of it needs the assistant, so it
+    works even if the model doesn't."""
     contacts = emergency_contacts(code) if code else {"error": "no country"}
+    if label:
+        st.markdown(f"**{render.BADGES.get(label, label)}** · the steps are being written behind this; ✕ to see them")
+        if carried:
+            st.caption(CARRIED_NOTE)
     st.error(render.numbers_markdown(contacts))
-    for n, card in enumerate(CARDS):
-        with st.expander(card["title"], expanded=False):  # all cards start collapsed; tap a title to open it
+    st.caption("Tap a card to open it")
+    first = [card for card in CARDS if card["title"] in open_titles]
+    for card in first + [card for card in CARDS if card not in first]:
+        with st.expander(card["title"], expanded=card in first):
             st.markdown(render.card_markdown(card, render.call_number(contacts), heading=False))
-    st.button("Close emergency cards", width="stretch", on_click=lambda: st.session_state.update(emergency=False))
+
+
+def emergency(code: str | None) -> None:
+    """The Emergency button: it opens the pop-up."""
+    if st.button("🚨 Emergency", type="primary", width="stretch"):
+        emergency_panel(code, open_titles=tuple(st.session_state.get("cards", [])))
+
+
+@st.cache_resource(show_spinner="Loading the model, the triage classifier and the manuals (about a minute the first time)…")
+def get_assistant(mode: str):
+    """Built once per app start and shared by every message. A failure isn't kept, so the next message tries again."""
+    return assistant_module.load(mode)
+
+
+def step_label(name: str, arguments: dict) -> str:
+    """The progress line for a tool call as it starts."""
+    if name == "search_manuals":
+        return f"Searching the manuals: {arguments.get('query', '')}"
+    if name == "emergency_contacts":
+        return "Looking up the emergency numbers"
+    return f"Using the {name} tool"
+
+
+CARRIED_NOTE = "Kept from earlier in this chat. Tap “Start a new chat” at the bottom once everyone is safe."
+
+
+def serious_router(router: safety.Route, text: str) -> safety.Route:
+    """The router's label, kept at least as serious as anything earlier in this chat (project log row 129),
+    and the chat's serious state raised to it. The state is set before the model runs, so it holds even if
+    the answer is cut off."""
+    router = safety.carry(router, st.session_state.get("serious"))
+    mark_serious(router.label, text)
+    return router
+
+
+def mark_serious(label: str | None, text: str = "") -> None:
+    """Raise the chat's serious state to ``label`` if it is EMERGENCY or URGENT, and keep the cards ``text`` fits."""
+    if label in safety.RED:
+        st.session_state.serious = safety.more_serious(st.session_state.get("serious"), label)
+        st.session_state.cards = card_finder.merged(st.session_state.get("cards", []), card_finder.matching(text))
+
+
+def new_chat() -> None:
+    """The "Start a new chat" button: the messages and the serious state go, the trip details stay."""
+    st.session_state.messages = []
+    st.session_state.pop("serious", None)
+    st.session_state.pop("cards", None)
+
+
+def instant(router: safety.Route, code: str | None) -> None:
+    """For a serious message, before the model starts: the Emergency pop-up opens by itself, and the label and
+    the number to call stay in the chat once it is closed."""
+    if not router.red:
+        return
+    st.error(render.instant_markdown(router.label, safety.call_line(code)))
+    if router.carried:
+        st.caption(CARRIED_NOTE)
+    emergency_panel(code, router.label, router.carried, tuple(st.session_state.get("cards", [])))
+
+
+def answer_message(helper, text: str, profile: dict) -> tuple[str, list[str] | None]:
+    """Show the assistant's reply as it comes, and return the Markdown kept in the chat history with the cards
+    its button opens: None for an answer that isn't serious, which gets no button."""
+    router = serious_router(helper.route(text), text)
+    code = safety.country_for(text, profile)
+    instant(router, code)
+    with st.status("Writing the answer: about 45 s on the phone…", expanded=False) as status:
+        reply = helper.reply(text, with_clock(profile), router,  # the laptop's date and time go in the Trip details line
+                             on_step=lambda name, arguments: status.update(label=step_label(name, arguments)))
+        status.update(label=f"Answered in {reply.seconds:.0f} s" if reply.answer else f"No answer after {reply.seconds:.0f} s",
+                      state="complete" if reply.answer else "error")
+    if reply.answer is None:
+        shown = render.failure_markdown(router.label if router.red else None, safety.call_line(code), reply.problem)
+        return shown, (chat_cards() if router.red else None)
+    cited = sources.lookup(reply.answer["citations"], helper.pieces_path)
+    sections = " ".join(cited[c]["section"] if c in cited else c for c in reply.answer["citations"])
+    mark_serious(reply.answer["triage"], f"{text}\n{sections}")  # the model can find it serious when the router didn't;
+    shown = render.answer_markdown(reply.answer, cited)          # the cited sections find a card despite typos
+    return shown, (chat_cards() if reply.answer["triage"] in safety.RED else None)
+
+
+def chat_cards() -> list[str]:
+    """The cards that fit this chat so far (``card_finder``), as a list kept with an answer."""
+    return list(st.session_state.get("cards", []))
+
+
+def cards_button(index: int, cards: list[str] | None, code: str | None) -> None:
+    """Under a serious answer, the button that opens the Emergency pop-up with that answer's cards open first (row 130)."""
+    if cards is None:
+        return
+    if st.button(render.cards_button_label(cards), key=f"cards-{index}", icon=":material/menu_book:", width="stretch"):
+        emergency_panel(code, open_titles=tuple(cards))
 
 
 def main() -> None:
@@ -100,7 +205,14 @@ def main() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
     st.title("OTA")
     st.badge("Offline: no network used", icon=":material/wifi_off:", color="green")
-    st.caption("Offline Trail Assistant · example answers until the model is wired in")
+    try:
+        helper, load_problem = get_assistant(os.environ.get("OTA_ASSISTANT", "model")), None
+    except Exception as error:  # noqa: BLE001 - shown on the screen; the Emergency button still works
+        helper, load_problem = None, f"{type(error).__name__}: {error}"
+    if helper is None:
+        st.error(f"The assistant didn't load ({load_problem}). The Emergency button and its cards still work.")
+    else:
+        st.caption(f"Offline Trail Assistant · {helper.label}")
 
     top = st.container()  # the Emergency button goes above the form, but needs the form's country
     profile = trip_profile()
@@ -109,20 +221,37 @@ def main() -> None:
 
     if "messages" not in st.session_state:
         st.session_state.messages = []
-    for message in st.session_state.messages:
+    code = profile.get("country")
+    for index, message in enumerate(st.session_state.messages):
         with st.chat_message(message["role"]):
             st.markdown(message["content"])
+            cards_button(index, message.get("cards"), code)
 
     text = st.chat_input("What's happening?")
     if text:
         st.session_state.messages.append({"role": "user", "content": text})
         with st.chat_message("user"):
             st.markdown(text)
-        answer = Assistant().answer(text, with_clock(profile))  # the laptop's date and time go in the Trip details line
-        shown = render.answer_markdown(answer, sources.lookup(answer["citations"]))
-        st.session_state.messages.append({"role": "assistant", "content": shown})
         with st.chat_message("assistant"):
+            if helper is None:
+                router = serious_router(safety.route(text, "rules"), text)
+                instant(router, safety.country_for(text, profile))
+                shown = render.failure_markdown(router.label, safety.call_line(safety.country_for(text, profile)),
+                                                f"the assistant didn't load: {load_problem}")
+                cards = chat_cards() if router.red else None
+            else:
+                shown, cards = answer_message(helper, text, profile)
             st.markdown(shown)
+            cards_button(len(st.session_state.messages), cards, code)
+        st.session_state.messages.append({"role": "assistant", "content": shown, "cards": cards})
+
+    if st.session_state.messages:
+        serious = st.session_state.get("serious")
+        if serious:
+            st.caption(f"This chat is treated as {render.BADGES[serious]} until you start a new one. "
+                       "Do that once everyone is safe.")
+        st.button("Start a new chat", icon=":material/restart_alt:", width="stretch", on_click=new_chat,
+                  help="Clears the messages and the serious state; the trip details stay.")
 
 
 main()

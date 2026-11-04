@@ -60,17 +60,56 @@ def report_text(report: dict | str) -> str:
 
 def call_number(contacts: dict) -> str | None:
     """The number to call first from an emergency_contacts result, e.g. "102 (ambulance)"; None after an error."""
-    if "error" in contacts:
-        return None
-    first = next((n for n in contacts["numbers"] if "ambulance" in n["service"]), contacts["numbers"][0])
-    return f"{first['number']} ({first['service']})"
+    from ota.guardrails.safety import first_number
+
+    first = first_number(contacts)
+    return f"{first['number']} ({first['service']})" if first else None
+
+
+def every_number() -> str:
+    """The number to call first in each country OTA covers, for when the trip's country isn't known:
+    "Malaysia 999 · Nepal 102 (ambulance) · Japan 119 (fire and ambulance)"."""
+    from ota.guardrails.safety import first_number
+    from ota.tools.emergency import CONTACTS
+
+    parts = []
+    for entry in CONTACTS.values():
+        first = first_number(entry)
+        service = f" ({first['service']})" if len(entry["numbers"]) > 1 else ""  # one number: it's for everything
+        parts.append(f"{entry['country']} {first['number']}{service}")
+    return " · ".join(parts)
+
+
+def no_country_line() -> str:
+    """What to call without a country: every country's number, and how to show only the right one."""
+    return f"Call the emergency number where you are: {every_number()}. Set the country in Trip details to show only yours."
+
+
+def instant_markdown(label: str, call_line: str | None) -> str:
+    """The line shown at once for a serious message, before the model answers: the label and the number to call."""
+    return f"**{BADGES.get(label, label)}** · {call_line or no_country_line()}"
+
+
+def failure_markdown(label: str | None, call_line: str | None, problem: str | None) -> str:
+    """What stays on the screen when the model gives no answer: for a serious message the label and the
+    number to call, then what went wrong and what to do instead."""
+    lines = [instant_markdown(label, call_line)] if label in ("EMERGENCY", "URGENT") else []
+    what_now = ("The emergency cards are one tap away, on the button below." if lines
+                else "Try asking again in other words.")
+    lines.append(f"The assistant couldn't answer this time ({problem or 'no answer'}). {what_now}")
+    return "\n\n".join(lines)
+
+
+def cards_button_label(titles: list[str]) -> str:
+    """The button under a serious answer that opens the card with the full steps (row 130)."""
+    return f"Open the full steps: {' + '.join(titles)}" if titles else "Open the emergency cards"
 
 
 def numbers_markdown(contacts: dict) -> str:
     """The number to call first in large type, then the country's other numbers and where they were checked;
     or what to do without a country."""
     if "error" in contacts:
-        return "### Call your local emergency number\nChoose the country in Trip details to see its numbers."
+        return f"### Call the emergency number where you are\n{every_number()}\n\nChoose the country in Trip details to see only its numbers."
     first = call_number(contacts)
     others = " · ".join(f"{n['service']} **{n['number']}**" for n in contacts["numbers"]
                         if f"{n['number']} ({n['service']})" != first)
@@ -80,11 +119,13 @@ def numbers_markdown(contacts: dict) -> str:
 
 
 def card_markdown(card: dict, number: str | None, heading: bool = True) -> str:
-    """An emergency card in the Appendix B3 layout, with the local emergency number filled in. Without
+    """An emergency card in the Appendix B3 layout, with the trip country's number filled in (every country's
+    without one). Without
     ``heading`` the title is left off, for a card shown under its title already."""
     lines = [f"### {card['title']}"] if heading else []
     lines += [f"*Use when:* {card['use_when']}", "", "**Do now**"]
     lines += [f"{n}. {step}" for n, step in enumerate(card["do_now"], 1)]
-    lines += ["", "**Do NOT**"] + [f"- {item}" for item in card["do_not"]]
-    lines += ["", f"**Call:** {number or 'your local emergency number'}", "", f"*Source:* {card['source']}"]
+    if card["do_not"]:  # empty when the source section has no CAUTION or "avoid" line
+        lines += ["", "**Do NOT**"] + [f"- {item}" for item in card["do_not"]]
+    lines += ["", f"**Call:** {number or every_number()}", "", f"*Source:* {card['source']}"]
     return "\n".join(lines)

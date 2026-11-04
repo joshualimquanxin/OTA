@@ -1,14 +1,21 @@
-"""Eight emergency cards in the Appendix B3 layout.
+"""Nine emergency cards in the Appendix B3 layout (task F5, Darren; rebuilt from the sources 4 Nov, project log row 131).
 
 Each card is a dict with keys: title, use_when, do_now, do_not, call, source.
 ``call`` is always None here; the app fills in the local number from
 ``emergency_contacts`` (``render.card_markdown``).
 
-All first-aid steps and CAUTION items are copied word for word from
-IFRC International First Aid, Resuscitation and Education Guidelines 2025.
-The source field on each card names the section used.
+Every do_now and do_not line is copied word for word from the section its source field
+names: IFRC International First Aid, Resuscitation and Education Guidelines 2025, and for
+lightning, which IFRC 2025 has no section for, the US National Weather Service brochure.
+Where a line was cut or left out, the comment above the card says so. ``use_when`` is
+ours (Darren's), written for a hiker to recognise the case. ``do_not`` is empty when the
+section has no CAUTION or "avoid" line (hyperthermia). tests/test_cards.py checks every
+sentence against the source text when the extracts are on the machine.
 
-These eight cards replace ``demo.EXAMPLE_CARD`` in ``ui.CARDS`` (task F5).
+On 4 Nov most of the first eight cards were found not to be IFRC's words although they
+said so (2 of 10 lines in IFRC 2025 for heat, 0 of 7 for dehydration), and two named
+sections IFRC 2025 doesn't have; they were rebuilt from the real sections, keeping
+Darren's titles and "use when" lines. Not breathing (CPR) was added first the same day.
 """
 
 from __future__ import annotations
@@ -18,10 +25,16 @@ IFRC = (
     "https://www.ifrc.org/document/international-first-aid-resuscitation-and-education-guidelines "
     "(accessed 24 Oct 2026)"
 )
+NWS = (
+    "US National Weather Service, Lightning Safety (brochure NOAA PA 201752), "
+    "https://www.weather.gov/safety/lightning (accessed 27 Oct 2026)"
+)
 
 # ---------------------------------------------------------------------------
-# 1. Heat illness (Heat stroke)
-# Source: IFRC 2025, Heat-induced illnesses: First aid steps and CAUTION
+# 1. Heat illness (heat stroke)
+# Source: IFRC 2025, Hyperthermia: First aid steps (the step for everyone, then
+# "Severe hyperthermia" steps 1 and 3; its step 2 repeats the first step).
+# IFRC gives no CAUTION or "avoid" line for hyperthermia, so "do_not" is empty.
 # ---------------------------------------------------------------------------
 HEAT_ILLNESS = {
     "title": "Heat Illness (Heat Stroke)",
@@ -30,29 +43,26 @@ HEAT_ILLNESS = {
         "or is unconscious after being in a hot environment"
     ),
     "do_now": [
-        "Ensure the area is safe.",
-        "Move the person to a cool area, preferably air-conditioned.",
-        "Access emergency medical services (EMS).",
-        "Remove excessive clothing.",
-        "Cool the person rapidly by any means available: apply cool water to the skin "
-        "and fan them; place cold wet cloths on the neck, armpits and groin; immerse "
-        "them in cold water if possible.",
-        "If the person is responsive and able to swallow, give cool water to drink.",
-        "Monitor the person's level of response and body temperature. Continue cooling "
-        "until their temperature comes down or EMS arrives.",
+        "Advise the person to stop all physical activity immediately. Help them to rest in a cool "
+        "place and to remove any excess clothing.",
+        "Access EMS immediately. Heatstroke is life-threatening. Be alert to any unusual behaviour "
+        "(aggressive combativeness or drowsiness) or signs of confusion.",
+        "Start cooling the person down immediately. Immerse the person in cold water (1-26°C/33.8-78.8°F) "
+        "for about 15 minutes, or until their temperature has dropped to less than 39°C (102.2°F). If this "
+        "is not possible (e.g. cold water is unavailable or the person is confused and refuses), cool the "
+        "person using any other active cooling technique (e.g. place cool, wet sheets or towels on the "
+        "person or wet them with cold water and place ice packs on their neck and groin areas). Fanning "
+        "the person will also help cool them down.",
     ],
-    "do_not": [
-        "Do NOT give aspirin or paracetamol to reduce temperature.",
-        "Do NOT give fluids by mouth to someone who is unconscious or confused.",
-        "Do NOT leave the person alone.",
-    ],
+    "do_not": [],
     "call": None,
-    "source": f"{IFRC}, Heat-induced illnesses: First aid steps and CAUTION",
+    "source": f"{IFRC}, Hyperthermia: First aid steps (severe hyperthermia)",
 }
 
 # ---------------------------------------------------------------------------
 # 2. Dehydration
-# Source: IFRC 2025, Dehydration: First aid steps and CAUTION
+# Source: IFRC 2025, Dehydration: First aid steps (step 1, a and b, and the ORS
+# recipe, its three lines joined) and Access help (the first line).
 # ---------------------------------------------------------------------------
 DEHYDRATION = {
     "title": "Dehydration",
@@ -61,26 +71,27 @@ DEHYDRATION = {
         "or cannot keep fluids down"
     ),
     "do_now": [
-        "Move the person to a cool, shaded area and encourage them to rest.",
-        "Give oral rehydration solution (ORS) or water with a small amount of salt "
-        "and sugar if ORS is not available. Encourage the person to drink small "
-        "amounts frequently.",
-        "If the person is vomiting, wait a few minutes before trying again.",
-        "Monitor the person's level of response. If they do not improve or become "
-        "unresponsive, access emergency medical services (EMS).",
+        "Reassure the person and give them plenty of fluids to drink.",
+        "In mild cases of dehydration, water is sufficient.",
+        "In more severe cases, give the person an oral rehydration solution (ORS). If this is "
+        "unavailable, give the person apple juice, coconut water or water.",
+        "To create one litre of ORS, combine: half a teaspoon of salt, six teaspoons sugar, "
+        "one litre of drinking water.",
+        "Access EMS if the person’s mental status changes (e.g. confusion) or they become unresponsive.",
     ],
     "do_not": [
-        "Do NOT give large amounts of plain water all at once.",
-        "Do NOT give salt tablets.",
-        "Do NOT give fluids by mouth to someone who is unconscious.",
+        "Any fluids given to the person should be non-alcoholic.",
+        "DO NOT give an ORS to a person experiencing a diabetic hyper crisis as it could have severe "
+        "negative effects and worsen dehydration further.",
     ],
     "call": None,
-    "source": f"{IFRC}, Dehydration: First aid steps and CAUTION",
+    "source": f"{IFRC}, Dehydration: First aid steps; Access help",
 }
 
 # ---------------------------------------------------------------------------
 # 3. Hypothermia
-# Source: IFRC 2025, Accidental hypothermia: First aid steps and CAUTION
+# Source: IFRC 2025, Hypothermia: First aid steps 1 to 5, CAUTION, the note
+# after it, and Access help.
 # ---------------------------------------------------------------------------
 HYPOTHERMIA = {
     "title": "Hypothermia",
@@ -90,29 +101,32 @@ HYPOTHERMIA = {
     ),
     "do_now": [
         "Remove the person from the cold or protect them from further cooling.",
-        "Have the person remove any wet clothes (or help them if they are unable to "
-        "do so). Carefully dry off the person if they are wet. Cover and protect the "
-        "person from the cold.",
-        "If a person is responsive and shivering, let them warm up using a sleeping "
-        "bag or a blanket. If they can swallow, give them a warm, sugary drink "
-        "(e.g. hot chocolate) or some high-energy food.",
+        "Have the person remove any wet clothes (or help them if they are unable to do so). "
+        "Carefully dry off the person if they are wet. Cover and protect the person from the cold.",
+        "If a person is responsive and shivering, let them warm up using a sleeping bag or a "
+        "blanket. If they can swallow, give them a warm, sugary drink (e.g. hot chocolate) or some "
+        "high-energy food.",
+        "If the person is in an altered state of responsiveness and is not shivering, gradually warm "
+        "them using an electric heating blanket. Hot water bottles, heating pads or warm stones can be "
+        "used as alternatives. Be sure there is a layer between the item and the skin to prevent burns.",
         "Reassure the person and monitor their breathing and level of response.",
-        "Access emergency medical services (EMS).",
+        "If the person becomes unresponsive, open their airway and check for breathing.",
+        "For all cases of hypothermia, the first aid provider should access emergency medical care immediately.",
     ],
     "do_not": [
-        "Do NOT rub the person's skin, as this may damage it and the underlying "
-        "muscles further.",
-        "Do NOT apply warm stones directly to the skin as this may burn the person.",
-        "Do NOT give alcohol.",
-        "If the person becomes unresponsive, open their airway and check for breathing.",
+        "Do not rub the person’s skin, as this may damage it and the underlying muscles further.",
+        "Do not apply warm stones directly to the skin as this may burn the person.",
     ],
     "call": None,
-    "source": f"{IFRC}, Accidental hypothermia: First aid steps and CAUTION",
+    "source": f"{IFRC}, Hypothermia: First aid steps, CAUTION and Access help",
 }
 
 # ---------------------------------------------------------------------------
 # 4. Lightning strike
-# Source: IFRC 2025, Lightning injuries: First aid steps and CAUTION
+# Source: NWS, "If someone is struck" (IFRC 2025 has no lightning section). The
+# brochure's "Call 9-1-1." is left out: it is the US number, and the card's Call
+# line gives the trip country's. "Do NOT" holds the brochure's own lines on what
+# doesn't protect and what to keep away from.
 # ---------------------------------------------------------------------------
 LIGHTNING = {
     "title": "Lightning Strike",
@@ -120,29 +134,26 @@ LIGHTNING = {
         "Someone has been struck by lightning or is unresponsive after a thunderstorm"
     ),
     "do_now": [
-        "Ensure the area is safe — move away from the strike site, tall objects and "
-        "open ground, and wait for the storm to pass before approaching.",
-        "It is safe to touch the person immediately — lightning casualties carry no "
-        "residual electrical charge.",
-        "Access emergency medical services (EMS).",
-        "Check the person's level of response. If they are unresponsive and not "
-        "breathing normally, begin CPR.",
-        "If the person is breathing, place them in the recovery position and monitor "
-        "their breathing and level of response.",
-        "Treat any burns by cooling with clean running water for at least 10 minutes.",
+        "Lightning victims do not carry an electrical charge and may need first aid immediately.",
+        "Call for help.",
+        "Give first aid. Begin CPR if you are trained.",
+        "Use an Automatic External Defibrillator if one is available.",
+        "Don’t be a victim. If possible, move the victim to a safer place. Lightning CAN strike twice.",
     ],
     "do_not": [
-        "Do NOT approach the scene if the storm is still active and lightning is "
-        "still striking nearby.",
-        "Do NOT assume the person is dead — lightning victims often respond to CPR.",
+        "Sheds, picnic shelters, tents or covered porches do NOT protect you from lightning.",
+        "Stay away from isolated tall trees, towers or utility poles. Lightning tends to strike the "
+        "taller objects in an area.",
     ],
     "call": None,
-    "source": f"{IFRC}, Lightning injuries: First aid steps and CAUTION",
+    "source": f"{NWS}, If someone is struck; Avoid the lightning threat",
 }
 
 # ---------------------------------------------------------------------------
-# 5. Stings and allergic reactions (anaphylaxis)
-# Source: IFRC 2025, Allergic reactions and anaphylaxis: First aid steps and CAUTION
+# 5. Stings and severe allergic reaction (anaphylaxis)
+# Source: IFRC 2025, Allergic reaction and anaphylaxis: First aid steps
+# (Anaphylaxis, steps 1 to 5), then Insect bites or stings: Other insect bite or
+# sting (steps 2 and 4), CAUTION and Good practice points.
 # ---------------------------------------------------------------------------
 STINGS_ALLERGIC = {
     "title": "Stings and Severe Allergic Reaction (Anaphylaxis)",
@@ -151,33 +162,37 @@ STINGS_ALLERGIC = {
         "or tongue, difficulty breathing, hives all over, or feels faint"
     ),
     "do_now": [
-        "Ensure the area is safe.",
-        "Access emergency medical services (EMS) immediately.",
-        "Help the person use their epinephrine auto-injector (e.g. EpiPen) into the "
-        "outer mid-thigh if they have one. A second dose may be given after 5 to 15 "
-        "minutes if there is no improvement.",
-        "Help the person sit up in the position that makes it easiest to breathe, "
-        "or lie down with their legs raised if they feel faint. If they are "
-        "unconscious, place them in the recovery position.",
-        "Monitor the person's level of response and breathing until EMS arrives.",
-        "If the person is not breathing normally, begin CPR.",
+        "Access EMS as soon as you recognize that the person is experiencing a severe allergic reaction.",
+        "Help the person to lie down unless they are experiencing breathing difficulties. In that "
+        "case, help them to sit down.",
+        "If the person has an epinephrine autoinjector, help them use it. The best place for "
+        "injection is the middle of the outer side of the thigh. The injection can be administered "
+        "through clothes if the clothes are not thick.",
+        "If a person with symptoms of severe allergic reaction was treated with but did not respond "
+        "to the first dose of epinephrine within five to ten minutes, a second dose may be considered.",
+        "Keep monitoring the person's responsiveness and breathing regularly until EMS is accessed.",
+        "If the stinger is still in the person, remove it as quickly as possible. Gently scrape the area "
+        "with a flat object, such as a bank card or the blunt side of a knife.",
+        "Cool the stung area with ice cubes in a bag of water or a cooling bag to limit swelling, "
+        "itching and pain. If the sting is on the hand, remove the rings.",
     ],
     "do_not": [
-        "Do NOT wait to see if symptoms improve before giving epinephrine.",
-        "Do NOT allow the person to stand or walk.",
-        "Do NOT pinch or squeeze a bee stinger out with tweezers; scrape it away "
-        "with a fingernail or card edge.",
+        "When removing the stinger, avoid using tweezers, your fingers or any other object that can "
+        "pierce or press down on the venom bag, as this will make symptoms worse.",
+        "The person should avoid scratching the bite as this can cause an infection, especially if the "
+        "fingernails are dirty.",
     ],
     "call": None,
     "source": (
-        f"{IFRC}, Allergic reactions and anaphylaxis: First aid steps and CAUTION; "
-        "Bites and stings: Insect stings"
+        f"{IFRC}, Allergic reaction and anaphylaxis: First aid steps (Anaphylaxis); "
+        "Insect bites or stings: Other insect bite or sting, CAUTION and Good practice points"
     ),
 }
 
 # ---------------------------------------------------------------------------
-# 6. Severe external bleeding
-# Source: IFRC 2025, Severe external bleeding: First aid steps and CAUTION
+# 6. Severe bleeding
+# Source: IFRC 2025, Severe bleeding: First aid steps 1 to 6 and the line after
+# them; Guidelines for "Do NOT".
 # ---------------------------------------------------------------------------
 BLEEDING = {
     "title": "Severe Bleeding",
@@ -186,34 +201,31 @@ BLEEDING = {
         "that cannot be stopped by direct pressure"
     ),
     "do_now": [
-        "Ensure the area is safe.",
-        "Put on disposable gloves if available.",
-        "Apply firm, direct pressure to the wound with a clean cloth or sterile "
-        "dressing. Maintain continuous pressure.",
-        "If blood soaks through, add more material on top — do NOT remove the "
-        "first dressing.",
-        "If the bleeding is on a limb and direct pressure is not controlling it, "
-        "apply a tourniquet 5 to 7 cm above the wound. Note the time of application "
-        "on the tourniquet.",
-        "Access emergency medical services (EMS).",
-        "Keep the person warm and still. Monitor their level of response.",
+        "Ask the person to apply direct pressure to their injury with their hands.",
+        "Help the person to lie down.",
+        "Access EMS.",
+        "Apply direct pressure to the bleed. If blood soaks through the dressing, apply a second "
+        "dressing over the first one and apply greater pressure.",
+        "If direct pressure is ineffective and the person is bleeding from an arm or leg, consider "
+        "applying a tourniquet or haemostatic dressing, if available. Continue to put direct pressure "
+        "on the bleed. In the case that a tourniquet is ineffective, you can add a second tourniquet "
+        "above the first.",
+        "Shock is likely to develop from significant bleeding. Help the person into a comfortable "
+        "position and keep them warm by wrapping them in clothing or blankets if necessary.",
+        "If the injured person becomes unresponsive, open their airway and check for breathing after "
+        "stopping the bleeding.",
     ],
     "do_not": [
-        "Do NOT remove an impaled or embedded object; stabilise it in place with "
-        "bulky dressings.",
-        "Do NOT remove or loosen a tourniquet once it has been applied.",
-        "Do NOT apply butter, oil or grease to burns.",
+        "First aid providers should not use pressure points (indirect manual pressure) or ice to stop bleeding.",
     ],
     "call": None,
-    "source": (
-        f"{IFRC}, Severe external bleeding: First aid steps and CAUTION; "
-        "Tourniquet application; Foreign objects"
-    ),
+    "source": f"{IFRC}, Severe bleeding: First aid steps; Guidelines",
 }
 
 # ---------------------------------------------------------------------------
 # 7. Sprains and suspected fractures
-# Source: IFRC 2025, Fractures and joint injuries: First aid steps and CAUTION
+# Source: IFRC 2025, Fractures, sprains and strains: First aid steps 1 to 5, the
+# open-fracture line after them, and CAUTION.
 # ---------------------------------------------------------------------------
 SPRAINS_FRACTURES = {
     "title": "Sprains and Suspected Fractures",
@@ -222,34 +234,29 @@ SPRAINS_FRACTURES = {
         "or a bone is protruding through the skin"
     ),
     "do_now": [
-        "Ensure the area is safe.",
-        "Ask the person to stop moving the injured area.",
-        "Support the injured limb in the position in which you find it.",
-        "If there is an open wound or bone visible, cover loosely with a clean "
-        "sterile dressing.",
-        "Immobilise the injured area with a splint or improvised padding. "
-        "Secure above and below the injury without cutting off circulation.",
-        "Apply an ice pack wrapped in a cloth (if available) to reduce swelling.",
-        "Access emergency medical services (EMS) for all suspected fractures, "
-        "dislocations or open wounds.",
-        "Monitor the person's level of response and circulation below the injury "
-        "(warmth, colour, sensation).",
+        "Help the person keep the injury still.",
+        "Support the injury in a comfortable position to prevent any movement. Keeping the limb "
+        "elevated may help reduce swelling.",
+        "Apply ice or something cold for up to 20 minutes. Cooling for longer than this may damage "
+        "the skin. Ask the person to rest.",
+        "Access emergency medical services (EMS) if the person has a lot of pain or swelling, signs of "
+        "shock, the fracture is in the femur or if the limb is in an abnormal position.",
+        "Reassure the person and ensure they are comfortable.",
+        "If the injury is an open fracture, your priority is to stop the bleeding and limit infection. "
+        "As for any fracture, stabilize the limb. Treat the person for Shock.",
     ],
     "do_not": [
-        "Do NOT push a protruding bone back inside.",
-        "Do NOT attempt to forcefully manipulate or straighten a fractured limb.",
-        "Do NOT give food or water if surgery may be needed.",
+        "Always wrap an icepack in a cloth to avoid damage to the skin.",
     ],
     "call": None,
-    "source": (
-        f"{IFRC}, Fractures and joint injuries: First aid steps and CAUTION; "
-        "Open fractures"
-    ),
+    "source": f"{IFRC}, Fractures, sprains and strains: First aid steps and CAUTION",
 }
 
 # ---------------------------------------------------------------------------
 # 8. Head injury
-# Source: IFRC 2025, Head, neck and spinal injuries: First aid steps and CAUTION
+# Source: IFRC 2025, Head injury and concussion: First aid steps 1 to 3 (step 3's
+# three points as steps), then Spinal injury: First aid steps 3 and the lines
+# after them, since a severe head injury can come with one.
 # ---------------------------------------------------------------------------
 HEAD_INJURY = {
     "title": "Head Injury",
@@ -259,40 +266,82 @@ HEAD_INJURY = {
         "the ear or nose"
     ),
     "do_now": [
-        "Ensure the area is safe.",
-        "Access emergency medical services (EMS).",
-        "Keep the person as still as possible. If you must move them, support the "
-        "head and neck in line with the body at all times.",
-        "If the person is unresponsive, open the airway by tilting the head and "
-        "lifting the chin. Check for breathing. If not breathing normally, begin CPR.",
-        "If the person is breathing and must be moved (e.g. vomiting), use the "
-        "log-roll technique to place them in the recovery position.",
-        "Control any scalp bleeding by applying gentle pressure around the wound "
-        "with a clean dressing — do NOT press directly onto a suspected skull "
-        "fracture.",
-        "Monitor the person's level of response, pupils and breathing until EMS "
-        "arrives.",
+        "Remove the person from their activity and ask them to rest.",
+        "Monitor the person for signs of a concussion and changes in their level of response and breathing.",
+        "If the head injury is severe: Access emergency medical services (EMS).",
+        "Reassure the person and encourage them to keep their head and neck as still as possible. If "
+        "the person is lying down, you may also use your hands or knees to keep their head as still as possible.",
+        "Monitor the person’s level of response and breathing until EMS arrive.",
+        "Ensure minimal handling or movement of the person at all times.",
     ],
     "do_not": [
-        "Do NOT give aspirin or ibuprofen (NSAIDs) — they increase the risk of "
-        "intracranial bleeding.",
-        "Do NOT press directly onto a depressed skull fracture.",
-        "Do NOT leave the person alone or allow them to sleep without monitoring "
-        "their level of response.",
-        "Do NOT remove a helmet if a spinal injury is suspected.",
+        "Do not move the person if you suspect a spinal injury.",
+        "If the person must be moved (e.g. due to danger), it is best done with at least two first aid "
+        "providers, with one keeping the person’s head in line with their spine.",
+    ],
+    "call": None,
+    "source": f"{IFRC}, Head injury and concussion: First aid steps; Spinal injury: First aid steps",
+}
+
+# ---------------------------------------------------------------------------
+# 0. Not breathing (CPR), added by Joshua on 4 Nov 2026 (project log row 129)
+# Source: IFRC 2025, Unresponsive and abnormal breathing (adolescent and adult):
+# First aid steps, with the hand position (Good practice points) and the depth
+# (Guidelines) after step 2. IFRC's step 3 keeps its first and last sentences
+# (the middle, on when rescue breaths help most, is long for a phone screen).
+# Adult CPR has no CAUTION box, so "Do NOT" holds
+# IFRC's own sentences on what to avoid, word for word.
+# ---------------------------------------------------------------------------
+NOT_BREATHING = {
+    "title": "Not Breathing (CPR)",
+    "use_when": (
+        "Someone is unresponsive and their breathing is abnormal (gasping, taking irregular "
+        "breaths) or they are not breathing"
+    ),
+    "do_now": [
+        "Immediately shout for help and ask bystanders to access EMS. If you are alone, access "
+        "EMS yourself, either using a telephone with the speaker function or–if there is no phone "
+        "available nearby–leave the person to access EMS. Do this as quickly as possible.",
+        "Begin chest compressions without delay; push down on the centre of the person’s chest "
+        "at a fast and regular rate (100–120 compressions per minute).",
+        "To achieve more effective chest compressions, the dominant hand should be placed "
+        "against the sternum with the non-dominant hand over the dominant hand.",
+        "Chest compressions should be done to a depth of approximately 5 cm (2 inches); avoid a "
+        "compression depth of more than 6 cm (2.4 inches).",
+        "If able and willing, combine chest compressions with rescue breaths at a ratio of 30:2 (30 "
+        "compressions followed by two breaths). If the first aider is unable or unwilling to provide "
+        "rescue breaths, chest compressions alone should be continued.",
+        "If one is available, ask a bystander to bring an automated external defibrillator as soon as "
+        "possible. Follow the voice prompts, interrupting chest compressions as little as possible.",
+        "Continue to give chest compressions and breaths unless otherwise instructed to pause "
+        "(either by an automated defibrillator or professional responder). Pause compressions if "
+        "the person shows signs of recovery, such as coughing, opening their eyes, speaking or "
+        "moving purposefully and breathing normally.",
+        "If two or more first aid providers are present, alternate giving chest compressions and "
+        "breaths every two minutes to prevent getting tired. Ensure that there is no interruption in "
+        "compressions as the next person takes over.",
+    ],
+    "do_not": [
+        "First aid providers should avoid leaning on the chest between compressions to allow full "
+        "chest wall recoil.",
+        "The provision of rescue breaths should not interrupt chest compressions for more than 10 seconds.",
+        "When possible, first aid providers should perform chest compressions on a firm surface "
+        "but should not significantly delay starting chest compressions to move the person.",
     ],
     "call": None,
     "source": (
-        f"{IFRC}, Head, neck and spinal injuries: First aid steps and CAUTION; "
-        "Concussion and severe TBI; Skull fractures"
+        f"{IFRC}, Unresponsive and abnormal breathing (adolescent and adult): First aid steps; "
+        "Good practice points; Guidelines"
     ),
 }
 
 # ---------------------------------------------------------------------------
-# All eight cards in display order (matches the hazard order in the red-flags
-# sheet and the Appendix B3 section of the team plan).
+# All nine cards in display order: Not breathing first (the case where minutes
+# matter most, added 4 Nov), then Darren's eight in the hazard order of the
+# red-flags sheet and the Appendix B3 section of the team plan.
 # ---------------------------------------------------------------------------
 CARDS: list[dict] = [
+    NOT_BREATHING,
     HEAT_ILLNESS,
     DEHYDRATION,
     HYPOTHERMIA,

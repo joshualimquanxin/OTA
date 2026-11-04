@@ -14,7 +14,7 @@ import yaml
 from conftest import REPO, FakeGroq
 from ota.agent import prompt
 from ota.app import places
-from ota.app.profile import with_clock
+from ota.app.trip import with_clock
 from ota.training import make_sft_data as gen
 from ota.training import sft_data
 from ota.training.teacher import Teacher, TeacherError, TeacherLimit
@@ -364,7 +364,7 @@ def test_every_place_the_training_data_uses_is_one_the_app_offers():
 
 
 def test_the_clock_goes_in_the_trip_details_line_as_the_app_writes_it(tmp_path, tiny_tokenizer):
-    """The app adds the laptop's date and time to every message, trip form or not (ota.app.profile.with_clock)."""
+    """The app adds the laptop's date and time to every message, trip form or not (ota.app.trip.with_clock)."""
     config = make_config(tmp_path, scenarios_per_chunk=8, clock_share=0.5, profile_share=0.5, no_country_share=0.3)
     slots = gen.plan_slots(config, gen.read_chunks(config["chunks"]))
     assert 0.3 * len(slots) <= sum(slot.clock is not None for slot in slots) <= 0.7 * len(slots)

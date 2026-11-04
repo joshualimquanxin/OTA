@@ -275,3 +275,16 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Cause: `runs.write_metrics` (and the report, which uses the same tidying) rounds every number to 4 decimal places, so any difference under 5e-5 is written as 0.
 - Fix: the comparison also stores the difference as text (`max_prob_diff_text`, e.g. `1.8e-06`), and that is what goes into `metrics.json`.
 - Verification: rerun on run `20261104_router_4089ec`: phone `1.8e-06`, cluster `7.2e-07`, both from the raw answer files; `results/router_summary.md` gives these.
+
+### 2026-11-04 · app · the real assistant didn't load inside Streamlit: "Could not import module 'PreTrainedModel'"
+- Symptom: with the model wired in, the screen said the assistant didn't load: the warm-up search failed with `ModuleNotFoundError: Could not import module 'PreTrainedModel'`. The same `load()` worked from a plain Python script, and the search worked inside Streamlit when run from another folder.
+- Cause: `streamlit run src/ota/app/ui.py` puts the script's folder, `src/ota/app`, first on the import path, so the app's `profile.py` replaced Python's own `profile` module. `transformers` imports `cProfile`, which imports `profile` and failed on our file, and `transformers` reported that as the missing class. The demo never loaded `transformers`, so this never showed before.
+- Fix: `src/ota/app/profile.py` is now `src/ota/app/trip.py` (imports updated), and a test fails if any app module is named like a standard-library one.
+- Verification: `import cProfile` with `src/ota/app` first on the path failed before and works now; the screen loaded the model and answered "My friend collapsed and isn't breathing" (JP) through Streamlit's test runner, EMERGENCY with 119 in 23 s.
+
+### 2026-11-04 · cards · the emergency cards said "word for word from IFRC 2025" but mostly weren't
+- Symptom: while wiring the cards to cited IFRC sections, two cards named sections that IFRC 2025 doesn't have ("Heat-induced illnesses", "Lightning injuries"; it has Hyperthermia and no lightning section).
+- Cause: the card lines were paraphrases, not IFRC text. Against the full IFRC 2025 and 2020 extracts, 2 of 10 heat lines, 0 of 7 dehydration, 1 of 8 lightning, 3 of 9 stings, 2 of 10 bleeding, 1 of 11 fractures and 2 of 11 head-injury lines were found; hypothermia had 8 of 9 (its "Do NOT give alcohol" isn't IFRC's). The tests checked the cards' shape and that the source named IFRC, never the text itself.
+- Fix: the cards were rebuilt from the real sections word for word, lightning from the NWS brochure (row 131), and `tests/test_cards.py` checks every sentence against the IFRC extract and the pieces (letters and digits only, so PDF line breaks, dropped dashes and page footers don't count).
+- Verification: the check finds every sentence of the rebuilt cards, and run on the old cards it finds 1 to 3 sentences of 9 to 15 for seven of them, so it fails on what it should.
+

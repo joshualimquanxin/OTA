@@ -12,6 +12,12 @@ URGENT = "Snake bit my ankle 10 minutes ago, Malaysia, about 2 hours from the tr
 PLANNING = "3-day trek in Japan in July, how much water should 4 of us carry and how bad is the heat risk?"
 
 
+@pytest.fixture(autouse=True)
+def demo_assistant(monkeypatch):
+    """The screen tests run on demo.py's answers: no Ollama, model or classifier on the test machine."""
+    monkeypatch.setenv("OTA_ASSISTANT", "demo")
+
+
 # --------------------------------------------------------------------- the stand-in assistant
 def test_the_emergency_scenario_calls_for_help_first_with_nepals_number():
     answer = demo.DemoAssistant().answer(EMERGENCY, {"country": "NP", "altitude_m": 3000})
@@ -122,7 +128,7 @@ def test_the_app_answers_a_message_without_a_browser():
 def test_with_clock_adds_the_date_and_time_without_changing_the_form():
     from datetime import datetime
 
-    from ota.app.profile import with_clock
+    from ota.app.trip import with_clock
 
     form = {"country": "NP", "group_size": 4}
     result = with_clock(form, now=datetime(2026, 10, 24, 16, 5, 59))
@@ -133,7 +139,7 @@ def test_with_clock_adds_the_date_and_time_without_changing_the_form():
 def test_with_clock_keeps_a_date_or_time_the_person_typed():
     from datetime import datetime
 
-    from ota.app.profile import with_clock
+    from ota.app.trip import with_clock
 
     result = with_clock({"time": "18:30"}, now=datetime(2026, 10, 24, 16, 5))
     assert result == {"date": "2026-10-24", "time": "18:30"}
@@ -143,7 +149,7 @@ def test_the_clock_reaches_the_trip_details_line():
     from datetime import datetime
 
     from ota.agent import prompt
-    from ota.app.profile import with_clock
+    from ota.app.trip import with_clock
 
     line = prompt.trip_line(with_clock({"country": "JP"}, now=datetime(2026, 7, 3, 9, 0)))
     assert line == "Trip details: Japan (JP), date 2026-07-03, local time 09:00."
@@ -157,7 +163,7 @@ def _app():
 
 
 def test_the_trip_form_leaves_out_empty_fields():
-    from ota.app.profile import from_form
+    from ota.app.trip import from_form
 
     form = {"country": "NP", "region": " ", "terrain": "alpine trail", "altitude_m": 3000, "group_size": None,
             "lat": 28.4, "lon": 83.8}
@@ -166,7 +172,7 @@ def test_the_trip_form_leaves_out_empty_fields():
 
 
 def test_the_trip_form_sends_lat_and_lon_together_or_not_at_all():
-    from ota.app.profile import from_form
+    from ota.app.trip import from_form
 
     assert from_form({"country": "NP", "lat": 28.4, "lon": None}) == {"country": "NP"}
     assert from_form({"lat": 0.0, "lon": 0.0}) == {"lat": 0.0, "lon": 0.0}  # zero is a place, not an empty field
@@ -224,7 +230,7 @@ def test_changing_country_clears_the_place():
 @pytest.mark.parametrize("typed, kept", [("16:05", "16:05"), ("7:30", "07:30"), ("07.30", "07:30"),
                                          ("25:00", None), ("4pm", None), ("", None)])
 def test_a_typed_time_is_kept_only_when_it_is_a_time(typed, kept):
-    from ota.app.profile import from_form
+    from ota.app.trip import from_form
 
     assert from_form({"time": typed}).get("time") == kept
 
@@ -264,11 +270,21 @@ def test_the_emergency_button_shows_the_cards_with_the_trip_countrys_number():
     assert [b.label for b in app.button] == ["🚨 Emergency"]
 
 
-def test_without_a_country_the_cards_say_to_call_the_local_number():
+EVERY_NUMBER = "Malaysia 999 · Nepal 102 (ambulance) · Japan 119 (fire and ambulance)"
+
+
+def test_without_a_country_the_cards_give_every_countrys_number():
     app = _app()
     app.button[0].click().run()
-    assert "local emergency number" in app.error[0].value
-    assert any("**Call:** your local emergency number" in m.value for m in app.markdown)
+    assert EVERY_NUMBER in app.error[0].value
+    assert any(f"**Call:** {EVERY_NUMBER}" in m.value for m in app.markdown)
+
+
+def test_without_a_country_a_serious_message_shows_every_countrys_number_at_once():
+    app = _app()
+    app.chat_input[0].set_value("Snake bite on my friend's leg, it's swelling").run()
+    assert not app.exception
+    assert any(EVERY_NUMBER in error.value and "Set the country" in error.value for error in app.error)
 
 
 def test_the_screen_says_it_is_offline():
@@ -320,3 +336,225 @@ def test_with_a_country_the_form_stops_asking():
     app = _app()
     app.selectbox(key="country").set_value("NP").run()
     assert not any("right emergency number" in caption.value for caption in app.caption)
+
+
+# --------------------------------------------------------------------- the assistant on the screen (Joshua, 4 Nov)
+def test_a_serious_message_opens_the_emergency_pop_up_before_the_answer():
+    app = _app()
+    app.selectbox(key="country").set_value("JP").run()
+    app.chat_input[0].set_value("Snake bite on my friend's leg, it's swelling").run()
+    assert not app.exception
+    assert any("Call 119 (fire and ambulance) now." in error.value for error in app.error)
+    assert any(caption.value == "Tap a card to open it" for caption in app.caption)  # the pop-up opened by itself
+    titles = [expander.label for expander in app.expander]
+    assert all(card["title"] in titles for card in ui_cards())
+    shown = "\n".join(element.value for element in app.markdown)
+    assert "1. " in shown and "119" in shown
+
+
+def test_a_calm_message_gets_no_instant_line():
+    app = _app()
+    app.chat_input[0].set_value("How do I look after a blister on day 2?").run()
+    assert not app.exception and not app.error
+
+
+def test_when_the_model_cant_answer_the_number_stays(monkeypatch):
+    from ota.app import assistant
+
+    def no_answer(self, text, profile, router=None, on_step=None):
+        return assistant.Reply(None, router, "MY", [], "Ollama isn't running on this machine", 1.0)
+
+    monkeypatch.setattr(assistant.DemoAdapter, "reply", no_answer)
+    app = _app()
+    app.chat_input[0].set_value("Snake bite on my ankle in Malaysia").run()
+    assert not app.exception
+    shown = "\n".join(element.value for element in app.markdown)
+    assert "Call 999 (police, ambulance and fire) now." in shown
+    assert "couldn't answer this time (Ollama isn't running on this machine)" in shown
+    assert "button below" in shown
+    assert any(b.label == "Open the emergency cards" for b in app.button)  # no card fits "snake bite"
+
+
+def test_the_fallback_for_a_calm_message_says_to_ask_again():
+    text = render.failure_markdown(None, None, "the model's answer wasn't in the answer format")
+    assert text.startswith("The assistant couldn't answer") and "other words" in text
+
+
+
+def test_no_app_module_hides_a_standard_library_one():
+    """streamlit run puts src/ota/app first on the import path, so an app module named like a standard one
+    replaces it everywhere: profile.py broke cProfile, and with it transformers, the search and the model (4 Nov)."""
+    import sys
+
+    names = {path.stem for path in (REPO / "src" / "ota" / "app").glob("*.py")}
+    assert not names & set(sys.stdlib_module_names)
+
+
+def ui_cards():
+    from ota.guardrails.cards import CARDS
+
+    return CARDS
+
+
+def test_a_calm_message_doesnt_open_the_pop_up():
+    app = _app()
+    app.chat_input[0].set_value("How do I look after a blister on day 2?").run()
+    assert not any(caption.value == "Tap a card to open it" for caption in app.caption)
+
+
+def test_the_pop_up_closes_with_its_own_x_and_has_no_close_button():
+    app = _app()
+    app.button[0].click().run()
+    assert [b.label for b in app.button] == ["🚨 Emergency"]
+
+
+# --------------------------------------------------------------------- a serious chat, and starting a new one (row 129)
+COLLAPSE = "My friend collapsed and isn't breathing"
+FOLLOW_UP = "how do i do chest compressions"
+
+
+def _popup_open(app) -> bool:
+    return any(caption.value == "Tap a card to open it" for caption in app.caption)
+
+
+def test_a_calm_follow_up_in_a_serious_chat_stays_serious():
+    app = _app()
+    app.selectbox(key="country").set_value("NP").run()
+    app.chat_input[0].set_value(COLLAPSE).run()
+    app.chat_input[0].set_value(FOLLOW_UP).run()
+    assert not app.exception
+    assert _popup_open(app)  # opened again by itself
+    assert any("Kept from earlier in this chat" in caption.value for caption in app.caption)
+    assert any("Call 102 (ambulance) now." in error.value for error in app.error)
+    last = app.session_state.messages[-1]["content"]
+    assert last.startswith("**🔴 EMERGENCY**") and "1. Call 102 (ambulance) now." in last  # the answer was raised
+
+
+def test_a_new_chat_clears_the_messages_and_the_serious_state():
+    app = _app()
+    app.chat_input[0].set_value(COLLAPSE).run()
+    assert any("treated as" in caption.value for caption in app.caption)
+    next(b for b in app.button if b.label == "Start a new chat").click().run()
+    assert app.session_state.messages == [] and "serious" not in app.session_state
+    assert [b.label for b in app.button] == ["🚨 Emergency"]
+    app.chat_input[0].set_value(FOLLOW_UP).run()
+    assert not _popup_open(app) and not app.error
+
+
+def test_the_cpr_card_comes_first_in_the_pop_up():
+    app = _app()
+    app.button[0].click().run()
+    assert app.expander[1].label == "Not Breathing (CPR)"  # [0] is Trip details
+
+
+# --------------------------------------------------------------------- the card that fits opens first (row 130)
+@pytest.mark.parametrize("text, titles", [
+    ("My friend collapsed and isn't breathing", ["Not Breathing (CPR)"]),
+    ("how do i do chest compressions", ["Not Breathing (CPR)"]),
+    ("He’s not breathing", ["Not Breathing (CPR)"]),
+    ("Stung by a wasp and her throat is swelling", ["Stings and Severe Allergic Reaction (Anaphylaxis)"]),
+    ("Fell and hit his head, now confused", ["Head Injury"]),
+    ("Deep cut on the leg, it won't stop bleeding", ["Severe Bleeding"]),
+    ("She collapsed and is bleeding from the head", ["Not Breathing (CPR)", "Severe Bleeding"]),
+    ("Shivering hard after the river crossing", ["Hypothermia"]),
+    ("Twisted my ankle on the descent", ["Sprains and Suspected Fractures"]),
+])
+def test_a_message_finds_the_cards_that_fit(text, titles):
+    from ota.app import card_finder
+
+    assert card_finder.matching(text) == titles
+
+
+@pytest.mark.parametrize("text", ["How do I look after a blister on day 2?", "a stingy cook and cold beer",
+                                  "how much water for 4 people"])
+def test_a_message_that_fits_no_card_opens_none(text):
+    from ota.app import card_finder
+
+    assert card_finder.matching(text) == []
+
+
+def test_every_finder_key_is_a_card_title_in_card_order():
+    from ota.app import card_finder
+
+    order = [card["title"] for card in ui_cards()]
+    assert [title for title in order if title in card_finder.PATTERNS] == list(card_finder.PATTERNS)
+
+
+def _open_cards(app) -> list[str]:
+    return [expander.label for expander in app.expander if expander.proto.expanded]
+
+
+def test_the_card_that_fits_opens_first_and_the_answer_points_to_it():
+    app = _app()
+    app.chat_input[0].set_value("Stung by a wasp and now wheezing").run()  # "wheezing" is a red flag
+    assert not app.exception
+    assert _open_cards(app) == ["Stings and Severe Allergic Reaction (Anaphylaxis)"]
+    assert app.expander[1].label == "Stings and Severe Allergic Reaction (Anaphylaxis)"  # [0] is Trip details
+    assert any(b.label == "Open the full steps: Stings and Severe Allergic Reaction (Anaphylaxis)" for b in app.button)
+
+
+def test_the_button_under_an_answer_opens_its_card_later_in_the_chat():
+    app = _app()
+    app.chat_input[0].set_value(COLLAPSE).run()
+    app.chat_input[0].set_value("Twisted my ankle on the descent").run()  # the chat stays serious, a second card fits
+    buttons = [b.label for b in app.button]
+    assert buttons.count("Open the full steps: Not Breathing (CPR)") == 1
+    assert "Open the full steps: Not Breathing (CPR) + Sprains and Suspected Fractures" in buttons
+    next(b for b in app.button if b.label == "Open the full steps: Not Breathing (CPR)").click().run()
+    assert not app.exception
+    assert _open_cards(app) == ["Not Breathing (CPR)"]  # that answer's card, not the chat's later ones
+
+
+def test_a_calm_answer_gets_no_cards_button():
+    app = _app()
+    app.chat_input[0].set_value("How do I look after a blister on day 2?").run()
+    assert not any(b.label.startswith("Open the") for b in app.button)
+
+
+def test_the_chats_card_stays_open_for_the_emergency_button_until_a_new_chat():
+    app = _app()
+    app.chat_input[0].set_value(COLLAPSE).run()
+    app.button[0].click().run()  # the Emergency button, later in the same chat
+    assert _open_cards(app) == ["Not Breathing (CPR)"]
+    next(b for b in app.button if b.label == "Start a new chat").click().run()
+    app.button[0].click().run()
+    assert _open_cards(app) == []
+
+
+def test_the_cards_button_names_the_cards_or_all_of_them():
+    assert render.cards_button_label([]) == "Open the emergency cards"
+    assert render.cards_button_label(["Hypothermia"]) == "Open the full steps: Hypothermia"
+    assert render.cards_button_label(["A", "B"]) == "Open the full steps: A + B"
+
+
+@pytest.mark.parametrize("section, titles", [
+    ("Dehydration: Introduction", ["Dehydration"]),
+    ("Hyperthermia: First aid steps", ["Heat Illness (Heat Stroke)"]),
+    ("Unresponsive and abnormal breathing (adolescent and adult): Key action", ["Not Breathing (CPR)"]),
+    ("Insect bites or stings: Other insect bite or sting", ["Stings and Severe Allergic Reaction (Anaphylaxis)"]),
+    ("Fractures, sprains and strains: First aid steps", ["Sprains and Suspected Fractures"]),
+    ("Spinal injury: Guidelines", ["Head Injury"]),
+    ("US National Weather Service, Lightning Safety", ["Lightning Strike"]),
+    ("Nosebleeds: First aid steps", []),
+    ("Chest and abdomen injuries: First aid steps", []),
+])
+def test_cited_section_names_find_their_card(section, titles):
+    from ota.app import card_finder
+
+    assert card_finder.matching(section) == titles
+
+
+def test_a_misspelt_message_finds_its_card_through_what_the_answer_cites(monkeypatch):
+    from ota.app import assistant
+
+    def cites_dehydration(self, text, profile, router=None, on_step=None):
+        answer = {"triage": "URGENT", "steps": ["Give the person plenty of fluids to drink as tolerated."],
+                  "warnings": [], "citations": ["IFRC 2025, Dehydration: Introduction"],
+                  "evacuate": {"recommended": True, "reason": "Severe dehydration needs care."}, "casualty_report": None}
+        return assistant.Reply(answer, router, None, [], None, 1.0)
+
+    monkeypatch.setattr(assistant.DemoAdapter, "reply", cites_dehydration)
+    app = _app()
+    app.chat_input[0].set_value("i am severely dyhrdrated").run()
+    assert not app.exception
+    assert any(b.label == "Open the full steps: Dehydration" for b in app.button)

@@ -11,4 +11,4 @@ The prompt, the model backends and the loop that answers one question. The share
 
 The prompt file is the one the training data is made with, so a change to it changes what the model is trained on.
 
-The app's `ui.py` still imports the demo assistant. It swaps to this loop on Thu 5 Nov, when everything is wired together for the Wi-Fi-off test.
+The app answers through this loop since 4 Nov: `src/ota/app/assistant.py` puts the safety layer (`ota.guardrails.safety`) around it (project log row 128).
