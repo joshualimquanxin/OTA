@@ -218,7 +218,7 @@ def test_changing_country_clears_the_place():
     app.selectbox(key="country").set_value("MY").run()
     assert not app.exception
     assert app.selectbox(key="place").value is None
-    assert "Kinabalu Park" in app.selectbox(key="place").options
+        assert "Kinabalu Park (Timpohon Gate)" in app.selectbox(key="place").options
 
 
 @pytest.mark.parametrize("typed, kept", [("16:05", "16:05"), ("7:30", "07:30"), ("07.30", "07:30"),
