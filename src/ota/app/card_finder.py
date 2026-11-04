@@ -52,8 +52,3 @@ def matching(text: str) -> list[str]:
     """The titles of the cards whose phrases are in ``text``, in the cards' order."""
     text = text.replace("’", "'")
     return [title for title, pattern in _compiled().items() if pattern.search(text)]
-
-
-def merged(earlier: list[str], new: list[str]) -> list[str]:
-    """Earlier titles first, then new ones not already there."""
-    return [*earlier, *(title for title in new if title not in earlier)]
