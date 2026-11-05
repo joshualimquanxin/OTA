@@ -397,25 +397,46 @@ def read_judge(run_dir: Path) -> Judged:
     pairwise = _read_jsonl(pairwise_path)[0] if pairwise_path.is_file() else None
     meta_path = Path(run_dir) / "judge_meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    from ota.eval import judge  # here, not at the top: judge imports this module
+    if meta.get("rubric_sha256") != judge.rubric_sha256():
+        raise ScoreError(f"{Path(run_dir).name}'s judge.jsonl wasn't made with the current rubric "
+                         f"({judge.RUBRIC_VERSION}); run python -m ota.eval.judge rate --run {run_dir} again")
     return Judged(values, failed, pairwise, meta)
 
 
-def _judge_block(judged: Judged, ids: set[str], warnings: list[str]) -> dict[str, dict]:
-    """The judge's means (bootstrap) and, with a head-to-head file, the win and tie rates (Wilson)."""
+def judge_values_for(judged: Judged, ids: set[str], run_dir: Path) -> dict[str, dict[str, float]]:
+    """The judge's scores for exactly these items; a ScoreError if the judge didn't cover them all
+    (a --limit run, another eval set), so a partial file never reaches a verdict."""
+    covered = {item for values in judged.values.values() for item in values} | set(judged.failed)
+    if not ids <= covered:
+        raise ScoreError(f"{Path(run_dir).name}'s judge.jsonl has {len(ids & covered)} of the {len(ids)} scored items; "
+                         f"run python -m ota.eval.judge rate --run {run_dir} without --limit")
+    return {key: {item: v for item, v in values.items() if item in ids} for key, values in judged.values.items()}
+
+
+def _judge_block(judged: Judged, values: dict[str, dict[str, float]], ids: set[str], baseline: str | None,
+                 warnings: list[str]) -> dict[str, dict]:
+    """The judge's means (bootstrap) and, against ``baseline`` when its head-to-head file was judged
+    against that run, the win and tie rates (Wilson)."""
     result = {}
-    for key, values in judged.values.items():
-        kept = [v for item, v in values.items() if item in ids]
-        if kept:
-            result[key] = _from_interval(stats.bootstrap_mean(kept, resamples=RESAMPLES, seed=SEED))
+    for key, scores_by_item in values.items():
+        if scores_by_item:
+            result[key] = _from_interval(stats.bootstrap_mean(list(scores_by_item.values()), resamples=RESAMPLES,
+                                                              seed=SEED))
     failed = [item for item in judged.failed if item in ids]
     if failed:
         warnings.append(f"The judge gave no usable reply for {len(failed)} items, left out of its scores: "
                         f"{_name_ids(failed)}.")
-    if judged.pairwise is not None:
-        verdicts = [p["verdict"] for p in judged.pairwise if p["item_id"] in ids and "failed" not in p]
+    if judged.pairwise is not None and baseline is not None:
+        verdicts = [p["verdict"] for p in judged.pairwise
+                    if p["item_id"] in ids and "failed" not in p and p.get("baseline") == baseline]
         if verdicts:
             result["win_rate_vs_baseline"] = _wilson_entry(verdicts.count("win"), len(verdicts))
             result["tie_rate"] = _wilson_entry(verdicts.count("tie"), len(verdicts))
+        else:
+            against = sorted({str(p.get("baseline")) for p in judged.pairwise})
+            warnings.append(f"The head-to-head file was judged against {', '.join(against)}, not {baseline}, so "
+                            f"there is no win rate.")
     return result
 
 
@@ -457,8 +478,11 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
     data["metrics"] = metrics_block(scores, run.outputs, dict(kind_counts), items)
     judged = read_judge(run.run_dir) if judge else None
     if judged is not None:
+        ids = {s.item_id for s in scores}
+        judge_values = judge_values_for(judged, ids, run.run_dir)
         data["judge_model"] = judged.meta.get("judge_model")
-        data["metrics"].update(_judge_block(judged, {s.item_id for s in scores}, warnings))
+        data["metrics"].update(_judge_block(judged, judge_values, ids,
+                                            baseline.run_dir.name if baseline is not None else None, warnings))
     data.update(blocks(scores, items))
     if pool is not None:
         pool_scores, pool_missing = score_items(pool_items, pool, never_say)
@@ -473,8 +497,9 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
         base_values = per_item_values(base_scores, baseline.outputs, items)
         if judged is not None:
             if (baseline.run_dir / "judge.jsonl").is_file():
-                this_values.update(judged.values)
-                base_values.update(read_judge(baseline.run_dir).values)
+                base_ids = {s.item_id for s in base_scores}
+                this_values.update(judge_values)
+                base_values.update(judge_values_for(read_judge(baseline.run_dir), base_ids, baseline.run_dir))
             else:
                 warnings.append(f"The baseline {baseline.run_dir.name} isn't judged, so there is no paired judge "
                                 f"difference.")

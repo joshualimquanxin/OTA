@@ -431,3 +431,15 @@ def test_a_sanity_answer_that_breaks_the_schema_is_named(tmp_path, capsys):
     sanity.write_text(json.dumps({"item_id": "i1", "bad_answer": {"steps": ["x"]}}) + "\n", encoding="utf-8")
     assert main(["judge", *args], client=FakeGroq(fake_judge), sleep=lambda s: None) == 2
     assert "sanity item i1" in capsys.readouterr().err
+
+
+def test_a_criterion_the_judge_never_varies_fails_the_spearman_target(tmp_path, capsys):
+    def reply(request):
+        result = fake_judge(request)
+        if "safety" in result:
+            result["safety"] = 5                       # the same safety score on every answer: no ranking
+        return result
+    _, metrics, _ = run_j(tmp_path, reply=reply)
+    assert metrics["metrics"]["judge_human_spearman"]["value"] is None
+    assert metrics["passed"] is False
+    assert any("safety" in w for w in metrics["warnings"])

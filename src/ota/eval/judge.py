@@ -412,6 +412,11 @@ def _judged(run_dir: Path) -> tuple[str, dict[str, dict]]:
     path = run_dir / "judge.jsonl"
     if not path.is_file():
         raise JudgeError(f"{run_dir.name} has no judge.jsonl; run python -m ota.eval.judge rate --run {run_dir} first")
+    meta_path = run_dir / "judge_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    if meta.get("rubric_sha256") != rubric_sha256():
+        raise JudgeError(f"{run_dir.name}'s judge.jsonl wasn't made with the current rubric ({RUBRIC_VERSION}); "
+                         f"run python -m ota.eval.judge rate --run {run_dir} again")
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8")) or {}
     rows = {}
     for line in path.read_text(encoding="utf-8").splitlines():

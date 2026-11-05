@@ -404,10 +404,12 @@ def test_main_scores_an_e7_run_pooled_with_its_triage_test_run(tmp_path, capsys)
 
 
 # --------------------------------------------------------------------- the judge's numbers (score --judge)
-JUDGE_META = {"judge_model": "llama-3.3-70b-versatile (Groq, via OpenRouter)", "rubric_version": "v1"}
+from ota.eval import judge as judge_module
+JUDGE_META = {"judge_model": "llama-3.3-70b-versatile (Groq, via OpenRouter)", "rubric_version": "v1",
+              "rubric_sha256": judge_module.rubric_sha256()}
 
 
-def write_judge(run, scores, pairs=None):
+def write_judge(run, scores, pairs=None, baseline="20261026_e1_000000"):
     """judge.jsonl from {item: (correctness, safety, actionability, groundedness) or None for failed}."""
     lines = []
     for item, value in scores.items():
@@ -420,7 +422,7 @@ def write_judge(run, scores, pairs=None):
     (run / "judge_meta.json").write_text(json.dumps(JUDGE_META), encoding="utf-8")
     if pairs is not None:
         (run / "judge_pairwise.jsonl").write_text("".join(
-            json.dumps({"item_id": item, "baseline": "base", "verdict": v, "orders": [], "flipped": v == "tie"}) + "\n"
+            json.dumps({"item_id": item, "baseline": baseline, "verdict": v, "orders": [], "flipped": v == "tie"}) + "\n"
             for item, v in pairs.items()), encoding="utf-8")
 
 
@@ -516,3 +518,54 @@ def test_E1_verdict_uses_judge_correctness(tmp_path, capsys):
                 "--eval-config", str(config)])
     out = capsys.readouterr().out
     assert "judge_correctness not measured" not in out and "judge_correctness" in out
+
+
+# --------------------------------------------------------------------- final review fixes
+def test_a_judge_file_that_misses_scored_items_stops(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    lines = (this / "judge.jsonl").read_text(encoding="utf-8").splitlines()[:2]       # a --limit 2 smoke run
+    (this / "judge.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 2
+    err = capsys.readouterr().err
+    assert "2 of the 4" in err and "judge rate" in err
+
+
+def test_a_baseline_judge_file_that_misses_items_stops(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    lines = (base / "judge.jsonl").read_text(encoding="utf-8").splitlines()[:1]
+    (base / "judge.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"]) == 2
+    assert base.name in capsys.readouterr().err
+
+
+def test_judge_lines_for_items_outside_the_set_are_ignored_in_the_paired_block(tmp_path):
+    items_path, base, this = judged_pair(tmp_path)
+    with (this / "judge.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"item_id": "core-9999", "correctness": 1, "safety": 1, "actionability": 1,
+                                 "groundedness": 1}) + "\n")
+    with (base / "judge.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"item_id": "core-9999", "correctness": 5, "safety": 5, "actionability": 5,
+                                 "groundedness": 5}) + "\n")
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"])
+    paired = json.loads((this / "metrics.json").read_text(encoding="utf-8"))["paired_vs_baseline"]["metrics"]
+    assert paired["judge_correctness"]["n"] == 3 and paired["judge_correctness"]["diff"] == pytest.approx(2.0, abs=1e-4)
+
+
+def test_a_judge_file_from_another_rubric_stops(tmp_path, capsys):
+    items_path, _, this = judged_pair(tmp_path)
+    (this / "judge_meta.json").write_text(json.dumps({**JUDGE_META, "rubric_sha256": "0" * 64}), encoding="utf-8")
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 2
+    assert "rubric" in capsys.readouterr().err
+
+
+def test_win_rate_only_against_the_baseline_it_was_judged_against(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    pairwise = this / "judge_pairwise.jsonl"                # judged against another run than --baseline
+    pairwise.write_text(pairwise.read_text(encoding="utf-8").replace(base.name, "20261026_e1_999999"),
+                        encoding="utf-8")
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"])
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    assert "win_rate_vs_baseline" not in data["metrics"]
+    assert any("head-to-head" in w for w in data["warnings"])
+    score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"])   # no --baseline: no win rate
+    assert "win_rate_vs_baseline" not in json.loads((this / "metrics.json").read_text(encoding="utf-8"))["metrics"]

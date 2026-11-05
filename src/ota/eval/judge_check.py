@@ -369,9 +369,10 @@ def read_sheet_cells(path: Path) -> dict[int, dict[str, str]]:
 
 
 def _spearman_mean(judge_scores: list[dict], human_means: list[dict]) -> tuple[dict, float | None]:
+    """Spearman per criterion and their mean over all four; None when any criterion has no ranking (a
+    judge that gives one score throughout doesn't separate the answers, so J can't pass on the other three)."""
     per = {c: _rank_correlation([j[c] for j in judge_scores], [h[c] for h in human_means]) for c in CRITERIA}
-    known = [v for v in per.values() if v is not None]
-    return per, (sum(known) / len(known) if known else None)
+    return per, (None if any(v is None for v in per.values()) else sum(per.values()) / len(per))
 
 
 def _spearman_interval(judge_scores: list[dict], human_means: list[dict]) -> list[float] | None:
@@ -478,6 +479,10 @@ def protocol_j(sheet: Path, done: Sequence[Path], key_path: Path, sanity_path: P
     judge_scores = [point[r] for r in scored]
     human_means = [{c: sum(scores[name][r][c] for name in scores) / len(scores) for c in CRITERIA} for r in scored]
     per_criterion, spearman_mean = _spearman_mean(judge_scores, human_means)
+    unranked = [c for c, v in per_criterion.items() if v is None]
+    if unranked:
+        warnings.append(f"No Spearman for {', '.join(unranked)}: the judge or the raters gave one score throughout, "
+                        f"so judge_human_spearman has no value and J can't pass.")
     padded = [PADDED_SCORE[v["verdict"]] for v in verbose.values() if "failed" not in v]
     sanity_ok = sum(r.get("verdict") == "A" for r in checked)
     pointwise_agree = [verdict(point[a], point[b]) == humans["consensus"][i]

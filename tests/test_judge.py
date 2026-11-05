@@ -333,6 +333,16 @@ def write_judged(path: Path, name: str, values: dict[str, list[int]]):
     n = len(values["correctness"])
     rows = [{"item_id": f"core-{i:04d}", **{c: values.get(c, [3] * n)[i] for c in judge.CRITERIA}} for i in range(n)]
     (path / "judge.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (path / "judge_meta.json").write_text(json.dumps({"rubric_sha256": judge.rubric_sha256()}), encoding="utf-8")
+
+
+def test_compare_bases_refuses_scores_from_another_rubric(tmp_path, capsys):
+    for name in ("x", "y"):
+        write_judged(tmp_path / name, name, {"correctness": [5, 4, 5]})
+    (tmp_path / "y" / "judge_meta.json").write_text(json.dumps({"rubric_sha256": "0" * 64}), encoding="utf-8")
+    assert judge.main(["compare-bases", "--runs", str(tmp_path / "x"), str(tmp_path / "y"),
+                       "--out", str(tmp_path / "out.json")]) == 2
+    assert "rubric" in capsys.readouterr().err
 
 
 def test_compare_bases_rule(tmp_path, capsys):
