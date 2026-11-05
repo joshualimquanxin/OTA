@@ -99,3 +99,4 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 5 Nov | Joshua | Added the four E7 guardrail setups to the harness and the model variants. | `src/ota/eval/harness.py`, `configs/eval_models.yaml` |
 | 5 Nov | Joshua | Built the E7 replay, which makes the no-check, rules and rules + classifier setups from the 2 Nov `e1-sft-3ep` runs on the laptop, with checks on the recipe and inputs and a `--compare` spot check against a live run (row 137). | `src/ota/eval/e7_replay.py` |
 | 5 Nov | Joshua | Fixed the scorer for E7 (the guardrail check read a field the safety layer never writes, DEBUG_LOG) and added the E7 latency report. | `src/ota/eval/checks.py`, `src/ota/eval/score.py` |
+| 5 Nov | Joshua | Ran E7: four `e7-all` runs and the live `e7-rules` spot check on the cluster, pinned to the RTX 3090 after the first runs landed on an L40S; scored the 16 folders and read the result (rows 140, 141). | `results/e7_summary.md` |
