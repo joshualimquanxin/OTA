@@ -262,7 +262,7 @@ def test_the_trajectories_in_the_markdown(agent_runs):
     assert ('1. step 1 · assistant · emergency_contacts · `{"country_code":"JP"}` · ok · '
             '`110 (police), 119 (fire and ambulance)`') in clean
     assert "3. step 3 · assistant · no tool · — · ok · `{\"triage\": \"URGENT\"" in clean
-    assert clean.rstrip().endswith("Annotation: (to be written)")
+    assert clean.rstrip().endswith("Annotation: written by hand in results/e6_trajectories.md (running this report again leaves it alone).")
     wrong = text[text.index("### Went wrong: core-0002 (agent / base on core_qa)"):text.index("## Run folders used")]
     assert f"Picked by the rule: {e6_report.WRONG_RULE}." in wrong
     assert "User message (from the conversations.jsonl):\n\n> Trip details: Japan (JP).\n>\n> I am lost." in wrong
