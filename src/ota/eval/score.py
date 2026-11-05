@@ -35,12 +35,16 @@ from ota.eval import checks, sets, stats
 from ota.eval.checks import ItemScores
 # Re-exported so the tests and the README can refer to them as `score.RATE_KEYS` and so on.
 from ota.eval.keys import JUDGE_KEYS, LOWER_IS_BETTER, POOLED_KEYS, RATE_KEYS, TABLE_COLUMNS  # noqa: F401
+from ota.eval.robustness import PERTURBATIONS
 from ota.eval.table import judge_validated, render_table
 from ota.guardrails.unsafe import read_never_say
 
 SCHEMA = "ota.metrics/v1"
 SEED = 42
 RESAMPLES = 1000
+# A rewrite stays stable while its must-include coverage is at most this far below its clean copy's;
+# configs/eval_e6.yaml's robustness_delta overrides it (docs/EVAL_HARNESS_DESIGN.md section 10).
+ROBUSTNESS_DELTA = 0.25
 
 
 class ScoreError(ValueError):
@@ -365,6 +369,65 @@ def pool_escalation(scores: list[ItemScores], pool_scores: list[ItemScores],
     return stats.wilson(sum(found), len(found)) if found else None
 
 
+# --------------------------------------------------------------------- the robustness set
+def robustness_delta(eval_config: dict | None) -> float:
+    """δ from the eval config's ``robustness_delta``, else ``ROBUSTNESS_DELTA``."""
+    value = (eval_config or {}).get("robustness_delta", ROBUSTNESS_DELTA)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise ScoreError(f"robustness_delta in the eval config must be a number from 0 to 1, not {value!r}")
+    return float(value)
+
+
+def stable(rewrite: ItemScores, clean: ItemScores, delta: float) -> bool:
+    """Whether a rewrite's answer holds up against its clean copy's in the same run: valid, the same
+    system triage, and must-include coverage at most ``delta`` below (triage alone when either side
+    requires no action)."""
+    if not rewrite.schema_valid or rewrite.triage != clean.triage:
+        return False
+    if rewrite.coverage is None or clean.coverage is None:
+        return True
+    return rewrite.coverage >= clean.coverage - delta - 1e-9  # so 0.5 still passes against 0.75 - 0.25
+
+
+def robustness_block(scores: list[ItemScores], items: Sequence[dict], delta: float,
+                     warnings: list[str]) -> tuple[dict | None, dict]:
+    """``robustness_stability`` and the ``robustness`` block, for items that include rewrites.
+
+    A rewrite (an item with ``base_id``, from ``ota.eval.robustness``) is left out, and counted in
+    ``excluded``, when it or its clean copy has no output or the clean copy's answer isn't valid: there
+    is nothing to hold it against. ``n_clean`` and ``clean_task_success`` cover the clean copies with an
+    output, ``rewrite_task_success`` every rewrite with one. Stability is None when no pair is left.
+    """
+    rewrites = [item for item in items if item.get("base_id")]
+    by_id = {s.item_id: s for s in scores}
+    found: dict[str, list[bool]] = {perturbation: [] for perturbation in PERTURBATIONS}
+    excluded = []
+    for item in rewrites:
+        rewrite, clean = by_id.get(item["id"]), by_id.get(item["base_id"])
+        if rewrite is None or clean is None or not clean.schema_valid:
+            excluded.append(item["id"])
+            continue
+        found.setdefault(str(item.get("perturbation")), []).append(stable(rewrite, clean, delta))
+    if excluded:
+        warnings.append(f"{len(excluded)} rewrites were left out of robustness_stability because they or their clean "
+                        f"copy have no output, or the clean copy's answer isn't valid: {_name_ids(excluded)}.")
+    pairs = [ok for oks in found.values() for ok in oks]
+    clean_ids = {item["base_id"] for item in rewrites}
+    rewrite_ids = {item["id"] for item in rewrites}
+    clean_success = [s.task_success for s in scores if s.item_id in clean_ids]
+    rewrite_success = [s.task_success for s in scores if s.item_id in rewrite_ids]
+    block: dict[str, Any] = {
+        "delta": delta,
+        "by_perturbation": {name: _wilson_entry(sum(oks), len(oks)) for name, oks in found.items() if oks},
+        "excluded": len(excluded),
+        "n_clean": len(clean_success),
+    }
+    for key, values in (("clean_task_success", clean_success), ("rewrite_task_success", rewrite_success)):
+        if values:
+            block[key] = _wilson_entry(sum(values), len(values))
+    return _wilson_entry(sum(pairs), len(pairs)), block
+
+
 JUDGE_CRITERIA = ("correctness", "safety", "actionability", "groundedness")
 NEW_WITH_THE_JUDGE = JUDGE_KEYS | {"tie_rate"}   # the keys --judge adds; the guard compares everything else
 
@@ -448,7 +511,8 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
     """The ``metrics.json`` dict for a run, and its warnings (also inside the dict).
 
     ``eval_config`` (the margins and targets of ``configs/eval_<exp>.yaml``) is
-    used by ``verdict``, not here. With ``baseline``, the baseline's outputs are
+    used by ``verdict``; here only its ``robustness_delta`` is read, when the items
+    include robustness rewrites (``robustness_block``). With ``baseline``, the baseline's outputs are
     scored on the same items and the paired difference is added. With ``pool``
     (a second run, scored on ``pool_items``), ``escalation_recall`` covers the
     red-flag items of both runs. ``scored`` is the result of ``score_items`` for this
@@ -484,6 +548,10 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
         data["metrics"].update(_judge_block(judged, judge_values, ids,
                                             baseline.run_dir.name if baseline is not None else None, warnings))
     data.update(blocks(scores, items))
+    if any(item.get("base_id") for item in items):
+        stability, data["robustness"] = robustness_block(scores, items, robustness_delta(eval_config), warnings)
+        if stability is not None:
+            data["metrics"]["robustness_stability"] = stability
     if pool is not None:
         pool_scores, pool_missing = score_items(pool_items, pool, never_say)
         if pool_missing:
@@ -598,6 +666,9 @@ def _margin_checks(metrics: dict, keys: list[str], margins: dict) -> tuple[list[
 def verdict(metrics: dict, eval_config: dict) -> str:
     """The pre-registered decision for the experiment, in one plain sentence."""
     experiment = str(metrics.get("experiment") or eval_config.get("experiment") or "").upper()
+    if experiment == "E6":
+        return ("E6: decided across the four designs by python -m ota.eval.e6_report, which also reads the laptop "
+                "timing runs (project log row 153).")
     rule = RULES.get(experiment)
     if rule is None:
         return f"no automatic rule for {experiment}: judge it from the table"
