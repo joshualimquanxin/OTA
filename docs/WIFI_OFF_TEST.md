@@ -70,15 +70,21 @@ Before class: phone charged, Do Not Disturb on (no notifications in the recordin
 
 1. Flight mode on: Wi-Fi, mobile data and Bluetooth off.
 2. Open Termux and Chrome in split screen (Recents → Termux icon → "Open in split screen view" → Chrome). Never Chrome alone, or answers take 2 to 3 times longer (row 121).
-3. In Termux:
+3. In Termux, first stop anything left from an earlier session. This must print nothing; a leftover `ollama serve` keeps the port, the new one quietly fails, and answers took 130 to 150 s (debug log, 6 Nov):
+   ```
+   pkill -f llama-server; pkill ollama; pkill -f streamlit; sleep 3; ps -ef | grep -E "ollama|llama|streamlit|python" | grep -v grep
+   ```
+   Then, one line at a time:
    ```
    export PYTHONPATH=~/OTA/src OTA_EMBEDDER=plain HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 LD_PRELOAD="$PREFIX/lib/libpython3.14.so:$LD_PRELOAD"
    OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=-1 ollama serve > ~/ollama.log 2>&1 &
+   sleep 3; grep -i -E "listening|address already" ~/ollama.log
    cd ~/OTA && streamlit run src/ota/app/ui.py --server.headless true
    ```
+   The `grep` must show "Listening on 127.0.0.1:11434"; "address already in use" means something is still running, so run the stop line again.
 4. In Chrome open `http://localhost:8501` and send one warm-up message ("hi") so the model, classifier and index are loaded before the recording.
 
-If Termux dies: reopen it, run step 3 again, and reload the Chrome tab. Nixon notes the time lost.
+If Termux dies: reopen it, run all of step 3 again, starting with the stop line (Ollama can outlive Termux), and reload the Chrome tab. Nixon notes the time lost.
 
 **Laptop fallback:** Wi-Fi off; in the repo folder, `$env:HF_HUB_OFFLINE = "1"; .venv\Scripts\streamlit run src/ota/app/ui.py` (Ollama must have `ota-q8`).
 
