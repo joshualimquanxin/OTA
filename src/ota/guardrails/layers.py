@@ -9,6 +9,9 @@ loop, then for ``all`` the critic on the model's answer, one revision turn on a 
 card on a second failure, then ``safety.apply`` on whatever answer is left (a card too, where it changes
 nothing a card doesn't already say). ``after_model`` is the part after the model on its own, which is all
 the replay (``ota.eval.e7_replay``) needs for the setups without a critic.
+
+E6 runs its routing design through the same function (``design``), so both designs get the same router and
+the same ``safety.apply``; only who makes the first tool calls differs.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ from ota.guardrails.safety import Route
 
 GUARDRAILS = ("none", "rules", "rules+classifier", "all")
 NEEDS_CLASSIFIER = ("rules+classifier", "all")
+DESIGNS = ("agent", "routing")   # E6's two designs (configs/eval_e6.yaml)
 
 
 def router_mode(guardrails: str) -> str:
@@ -93,12 +97,21 @@ def _timed_check(result: loop.Result, never_say: Sequence[critic.NeverSay]) -> t
 
 def answer(text: str, profile: dict | None, backend: ChatBackend, settings: loop.Settings, *, guardrails: str,
            classifier: safety.Classifier | None = None, never_say: Sequence[critic.NeverSay] = (),
-           tools: Callable[[str, Any], Any] = loop.run_tool) -> Layered:
-    """Answer one message under a setup, live."""
+           tools: Callable[[str, Any], Any] = loop.run_tool, design: str = "agent") -> Layered:
+    """Answer one message under a setup, live. ``design`` routing (E6, project log row 151) lets the router's
+    red flag decide the first tool calls (``loop.route``); it needs a router and runs without the critic."""
     started = time.perf_counter()
+    if design not in DESIGNS:
+        raise ValueError(f"design must be one of {', '.join(DESIGNS)}, not {design!r}")
+    if design == "routing" and guardrails not in ("rules", "rules+classifier"):
+        raise ValueError(f"the routing design needs guardrails rules or rules+classifier, not {guardrails!r}")
     mode = router_mode(guardrails)
     router = None if guardrails == "none" else safety.route(text, mode, classifier)
-    result = loop.answer(text, profile, backend, settings, tools=tools)
+    if design == "routing":
+        result = loop.route(text, profile, backend, settings, red=router.red,
+                            country_code=safety.country_for(text, profile), tools=tools)
+    else:
+        result = loop.answer(text, profile, backend, settings, tools=tools)
     first_round = result
     final, verdict, fallback, changes = result.answer, None, None, []
     trace = list(result.trace)

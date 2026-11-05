@@ -243,8 +243,10 @@ def emergency_number_ok(answer: dict, country: str | None, red_flag: bool) -> bo
 
 
 def tool_call_counts(trace: list[dict]) -> tuple[int, int]:
-    """(calls that worked, all calls) over the trace lines that name a tool."""
-    calls = [line for line in trace if line.get("tool")]
+    """(calls that worked, all calls) over the trace lines where the model called a tool. The calls routing's
+    code makes (agent ``router``, E6, project log row 151) are left out: they can't be malformed, so counting
+    them would only flatter routing's tool-call accuracy."""
+    calls = [line for line in trace if line.get("tool") and line.get("agent", "assistant") == "assistant"]
     return sum(1 for line in calls if line.get("ok")), len(calls)
 
 

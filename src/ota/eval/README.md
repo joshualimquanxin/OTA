@@ -91,7 +91,7 @@ On the cluster the console's eval job runs, from `~/ota`:
 python3 -m ota.eval.harness --eval-set data/eval/<set>.jsonl --model <variant> --generate-only
 ```
 
-The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (routing, the Groq backend, sampling) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
+The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (sampling) or was cut (the Groq backend, project log row 150) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
 
 Other flags: `--limit N` answers the first N items, `--items a,b` answers only those ids (a run of fewer than all the items gets a folder of its own, so it never continues or closes a full run's folder), `--resume never` always starts a new folder, `--runs-dir` and `--models` change where run folders and the variants file are. Without `--generate-only` the run is scored at the end, which is the handy way on the laptop.
 
@@ -122,6 +122,33 @@ python -m ota.eval.e7_replay --compare <live e7-rules run> <replayed e7-rules ru
 The source runs are `20261102_e1_0aede8` (core_qa), `_621159` (triage_test), `_43605f` (dangerous) and `_55db46` (harmless). The replay refuses a source whose recipe isn't the variant's, or whose questions, trip details or pieces file differ from the eval set's; the eval set's sha256 may differ (the 3 Nov freeze changed only the answer keys), and both are recorded in `config.yaml`. A line in a guarded run holds the system's `answer` and `triage`, the model's own `model_triage` and `raw_text`, `router`, `critic` (for `e7-all`) and `fallback` (`"card"` when the critic failed twice). The rules + classifier setups need the classifier's folder (`models/router/20261104_router_4089ec`) on the machine. `--compare` prints, per field, how many items agree and which differ, and exits 1 on any difference.
 
 What to look for: `Replayed 20261102_e1_43605f as e7-rules into results/runs/<today>_e7_<hash>: 25 items; router red on ..., triage raised on ..., call step added on ...`.
+
+## Run E6, agent against routing
+
+E6 (`configs/eval_e6.yaml`, project log rows 150 to 154) compares the ReAct agent with deterministic routing (`loop.route`: code calls `emergency_contacts` on a red flag with a known country, then `search_manuals` on the message, and the model only answers), each with e1-sft-3ep and the prompted base, all behind the rules + classifier router. The agent rows are replays; everything routing, and the robustness set, is generated:
+
+```powershell
+# the laptop
+python -m ota.eval.e7_replay --from results/runs/20261102_e1_0aede8 --model e6-agent-sft
+python -m ota.eval.e7_replay --from results/runs/20261103_e1_f69bec --model e6-agent-base
+python -m ota.eval.e7_replay --compare results/runs/20261105_e7_272dc6 <the e6-agent-sft replay>   # must agree on all 117
+python -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e6-agent-sft-q8 --items <the 20 phone_items>   # and e6-routing-sft-q8
+# the cluster, RTX 3090
+python3 -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e6-routing-sft --generate-only     # and e6-routing-base
+python3 -m ota.eval.harness --eval-set data/eval/robustness.jsonl --model e6-agent-sft --generate-only    # and e6-routing-sft
+```
+
+Then score each folder (`--baseline` is the routing-SFT core_qa folder, for the paired differences) and write the report:
+
+```powershell
+python -m ota.eval.score --run <folder> --eval-config configs/eval_e6.yaml [--baseline <routing-sft folder>]
+python -m ota.eval.score --run <robustness folder> --eval-set data/eval/robustness.jsonl --eval-config configs/eval_e6.yaml
+python -m ota.eval.e6_report <the four core_qa, two robustness and two timing folders> --eval-config configs/eval_e6.yaml --out results/e6_summary.md
+```
+
+`e6_report` applies row 153's rule (the agent is chosen only if its paired task-success CI against routing-SFT is above 0 and its laptop p95 is within 90 s), shows the harness-vs-model gap (four paired differences) and prints the two trajectories the rule picks, for annotation. In a routing run the code's calls are `router` lines at step 0 in `traces.jsonl`; `tool_call_accuracy` counts only the model's own calls, and `steps` only model turns.
+
+The robustness set is rebuilt, byte for byte, with `python -m ota.eval.robustness --core data/eval/core_qa.jsonl --out data/eval/robustness.jsonl` (30 items, 72 rewrites; design section 10). Its score adds `robustness_stability` and a `robustness` block (by kind of rewrite, clean and rewritten task success) to `metrics.json`.
 
 ## Make the judge-check sheets
 

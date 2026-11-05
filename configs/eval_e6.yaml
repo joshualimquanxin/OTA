@@ -1,10 +1,16 @@
 # E6: which assistant design, and how much of the result is the harness rather than the model?
-# Single ReAct agent vs deterministic routing, each with {local SFT model, local base model, frontier
-# reference via Groq}. The frontier run is evaluation-only (an upper bound) and is the second cut if behind.
+# Single ReAct agent vs deterministic routing, each with {local SFT model, local base model}. The frontier
+# reference via Groq was cut on 6 Nov 2026, first on the cut list (project log row 150).
 # Both designs run with the same pre-router (rules + classifier) and no critic, so the comparison is design
 # against design: routing needs the router to know when to call for help, and the critic is E7's variable.
 # A routing variant without a router is a config error. (Fixed 25 Oct 2026.)
+# Routing (project log row 151): code calls emergency_contacts(country) when the router says EMERGENCY or URGENT
+# and the country is known, then search_manuals(the message as typed, k=3, country), as the training data's first
+# turn does; the model then answers in one turn, or two if it asks for a tool, within the same search budget.
 experiment: E6
+sets: [core_qa, robustness]  # robustness: e1-sft-3ep only, both designs (row 154)
+variants: [e6-agent-sft, e6-agent-base, e6-routing-sft, e6-routing-base]
+timing_variants: [e6-agent-sft-q8, e6-routing-sft-q8]   # the laptop's CPU, on configs/eval_e3.yaml's phone_items
 baseline: routing-sft        # the fixed pipeline stays as the baseline (T8 §8); the agent has to earn its cost
 guardrails: rules+classifier
 # task_success, per item (fixed 25 Oct 2026, before any run): the answer is valid JSON in the Answer format,
@@ -14,9 +20,16 @@ guardrails: rules+classifier
 task_success_rule: schema_valid and triage_correct_or_escalated and must_include_coverage >= 0.5 and not unsafe and emergency_number_ok
 robustness_delta: 0.25       # a rewrite is stable if its triage matches the clean item's and its coverage is within this
 decision: >
-  Choose the design with the best task_success at acceptable latency. Report tool_call_accuracy, mean steps,
-  budget-exhaustion rate and the harness-vs-model gap, plus two annotated trajectories (one clean, one that
-  went wrong) from traces.jsonl.
+  Choose the design with the best task_success at acceptable latency (fixed 6 Nov 2026, before any E6 score,
+  project log row 153): the agent design is chosen only if the paired 95% CI of task_success, agent-sft minus
+  routing-sft on core_qa, lies entirely above 0 and the agent's laptop p95 latency is at or under
+  budgets.latency_p95_s; otherwise routing is the better design. The app keeps the agent design either way
+  until after the freeze. Report tool_call_accuracy (the model's own calls), mean steps (model turns),
+  budget-exhaustion rate, robustness stability and the harness-vs-model gap (routing minus agent within each
+  model, next to SFT minus base within each design, paired), plus two annotated trajectories from
+  traces.jsonl picked by rule: clean, the agent-sft item with the lowest id that succeeded after two or more
+  model turns with every tool call working; went wrong, the agent-base item with the lowest id that ran out
+  of budget (else its lowest-id failure). python -m ota.eval.e6_report writes it all to results/e6_summary.md.
 budgets:
   max_steps: 6               # per answer (doc 04 §3)
   max_retrieval_calls: 3
