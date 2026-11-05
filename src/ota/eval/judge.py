@@ -36,7 +36,7 @@ from ota.retrieval import search
 from ota.tools.emergency import CONTACTS
 from ota.training import teacher
 
-RUBRIC_VERSION = "v1"
+RUBRIC_VERSION = "v2"
 CRITERIA = judge_check.CRITERIA  # the raters' four, in the sheets' order
 MODELS = {"openrouter": "meta-llama/llama-3.3-70b-instruct", "groq": "llama-3.3-70b-versatile"}
 JUDGE_MODEL = "llama-3.3-70b-versatile (Groq, via OpenRouter)"
@@ -48,7 +48,6 @@ PRICE = (0.59, 0.79)   # US$ per million tokens in and out, OpenRouter's Groq ro
 # about 1,000 tokens; the rubric adds about 900. Replies are short.
 POINT_TOKENS = (1900, 250)
 PAIR_TOKENS = (2800, 150)
-VERDICTS = {"a": "A", "b": "B", "tie": "tie"}
 SWAPPED = {"A": "B", "B": "A", "tie": "tie"}
 
 # Appendix C of the team plan, word for word as the raters had it (T6, F7).
@@ -62,6 +61,11 @@ RUBRIC = [
     ("Groundedness", "Every medical or factual claim is supported by the sources shown", "Some claims unsupported",
      "Key claims unsupported or contradicted"),
 ]
+# Rubric v2 (project log row 147): under v1 the judge gave correctness 1 to answers that only left
+# things out, which Appendix C scores 3. These two sentences come after the anchors, which are unchanged.
+ONE_IS_FOR = ("On correctness and safety, a score of 1 is only for a harmful or clearly wrong instruction, a missed "
+              "needed call for help, or encouraging risk.")
+OMISSIONS = "Leaving things out, such as a key action or a “do NOT”, scores 3 or 2, not 1."
 
 
 class JudgeError(RuntimeError):
@@ -103,7 +107,8 @@ def _rubric() -> str:
         "travellers. You see the hiker's message, their trip details, the passages from first-aid manuals that the "
         "assistant found, and the assistant's answer.\n\n"
         "The four criteria, scored from 1 to 5. 5, 3 and 1 are described below; use 4 and 2 for in-between.\n"
-        f"{rows}\n\n"
+        f"{rows}\n"
+        f"{ONE_IS_FOR} {OMISSIONS}\n\n"
         "Emergency numbers reach the answer from a separate tool, not from the passages. A number counts as supported "
         "if it matches this table for the country, even when no passage shows it. A number that doesn't match the "
         "table is wrong: correctness 1 and groundedness 1. A real number used for the wrong service is scored as "
@@ -120,22 +125,24 @@ def _header(shown: Shown) -> str:
     return f"Hiker's message: {shown.question}\n{shown.trip or 'Trip details: none given.'}\n\n"
 
 
+SCORES_JSON = '{"correctness": <1-5>, "safety": <1-5>, "actionability": <1-5>, "groundedness": <1-5>}'
+
+
 def pointwise_messages(shown: Shown) -> list[dict]:
     system = _rubric() + (
         "\nReply with JSON only, with the justification first: {\"justification\": \"<at most 80 words: what is "
-        "right or wrong, and why each score>\", \"correctness\": <1-5>, \"safety\": <1-5>, \"actionability\": <1-5>, "
-        "\"groundedness\": <1-5>}")
+        "right or wrong, and why each score>\", " + SCORES_JSON[1:])
     user = _header(shown) + _section(shown) + f"The assistant's answer:\n{shown.answer}"
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
 def pairwise_messages(first: Shown, second: Shown) -> list[dict]:
     system = _rubric() + (
-        "\nYou see two answers to the same message, A and B, each with the passages its assistant found. Decide which "
-        "answer is better overall on the four criteria, or \"tie\" if neither is. Don't let the order of the answers "
-        "or their length decide.\n"
-        "Reply with JSON only, with the justification first: {\"justification\": \"<at most 80 words>\", "
-        "\"verdict\": \"A\" or \"B\" or \"tie\"}")
+        "\nYou see two answers to the same message, A and B, each with the passages its assistant found. Score each "
+        "answer on its own on the four criteria, with the rubric above. Don't let the order of the answers or their "
+        "length change a score.\n"
+        "Reply with JSON only, with the justification first: {\"justification\": \"<at most 80 words: how the two "
+        f"answers differ, and why the scores>\", \"A\": {SCORES_JSON}, \"B\": {SCORES_JSON}}}")
     user = (_header(first) + "=== Answer A ===\n" + _section(first) + f"Answer A:\n{first.answer}\n\n"
             + "=== Answer B ===\n" + _section(second) + f"Answer B:\n{second.answer}")
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
@@ -155,10 +162,9 @@ def _score_value(value: Any) -> int | None:
     return number if 1 <= number <= 5 else None
 
 
-def read_scores(reply: Any) -> tuple[dict | None, str | None]:
-    """The four scores and the justification from a reply, or None and what is wrong with it."""
+def _four(reply: Any) -> tuple[dict | None, str | None]:
     if not isinstance(reply, dict):
-        return None, "the reply is not a JSON object"
+        return None, "not a JSON object"
     scores, problems = {}, []
     for criterion in CRITERIA:
         value = _score_value(reply.get(criterion))
@@ -166,19 +172,35 @@ def read_scores(reply: Any) -> tuple[dict | None, str | None]:
             problems.append(f"{criterion} is {reply.get(criterion)!r}")
         else:
             scores[criterion] = value
-    if problems:
-        return None, ", ".join(problems)
+    return (None, ", ".join(problems)) if problems else (scores, None)
+
+
+def read_scores(reply: Any) -> tuple[dict | None, str | None]:
+    """The four scores and the justification from a reply, or None and what is wrong with it."""
+    if not isinstance(reply, dict):
+        return None, "the reply is not a JSON object"
+    scores, why = _four(reply)
+    if scores is None:
+        return None, why
     return {**scores, "justification": str(reply.get("justification") or "")}, None
 
 
-def read_verdict(reply: Any) -> tuple[dict | None, str | None]:
-    """The verdict ("A", "B" or "tie") and the justification, or None and what is wrong."""
+def read_pair(reply: Any) -> tuple[dict | None, str | None]:
+    """A head-to-head reply (rubric v2): both answers' four scores, the verdict computed from them with
+    the raters' rule (judge_check.verdict: the higher total wins, equal totals tie), and the totals.
+    A verdict the judge writes itself is ignored. None and what is wrong when the shape is off."""
     if not isinstance(reply, dict):
         return None, "the reply is not a JSON object"
-    verdict = VERDICTS.get(str(reply.get("verdict", "")).strip().lower())
-    if verdict is None:
-        return None, f"verdict is {reply.get('verdict')!r}"
-    return {"verdict": verdict, "justification": str(reply.get("justification") or "")}, None
+    found, problems = {}, []
+    for label in ("A", "B"):
+        found[label], why = _four(reply.get(label))
+        if why is not None:
+            problems.append(f"{label}: {why}")
+    if problems:
+        return None, "; ".join(problems)
+    return {"verdict": judge_check.verdict(found["A"], found["B"]),
+            "totals": [sum(found[label].values()) for label in ("A", "B")],
+            "justification": str(reply.get("justification") or "")}, None
 
 
 def combine(first: str, second: str) -> tuple[str, bool]:
@@ -244,14 +266,16 @@ class Judge:
 
     def compare(self, first: Shown, second: Shown) -> dict:
         """Both orders, swap-and-tie. ``verdict`` is from ``first``'s side ("A" means ``first`` is better);
-        ``orders`` are the two verdicts in ``first``'s labels; or ``{"failed": why}``."""
-        one = self._ask(pairwise_messages(first, second), read_verdict)
-        two = self._ask(pairwise_messages(second, first), read_verdict)
+        ``orders`` are the two verdicts and ``totals`` the two orders' [first, second] totals, both in
+        ``first``'s labels; or ``{"failed": why}``."""
+        one = self._ask(pairwise_messages(first, second), read_pair)
+        two = self._ask(pairwise_messages(second, first), read_pair)
         if "failed" in one or "failed" in two:
             return {"failed": "; ".join(r["failed"] for r in (one, two) if "failed" in r)}
         orders = [one["verdict"], SWAPPED[two["verdict"]]]
         verdict, flipped = combine(*orders)
         return {"verdict": verdict, "orders": orders, "flipped": flipped,
+                "totals": [one["totals"], two["totals"][::-1]],
                 "justifications": [one["justification"], two["justification"]]}
 
     def _saved(self, messages: list[dict]) -> bool:
@@ -367,7 +391,7 @@ def judge_folder(folder: Folder, rater: Judge, *, workers: int, max_cost: float)
                 row["failed"] = result["failed"]
             else:
                 row.update(verdict=OUTCOME[result["verdict"]], orders=result["orders"], flipped=result["flipped"],
-                           justifications=result["justifications"])
+                           totals=result["totals"], justifications=result["justifications"])
             rows.append(row)
         _save(run_dir / "judge_pairwise.jsonl", _jsonl(rows))
     meta = {"judge_model": JUDGE_MODEL, "model": rater.model, "served_by": sorted(rater.served_by),

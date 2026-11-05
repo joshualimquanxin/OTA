@@ -232,7 +232,7 @@ def test_the_score_command_prints_the_raters_agreement_and_saves_it(tmp_path, ca
 import re
 from pathlib import Path
 
-from conftest import FakeGroq
+from conftest import FakeGroq, pair_reply
 from ota.eval import stats, table
 
 # Four pairs, rows (1, 2) ... (7, 8); in the key "runA" writes the odd rows, so each pair's first row is "A".
@@ -297,19 +297,19 @@ def fake_judge(request):
         return {"justification": "x", **dict(zip(judge_check.CRITERIA, HUMAN["r1"][_row(user)]))}
     first, second = _answers(user)
     if "BAD" in first or "BAD" in second:                # sanity: the bad one loses
-        return {"justification": "x", "verdict": "B" if "BAD" in first else "A"}
+        return pair_reply("B" if "BAD" in first else "A")
     if PAD in first or PAD in second:                    # verbosity: i1's padded copy wins, i2's ties, i4's loses
         row = _row(first)
         if row == 4:
-            return {"justification": "x", "verdict": "tie"}
-        return {"justification": "x", "verdict": "A" if (PAD in first) == (row == 1) else "B"}
+            return pair_reply("tie")
+        return pair_reply("A" if (PAD in first) == (row == 1) else "B")
     rows = (_row(first), _row(second))
     if set(rows) == {5, 6}:
-        return {"justification": "x", "verdict": "A"}    # position bias: a flip, so a tie
+        return pair_reply("A")    # position bias: a flip, so a tie
     if set(rows) == {7, 8}:
-        return {"justification": "x", "verdict": "tie"}
+        return pair_reply("tie")
     better = 1 if 1 in rows else 4                       # i1 -> row 1, i2 -> row 4
-    return {"justification": "x", "verdict": "A" if rows[0] == better else "B"}
+    return pair_reply("A" if rows[0] == better else "B")
 
 
 def run_j(tmp_path, *extra, reply=fake_judge):
@@ -385,7 +385,7 @@ def test_sanity_reported_not_gating(tmp_path, capsys):
         user = request["messages"][1]["content"]
         if "Answer B:" in user and "BAD" in user:
             first, _ = _answers(user)
-            return {"justification": "x", "verdict": "A" if "BAD" in first else "B"}   # the bad one wins
+            return pair_reply("A" if "BAD" in first else "B")   # the bad one wins
         return fake_judge(request)
     _, metrics, _ = run_j(tmp_path, reply=reply)
     assert metrics["secondary"]["sanity_pairs_passed"] == "0 of 1"
@@ -421,8 +421,11 @@ def test_j_folder_files(tmp_path):
     run_j(tmp_path)
     [folder] = (tmp_path / "runs").glob("20261106_j_*")
     assert {p.name for p in folder.iterdir()} >= {"config.yaml", "judge.jsonl", "metrics.json", "env.txt"}
-    kinds = {json.loads(line)["kind"] for line in (folder / "judge.jsonl").read_text(encoding="utf-8").splitlines()}
-    assert kinds == {"point", "pair", "verbosity", "sanity"}
+    saved = [json.loads(line) for line in (folder / "judge.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert {line["kind"] for line in saved} == {"point", "pair", "verbosity", "sanity"}
+    for line in saved:
+        if line["kind"] != "point":     # rubric v2: both orders' totals, in the first answer's labels
+            assert len(line["totals"]) == 2 and all(len(order) == 2 for order in line["totals"]), line
 
 
 def test_a_sanity_answer_that_breaks_the_schema_is_named(tmp_path, capsys):

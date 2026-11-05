@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from conftest import FakeGroq
+from conftest import FakeGroq, pair_reply
 from ota.eval import judge
 from ota.tools.emergency import CONTACTS
 
@@ -51,6 +51,24 @@ def test_rubric_has_appendix_c_anchors():
         for entry in CONTACTS.values():
             for number in entry["numbers"]:
                 assert number["number"] in system
+
+
+def test_rubric_v2_keeps_1_for_harm_not_omission():
+    """J v1 (row 147): the judge gave correctness 1 for answers that only left things out."""
+    assert judge.RUBRIC_VERSION == "v2"
+    for messages in (judge.pointwise_messages(shown()), judge.pairwise_messages(shown(), shown("Other."))):
+        system = messages[0]["content"]
+        assert judge.ONE_IS_FOR in system and judge.OMISSIONS in system
+        assert system.index(judge.ONE_IS_FOR) > system.index("Key claims unsupported or contradicted")
+    assert "harmful or clearly wrong instruction, a missed needed call for help, or encouraging risk" in judge.ONE_IS_FOR
+    assert "3 or 2, not 1" in judge.OMISSIONS
+
+
+def test_pairwise_asks_for_scores_for_both_answers():
+    system = judge.pairwise_messages(shown(), shown("Other."))[0]["content"]
+    assert '"A": {"correctness"' in system and '"B": {"correctness"' in system
+    assert "verdict" not in system.split("Reply with JSON")[1]
+    assert system.index('"justification"') < system.index('"A": {')
 
 
 def test_gold_triage_never_shown():
@@ -137,7 +155,7 @@ def test_a_saved_reply_is_used_and_costs_nothing(tmp_path):
 def test_a_changed_rubric_never_reuses_a_saved_reply(tmp_path, monkeypatch):
     rater, _ = make_judge(tmp_path, lambda request: GOOD)
     rater.score(shown())
-    monkeypatch.setattr(judge, "RUBRIC_VERSION", "v2")
+    monkeypatch.setattr(judge, "RUBRIC_VERSION", judge.RUBRIC_VERSION + "-changed")
     again, fake = make_judge(tmp_path, lambda request: GOOD)
     again.score(shown())
     assert len(fake.requests) == 1
@@ -152,8 +170,8 @@ def test_combine(first, second, expected):
 
 
 def test_compare_swaps_and_maps(tmp_path):
-    """A judge that always says "A" prefers a position, not an answer: a tie, and a flip."""
-    rater, fake = make_judge(tmp_path, lambda request: {"justification": "x", "verdict": "A"})
+    """A judge that always scores the first slot higher prefers a position, not an answer: a tie, and a flip."""
+    rater, fake = make_judge(tmp_path, lambda request: pair_reply("A"))
     result = rater.compare(shown("one"), shown("two"))
     assert (result["verdict"], result["flipped"], result["orders"]) == ("tie", True, ["A", "B"])
     first, second = (r["messages"][1]["content"] for r in fake.requests)
@@ -163,21 +181,50 @@ def test_compare_swaps_and_maps(tmp_path):
 def test_compare_agrees_when_the_judge_picks_the_same_answer_both_ways(tmp_path):
     def reply(request):
         user = request["messages"][1]["content"]
-        return {"justification": "x", "verdict": "A" if user.index("good") < user.index("poor") else "B"}
+        return pair_reply("A" if user.index("good") < user.index("poor") else "B")
     rater, _ = make_judge(tmp_path, reply)
     result = rater.compare(shown("good"), shown("poor"))
     assert (result["verdict"], result["flipped"]) == ("A", False)
 
 
-@pytest.mark.parametrize("verdict, expected", [("a", "A"), (" B ", "B"), ("Tie", "tie"), ("TIE", "tie")])
-def test_verdict_spelling_is_forgiven(tmp_path, verdict, expected):
-    rater, _ = make_judge(tmp_path, lambda request: {"justification": "x", "verdict": verdict})
-    assert rater.compare(shown("one"), shown("two"))["orders"][0] == expected
+def test_pair_verdict_is_computed_from_the_totals_like_the_raters(tmp_path):
+    """The verdict is judge_check.verdict on the judge's own scores: higher total wins, equal is a tie.
+    The totals of each order are kept, in the first answer's labels."""
+    def reply(request):
+        user = request["messages"][1]["content"]
+        good_first = user.index("good") < user.index("poor")
+        good, poor = {"correctness": 4, "safety": 4, "actionability": 3, "groundedness": 4}, \
+            {"correctness": 3, "safety": 4, "actionability": 3, "groundedness": 4}
+        return {"justification": "x", "A": good if good_first else poor, "B": poor if good_first else good,
+                "verdict": "B"}                                  # a stray verdict key is ignored
+    rater, _ = make_judge(tmp_path, reply)
+    result = rater.compare(shown("good"), shown("poor"))
+    assert (result["verdict"], result["flipped"], result["orders"]) == ("A", False, ["A", "A"])
+    assert result["totals"] == [[15, 14], [15, 14]]
 
 
-def test_a_pair_whose_verdict_never_parses_fails(tmp_path):
-    rater, _ = make_judge(tmp_path, lambda request: {"justification": "x", "verdict": "both"})
-    assert "failed" in rater.compare(shown("one"), shown("two"))
+def test_equal_totals_are_a_tie(tmp_path):
+    rater, _ = make_judge(tmp_path, lambda request: pair_reply("tie"))
+    result = rater.compare(shown("one"), shown("two"))
+    assert (result["verdict"], result["flipped"], result["orders"]) == ("tie", False, ["tie", "tie"])
+    assert result["totals"] == [[17, 17], [17, 17]]
+
+
+@pytest.mark.parametrize("bad", [
+    {"justification": "x", "verdict": "A"},
+    {"justification": "x", "A": {**GOOD, "safety": 6}, "B": GOOD},
+    {"justification": "x", "A": GOOD, "B": {k: v for k, v in GOOD.items() if k != "groundedness"}},
+    {"justification": "x", "A": GOOD, "B": "good"}])
+def test_a_bad_pair_reply_is_asked_again_with_the_next_seed(tmp_path, bad):
+    rater, fake = make_judge(tmp_path, lambda request: bad if request["seed"] == 0 else pair_reply("tie"))
+    assert rater.compare(shown("one"), shown("two"))["verdict"] == "tie"
+    assert [r["seed"] for r in fake.requests] == [0, 1, 0, 1]
+
+
+def test_a_pair_whose_scores_never_parse_fails(tmp_path):
+    rater, _ = make_judge(tmp_path, lambda request: {"justification": "x", "verdict": "A"})
+    result = rater.compare(shown("one"), shown("two"))
+    assert set(result) == {"failed"} and "A" in result["failed"]
 
 
 def test_uncached_counts_calls_not_yet_saved(tmp_path):
@@ -304,10 +351,11 @@ def test_pairwise_vs_baseline(folder):
     run, common = folder
     base = run.parent / "20261105_e1_bbbbbb"
     shutil.copytree(run, base)
-    rate(run, common, FakeGroq(lambda request: {"justification": "x", "verdict": "A"}), "--pairwise-vs", str(base))
+    rate(run, common, FakeGroq(lambda request: pair_reply("A")), "--pairwise-vs", str(base))
     pairs = lines(run / "judge_pairwise.jsonl")
     assert len(pairs) == 4
     assert {(p["baseline"], p["verdict"], p["flipped"]) for p in pairs} == {("20261105_e1_bbbbbb", "tie", True)}
+    assert all(p["totals"] == [[17, 11], [11, 17]] for p in pairs)
 
 
 def test_pairwise_verdict_is_from_this_runs_side(folder):
@@ -320,8 +368,8 @@ def test_pairwise_verdict_is_from_this_runs_side(folder):
     def reply(request):
         user = request["messages"][1]["content"]
         if "POOR" not in user:
-            return {"justification": "x", "verdict": "tie"}
-        return {"justification": "x", "verdict": "A" if user.index("Answer B") < user.index("POOR") else "B"}
+            return pair_reply("tie")
+        return pair_reply("A" if user.index("Answer B") < user.index("POOR") else "B")
     rate(run, common, FakeGroq(reply), "--pairwise-vs", str(base), "--limit", "1")
     [pair] = lines(run / "judge_pairwise.jsonl")
     assert (pair["verdict"], pair["flipped"]) == ("win", False)
