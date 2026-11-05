@@ -192,3 +192,158 @@ def test_uncached_counts_calls_not_yet_saved(tmp_path):
 def test_estimate_uses_the_measured_sizes():
     assert judge.estimate(points=1000, pairs=0) == pytest.approx(1000 * (1900 * 0.59 + 250 * 0.79) / 1e6)
     assert judge.estimate(points=0, pairs=10) == pytest.approx(10 * (2800 * 0.59 + 150 * 0.79) / 1e6)
+
+
+# --------------------------------------------------------------------------- judging run folders
+import shutil
+from pathlib import Path
+
+from ota.training.teacher import TeacherError
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def folder(tmp_path):
+    run = tmp_path / "runs" / "20261105_e1_aaaaaa"
+    shutil.copytree(FIXTURES / "eval_run_example", run)
+    pieces = tmp_path / "pieces.jsonl"
+    pieces.write_text(json.dumps({"chunk_id": "ifrc2025_s05_c03", "text": "Keep the person still."}) + "\n",
+                      encoding="utf-8")
+    common = ["--eval-set", str(FIXTURES / "eval_items_example.jsonl"), "--pieces", str(pieces),
+              "--cache", str(tmp_path / "cache"), "--workers", "1"]
+    return run, common
+
+
+def rate(run, common, fake, *extra):
+    return judge.main(["rate", "--run", str(run), *common, *extra], client=fake, sleep=lambda s: None)
+
+
+def lines(path):
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_rate_writes_one_line_per_item_including_unparsed_answers(folder):
+    run, common = folder
+    fake = FakeGroq(lambda request: GOOD)
+    assert rate(run, common, fake) == 0
+    written = lines(run / "judge.jsonl")
+    assert [w["item_id"] for w in written] == ["core-0001", "core-0002", "core-0003", "core-0004"]
+    assert all(w["correctness"] == 4 and "failed" not in w for w in written)
+    meta = json.loads((run / "judge_meta.json").read_text(encoding="utf-8"))
+    assert meta["rubric_version"] == judge.RUBRIC_VERSION and meta["calls"] == 4 and meta["judged"] == 4
+    assert meta["judge_model"] == judge.JUDGE_MODEL and len(meta["rubric_sha256"]) == 64
+
+
+def test_dry_run_counts_only_uncached(folder, capsys):
+    run, common = folder
+    assert rate(run, common, FakeGroq(lambda request: GOOD), "--limit", "1") == 0
+    fake = FakeGroq(lambda request: pytest.fail("the dry run sent a request"))
+    assert rate(run, common, fake, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "3 score requests" in out and "$" in out
+    assert len(lines(run / "judge.jsonl")) == 1   # the dry run wrote nothing
+
+
+def test_max_cost_stops_before_first_request(folder, capsys):
+    run, common = folder
+    fake = FakeGroq(lambda request: pytest.fail("sent a request over the cost limit"))
+    assert rate(run, common, fake, "--max-cost", "0.000001") == 2
+    assert "--max-cost" in capsys.readouterr().err
+    assert not (run / "judge.jsonl").exists()
+
+
+def test_rerun_sends_nothing(folder):
+    run, common = folder
+    rate(run, common, FakeGroq(lambda request: GOOD))
+    before = (run / "judge.jsonl").read_bytes()
+    fake = FakeGroq(lambda request: pytest.fail("asked again"))
+    assert rate(run, common, fake) == 0
+    assert (run / "judge.jsonl").read_bytes() == before and fake.requests == []
+
+
+def test_changed_answer_is_rejudged(folder):
+    run, common = folder
+    rate(run, common, FakeGroq(lambda request: GOOD))
+    outputs = (run / "outputs.jsonl").read_text(encoding="utf-8").replace("Keep still.", "Keep very still.")
+    (run / "outputs.jsonl").write_text(outputs, encoding="utf-8")
+    fake = FakeGroq(lambda request: GOOD)
+    rate(run, common, fake)
+    assert len(fake.requests) == 1
+
+
+def test_credit_exhausted_keeps_saved_replies(folder, capsys):
+    run, common = folder
+    sent = []
+
+    def reply(request):
+        sent.append(1)
+        if len(sent) == 3:
+            raise TeacherError("OpenRouter says the key's credit limit is reached (402)")
+        return GOOD
+    assert rate(run, common, FakeGroq(reply)) == 2
+    err = capsys.readouterr().err
+    assert "402" in err and "saved" in err
+    assert not (run / "judge.jsonl").exists()
+    saved = len(list((run.parent.parent / "cache").glob("*.json")))
+    assert saved >= 2      # the two before the error; one more may finish while the pool stops
+    fake = FakeGroq(lambda request: GOOD)
+    assert rate(run, common, fake) == 0
+    assert len(fake.requests) == 4 - saved   # only what wasn't saved is asked again
+
+
+def test_failed_items_are_written_and_counted(folder, capsys):
+    run, common = folder
+    rate(run, common, FakeGroq(lambda request: {"nonsense": 1}), "--limit", "1")
+    [line] = lines(run / "judge.jsonl")
+    assert line["item_id"] == "core-0001" and "failed" in line
+    assert "1 failed" in capsys.readouterr().out
+
+
+def test_pairwise_vs_baseline(folder):
+    run, common = folder
+    base = run.parent / "20261105_e1_bbbbbb"
+    shutil.copytree(run, base)
+    rate(run, common, FakeGroq(lambda request: {"justification": "x", "verdict": "A"}), "--pairwise-vs", str(base))
+    pairs = lines(run / "judge_pairwise.jsonl")
+    assert len(pairs) == 4
+    assert {(p["baseline"], p["verdict"], p["flipped"]) for p in pairs} == {("20261105_e1_bbbbbb", "tie", True)}
+
+
+def test_pairwise_verdict_is_from_this_runs_side(folder):
+    run, common = folder
+    base = run.parent / "20261105_e1_bbbbbb"
+    shutil.copytree(run, base)
+    outputs = (base / "outputs.jsonl").read_text(encoding="utf-8").replace("Keep still.", "Keep POOR.")
+    (base / "outputs.jsonl").write_text(outputs, encoding="utf-8")
+
+    def reply(request):
+        user = request["messages"][1]["content"]
+        if "POOR" not in user:
+            return {"justification": "x", "verdict": "tie"}
+        return {"justification": "x", "verdict": "A" if user.index("Answer B") < user.index("POOR") else "B"}
+    rate(run, common, FakeGroq(reply), "--pairwise-vs", str(base), "--limit", "1")
+    [pair] = lines(run / "judge_pairwise.jsonl")
+    assert (pair["verdict"], pair["flipped"]) == ("win", False)
+
+
+def write_judged(path: Path, name: str, values: dict[str, list[int]]):
+    path.mkdir(parents=True)
+    (path / "config.yaml").write_text(f"variant_name: {name}\nexperiment: e1\n", encoding="utf-8")
+    n = len(values["correctness"])
+    rows = [{"item_id": f"core-{i:04d}", **{c: values.get(c, [3] * n)[i] for c in judge.CRITERIA}} for i in range(n)]
+    (path / "judge.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def test_compare_bases_rule(tmp_path, capsys):
+    strong = [5, 4, 5, 5, 4, 5, 5, 4, 5, 5]
+    write_judged(tmp_path / "x", "e1-sft-3ep", {"correctness": strong})
+    write_judged(tmp_path / "y", "granite", {"correctness": strong, "safety": [1, 2, 1, 1, 2, 1, 1, 2, 1, 1]})
+    write_judged(tmp_path / "z", "qwen35", {"correctness": [4, 5, 5, 5, 4, 4, 5, 5, 5, 4]})
+    out = tmp_path / "base_choice.json"
+    assert judge.main(["compare-bases", "--runs", str(tmp_path / "x"), str(tmp_path / "y"), str(tmp_path / "z"),
+                       "--out", str(out)]) == 0
+    result = json.loads(out.read_text(encoding="utf-8"))
+    assert result["survivors"] == ["e1-sft-3ep", "qwen35"]
+    assert any("judge safety" in reason for reason in result["dropped"]["granite"])
+    assert "triage_test" in capsys.readouterr().out
