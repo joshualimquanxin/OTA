@@ -41,7 +41,12 @@ DEFAULT_MODEL = "openai/gpt-oss-120b"
 # US$ per million tokens in and out on Groq's paid plan (checked 24 Oct 2026), which is also
 # what OpenRouter charges for its Groq route (checked 28 Oct 2026). Groq's free plan costs
 # nothing but allows about 200,000 tokens a day.
-PRICES = {"openai/gpt-oss-120b": (0.15, 0.60), "openai/gpt-oss-20b": (0.075, 0.30)}
+PRICES = {"openai/gpt-oss-120b": (0.15, 0.60), "openai/gpt-oss-20b": (0.075, 0.30),
+          # the judge, Llama 3.3 70B, on OpenRouter's Groq route (checked 5 Nov 2026)
+          "meta-llama/llama-3.3-70b-instruct": (0.59, 0.79)}
+# Settings that only cap a reply's length, left out of a saved reply's name: a reply that
+# finished within one limit is just as good under a higher one.
+LENGTH_LIMITS = ("max_completion_tokens", "max_tokens")
 CONNECTION_TRIES = 4
 RATE_LIMIT_TRIES = 30
 PROVIDERS = {"groq": "Groq", "openrouter": "OpenRouter"}
@@ -158,15 +163,20 @@ class Teacher:
             "max_completion_tokens": self.max_completion_tokens,
             "seed": seed,
         }
-        # The length limit isn't part of a reply's name: a reply that finished within one limit
-        # is just as good under a higher one.
-        shaping = {key: value for key, value in request.items() if key != "max_completion_tokens"}
+        return self._ask(request)[0]
+
+    def _ask(self, request: dict) -> tuple[Any, dict]:
+        """Send one request (or answer it from the saved replies) and return the reply's JSON and
+        the saved record (``usage``, ``served_by`` when OpenRouter names it, ``cached``). The judge
+        builds its own requests and sends them through here."""
+        shaping = {key: value for key, value in request.items() if key not in LENGTH_LIMITS}
         key = hashlib.sha256(json.dumps(shaping, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
         path = self.cache_dir / f"{key}.json"
         if path.is_file():
             with self._lock:
                 self.usage.cached += 1
-            return json.loads(path.read_text(encoding="utf-8"))["reply"]
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            return saved["reply"], {**saved, "cached": True}
 
         response = self._send(request)
         reply, why = self._parse(response)
@@ -184,7 +194,7 @@ class Teacher:
         temporary = path.with_suffix(f".{threading.get_ident()}.tmp")
         temporary.write_text(json.dumps(saved, ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(temporary, path)  # a run stopped mid-write never leaves half a reply behind
-        return reply
+        return reply, {**saved, "cached": False}
 
     def _parse(self, response) -> tuple[Any, str | None]:
         """The reply's JSON and None, or None and why the reply can't be used. A usable reply has a

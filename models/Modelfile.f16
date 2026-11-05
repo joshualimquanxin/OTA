@@ -1,0 +1,9 @@
+# The Ollama model for the laptop at f16, E3's baseline (configs/eval_e3.yaml; project log row 117). Build it once
+# the GGUF export has written the file next to this one:
+#   ollama create ota-f16 -f models/Modelfile.f16
+FROM ./ota-f16.gguf
+# The same settings as Modelfile.q4_k_m and Modelfile.q8_0, which say why, so the three E3 levels differ only in the
+# file. (The first ota-f16, built 3 Nov for the phone trial, also had num_thread 6.)
+PARAMETER num_ctx 8192
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
