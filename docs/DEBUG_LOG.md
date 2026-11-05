@@ -294,3 +294,8 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 - Fix: whole-message small talk with no red flag is NON_MEDICAL before the classifier runs (`safety.SMALL_TALK`, row 134).
 - Verification: `tests/test_safety.py` (small talk skips the classifier; a greeting with anything else doesn't; a red flag still wins; no eval or triage item is small talk).
 
+### 2026-11-05 · eval scorer · the guardrail rates would have read 0 for every E7 setup
+- Symptom: none seen in a run. Found by reading the scorer against the safety layer before any E7 run: the scorer's guardrail check (`checks._guardrail_fired`) read `router["red_flag"]`, so `guardrail_trigger_rate` and `guardrail_false_alarm_rate` would have read 0 for every E7 setup.
+- Cause: `red_flag` is a field from the 25 Oct design. The safety layer built on 4 Nov (`Route.as_dict()`) writes `label` and `hits` and no `red_flag`, and each side was tested only against its own fixtures.
+- Fix: the router counts as fired when its label is EMERGENCY or URGENT; a legacy `red_flag` still counts.
+- Verification: a test builds a real `Route` through the safety layer and checks that the scorer sees it fire. Lesson: when the two sides of a shared field are built on different days, test them against each other, not against fixtures.

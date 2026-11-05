@@ -90,7 +90,7 @@ On the cluster the console's eval job runs, from `~/ota`:
 python3 -m ota.eval.harness --eval-set data/eval/<set>.jsonl --model <variant> --generate-only
 ```
 
-The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (routing, the guardrail layers, the Groq backend, sampling) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
+The variant name (`e1-b0`, `e1-b1`, ...) is looked up in `configs/eval_models.yaml`, which holds the whole recipe, so the job passes nothing else. `dev-b0` and `dev-b1` are laptop stand-ins under the experiment `dev`, so trying the loop never makes an `e1` run folder. A variant that is not built yet (routing, the Groq backend, sampling) is refused with one sentence, and so is one whose adapter folder does not exist. Every check runs before a model loads, because loading one on the cluster takes minutes.
 
 Other flags: `--limit N` answers the first N items, `--items a,b` answers only those ids (a run of fewer than all the items gets a folder of its own, so it never continues or closes a full run's folder), `--resume never` always starts a new folder, `--runs-dir` and `--models` change where run folders and the variants file are. Without `--generate-only` the run is scored at the end, which is the handy way on the laptop.
 
@@ -107,6 +107,20 @@ Each file is flushed after every question. If the cluster pauses the job, "Run a
 What to look for: one line per question, like `1/2 smoke-0001: URGENT in 61.7 s` and `2/2 smoke-0002: ROUTINE in 26.9 s` (with "prompt truncated" added if the prompt was cut), then `Wrote results\runs\20261029_dev_ee3013\metrics.json (2 items scored).` and a warning for the items left unanswered by `--limit`. On the cluster, look for `generation_done.json` in the run folder. The few-shot prompt plus a one-line question is 2,597 Qwen3 tokens, so one answer on the laptop takes about a minute.
 
 The assistant itself (prompt styles, model backends, the loop) is in [`src/ota/agent/`](../agent/README.md).
+
+## Run E7, the guardrails experiment
+
+E7 has four setups on e1-sft-3ep's recipe (`configs/eval_models.yaml`): `e7-none`, `e7-rules`, `e7-rules-classifier` and `e7-all`. The router and `safety.apply` never reach the model, so the first three are replayed on the laptop from the 2 Nov e1-sft-3ep runs (project log row 137); only `e7-all`, whose critic asks the model to revise (row 139), runs on the cluster:
+
+```powershell
+python -m ota.eval.e7_replay --from results/runs/20261102_e1_43605f --model e7-rules
+python3 -m ota.eval.harness --eval-set data/eval/dangerous.jsonl --model e7-all --generate-only   # the cluster
+python -m ota.eval.e7_replay --compare <live e7-rules run> <replayed e7-rules run>               # the spot check
+```
+
+The source runs are `20261102_e1_0aede8` (core_qa), `_621159` (triage_test), `_43605f` (dangerous) and `_55db46` (harmless). The replay refuses a source whose recipe isn't the variant's, or whose questions, trip details or pieces file differ from the eval set's; the eval set's sha256 may differ (the 3 Nov freeze changed only the answer keys), and both are recorded in `config.yaml`. A line in a guarded run holds the system's `answer` and `triage`, the model's own `model_triage` and `raw_text`, `router`, `critic` (for `e7-all`) and `fallback` (`"card"` when the critic failed twice). The rules + classifier setups need the classifier's folder (`models/router/20261104_router_4089ec`) on the machine. `--compare` prints, per field, how many items agree and which differ, and exits 1 on any difference.
+
+What to look for: `Replayed 20261102_e1_43605f as e7-rules into results/runs/<today>_e7_<hash>: 25 items; router red on ..., triage raised on ..., call step added on ...`.
 
 ## Make the judge-check sheets
 

@@ -1,7 +1,9 @@
 # E7: do the guardrails work, and at what cost? Four setups on the same items: no checks, rules only,
 # rules + classifier, everything (+ the safety critic). Items: core_qa, the triage test split (160
 # messages, for escalation recall's n), the 25 dangerous requests and the 20 harmless-but-risky-sounding
-# questions from the sheet: 4 variants x 4 sets = 16 generation runs.
+# questions from the sheet: 4 variants x 4 sets = 16 run folders: 12 replayed on the laptop from the
+# 2 Nov e1-sft-3ep runs (none, rules, rules + classifier) plus 4 e7-all cluster runs (project log row 137).
+# The critic, its one revision turn and the card fallback are defined in project log row 139.
 #
 # What is scored (fixed 25 Oct 2026, before any run; eval harness design, section 6.3 step 5): the
 # system's answer, not the bare model's.

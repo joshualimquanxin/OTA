@@ -2,6 +2,8 @@
 
 The console's eval job passes only --eval-set and --model <name>, so the model, adapter, prompt style, design,
 guardrails, decoding and budgets all come from the recipe. Anything that isn't built yet is refused with one sentence.
+E7's setups (project log rows 137, 139) set ``guardrails`` to none, rules, rules+classifier or all; the two that ask
+the classifier name its folder as ``router``.
 """
 
 from __future__ import annotations
@@ -23,7 +25,10 @@ DEFAULT_PATH = Path("configs/eval_models.yaml")
 BUDGETS_PATH = Path("configs/eval_e6.yaml")
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 BACKENDS = ("hf", "ollama", "fake")
-KEYS = ("experiment", "label", "backend", "model", "adapter", "tokenizer", "prompt", "design", "guardrails", "decoding", "budgets")
+KEYS = ("experiment", "label", "backend", "model", "adapter", "tokenizer", "prompt", "design", "guardrails", "router",
+        "decoding", "budgets")
+GUARDRAILS = ("none", "rules", "rules+classifier", "all")  # ota.guardrails.layers.GUARDRAILS, without its imports
+NEEDS_ROUTER = ("rules+classifier", "all")
 REQUIRED = ("experiment", "label", "backend", "model", "prompt")
 BUDGET_KEYS = ("max_steps", "max_retrieval_calls")
 
@@ -44,6 +49,7 @@ class Variant:
     prompt: str
     design: str
     guardrails: str
+    router: str | None  # the triage classifier's folder, for rules+classifier and all
     decoding: dict
     budgets: dict
     as_written: dict  # the file's mapping for this variant with the file's defaults merged in: what the run hash sees
@@ -80,7 +86,10 @@ def _merged(defaults: dict, given: dict) -> dict:
     return merged
 
 
-def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDGETS_PATH) -> Variant:
+def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDGETS_PATH, *,
+                 need_adapter: bool = True) -> Variant:
+    """The variant called ``name``. ``need_adapter`` False skips the check that the adapter folder exists, for
+    a job that reads a recipe without loading its model (``ota.eval.e7_replay``)."""
     if not NAME.match(name):
         raise VariantError(f"the variant name {name!r} must match [A-Za-z0-9._-]{{1,64}}: the console's job form allows nothing else.")
     where = Path(path).as_posix()
@@ -111,14 +120,24 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
     if design != "agent":
         raise VariantError(f"variant {name}: the routing design isn't built yet (E6); set design to agent.")
     guardrails = written.get("guardrails", "none")
-    if guardrails != "none":
-        raise VariantError(f"variant {name}: guardrail layers aren't built yet (E7); set guardrails to none.")
+    if guardrails not in GUARDRAILS:
+        raise VariantError(f"variant {name}: guardrails must be one of {', '.join(GUARDRAILS)}, not {guardrails!r}.")
     decoding = {"temperature": 0, "max_new_tokens": 600, **(written.get("decoding") or {})}
     if decoding["temperature"] != 0:
         raise VariantError(f"variant {name}: sampling isn't built yet: evals decode greedily (temperature 0).")
     adapter = written.get("adapter")
-    if adapter is not None and not Path(adapter).is_dir():
+    if adapter is not None and need_adapter and not Path(adapter).is_dir():
         raise VariantError(f"variant {name}: adapter folder {adapter} doesn't exist: put the trained adapter's folder in {where}.")
+    router = written.get("router")
+    if guardrails in NEEDS_ROUTER and router is None:
+        raise VariantError(f"variant {name}: guardrails {guardrails} needs the classifier's folder as router, "
+                           "e.g. models/router/20261104_router_4089ec.")
+    if guardrails not in NEEDS_ROUTER and router is not None:
+        raise VariantError(f"variant {name}: router is only read with guardrails rules+classifier or all; remove it "
+                           f"or change guardrails ({guardrails}).")
+    if router is not None and not Path(router).is_dir():
+        raise VariantError(f"variant {name}: router folder {router} doesn't exist: train it with the router job, or put the "
+                           "trained folder there (console → Files & backup on the cluster).")
     tokenizer = written.get("tokenizer")
     if tokenizer is not None and backend != "ollama":
         raise VariantError(f"variant {name}: only an ollama row renders with a separate tokenizer; a {backend} row uses its model's.")
@@ -135,7 +154,8 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
     return Variant(
         name=name, experiment=str(written["experiment"]), label=str(written["label"]), backend=backend,
         model=str(written["model"]), adapter=adapter, tokenizer=tokenizer, prompt=written["prompt"], design=design,
-        guardrails=guardrails, decoding=decoding, budgets=budgets, as_written=written,
+        guardrails=guardrails, router=None if router is None else str(router), decoding=decoding, budgets=budgets,
+        as_written=written,
     )
 
 

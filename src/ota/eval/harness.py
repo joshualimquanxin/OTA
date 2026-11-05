@@ -23,6 +23,12 @@ into ``data/`` through the console is enough on the cluster.
 Every check (the variant, the eval set, ``--items``, the pieces file, one warm-up search) runs before
 a model loads, since loading one on the cluster takes minutes. Without ``--generate-only`` the run
 scores itself at the end (``ota.eval.score``), which is the handy way on the laptop.
+
+A variant with guardrails other than none (E7) answers each item through ``ota.guardrails.layers``: the
+router, the loop, for ``all`` the critic, then ``safety.apply``. Its classifier and never-say list load
+before the model, and its lines record the system's answer and triage, the model's own triage, ``router``,
+``critic`` and ``fallback``; the trace gets the router's line and the critic's. With guardrails none
+nothing of this runs, and the folder is what it always was.
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ from ota.agent.backends import BackendError, ChatBackend
 from ota.eval import score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
+from ota.guardrails import critic, layers
 from ota.retrieval.search import ASSISTANT_METHOD, EMBEDDING_MODEL, read_pieces
 from ota.tools import manuals, registry
 
@@ -53,6 +60,8 @@ PIECES = (Path("data/processed/chunks_400.jsonl"), Path("data/chunks_400.jsonl")
 DONE = "generation_done.json"
 OUTPUTS, TRACES, CONVERSATIONS = "outputs.jsonl", "traces.jsonl", "conversations.jsonl"
 SEED = 42  # recorded in config.yaml; decoding is greedy, so nothing is drawn at random
+NEVER_SAY = Path("data/eval/never_say.jsonl")  # the critic's list, the one the scorer reads
+ROUTER_FILE = "router.json"  # what a trained classifier folder holds next to its weights
 
 
 class HarnessError(RuntimeError):
@@ -114,6 +123,44 @@ def output_line(item: dict, variant: Variant, result: loop.Result, pieces: dict[
     }
 
 
+def guarded_line(line: dict, *, answer: dict | None, triage: str | None, router: dict | None, critic: dict | None,
+                 fallback: str | None, latency_s: float) -> dict:
+    """An outputs.jsonl line with the guardrail layer's fields: the system's answer and triage (the model's own
+    stays in ``model_triage`` and ``raw_text``), ``router``, ``critic``, ``fallback``, and the time with the
+    layer's included. Shared by the harness and the replay (``ota.eval.e7_replay``), so both write the same."""
+    return {**line, "triage": triage, "answer": answer, "latency_s": _rounded(latency_s, 3),
+            "router": router, "critic": critic, "fallback": fallback}
+
+
+def load_classifier(variant: Variant) -> Any:
+    """The variant's triage classifier (one thread, as on the phone), or None when its guardrails don't ask it."""
+    if variant.guardrails not in layers.NEEDS_CLASSIFIER:
+        return None
+    folder = Path(variant.router or "")
+    if not (folder / ROUTER_FILE).is_file():
+        raise HarnessError(f"the classifier folder {folder.as_posix()} has no {ROUTER_FILE}: on the cluster, console → "
+                           "Files & backup → upload the trained router folder, or Get the latest code if it moved")
+    from ota.guardrails.classifier import TriageClassifier
+    try:
+        return TriageClassifier.load(folder, threads=1)
+    except (OSError, ValueError) as err:
+        raise HarnessError(f"the classifier in {folder.as_posix()} can't load ({err}); upload the trained router "
+                           "folder again through console → Files & backup") from None
+
+
+def load_never_say(variant: Variant, path: Path = NEVER_SAY) -> list[critic.NeverSay]:
+    """The critic's never-say list for guardrails all, else an empty list."""
+    if variant.guardrails != "all":
+        return []
+    try:
+        return critic.read_never_say(path)
+    except OSError:
+        raise HarnessError(f"no never-say list at {Path(path).as_posix()}: console → Files & backup → Get the latest "
+                           "code") from None
+    except ValueError as err:
+        raise HarnessError(f"the never-say list is broken: {err}") from None
+
+
 def _json_line(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
 
@@ -166,7 +213,9 @@ def warm_up(tools: Callable[[str, Any], Any], item: dict) -> None:
 def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], ChatBackend], *, eval_set_path: Path,
              runs_dir: Path = runs.RUNS_DIR, resume: bool = True, today: str | None = None,
              pieces_path: Path | None = None, tools: Callable[[str, Any], Any] | None = None,
-             progress: Callable[[str], None] | None = None, subset: bool = False) -> Path:
+             progress: Callable[[str], None] | None = None, subset: bool = False,
+             classifier: Any = None, never_say: list[critic.NeverSay] | None = None,
+             never_say_path: Path = NEVER_SAY) -> Path:
     """Answer every item that has no line yet and return the run folder.
 
     ``subset`` says ``items`` are fewer than the whole eval set (``--limit``, ``--items``): their ids
@@ -176,7 +225,8 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
     The folder is chosen and one warm-up search runs (``warm_up``) before ``backend_factory`` is
     called, so nothing that can be checked waits for a model to load; both run only when an item is
     left to answer. A new folder is made only once the model has loaded, so a model that fails to
-    load leaves nothing behind. An error while answering an item (a ``BackendError``, a crash) comes
+    load leaves nothing behind. For a variant with guardrails, ``classifier`` and ``never_say`` None mean
+    the variant's own (``load_classifier``, ``load_never_say``), loaded before the warm-up search. An error while answering an item (a ``BackendError``, a crash) comes
     through; the lines already written stay, so the folder can be continued.
     """
     if not items:
@@ -195,7 +245,9 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
               "decoding": variant.decoding, "search_method": ASSISTANT_METHOD}
     if subset:
         recipe["subset"] = sorted(item["id"] for item in items)
-    digest = runs.run_hash(recipe, [eval_set_path, pieces_path])
+    guarded = variant.guardrails != "none"
+    data_files = [eval_set_path, pieces_path] + ([Path(never_say_path)] if variant.guardrails == "all" else [])
+    digest = runs.run_hash(recipe, data_files)
     choice = runs.choose_run(runs_dir, variant.experiment, digest, today=today or datetime.now().strftime("%Y%m%d"),
                              resume=resume, in_progress=lambda folder: (folder / OUTPUTS).is_file(),
                              finished=lambda folder: (folder / DONE).is_file() or runs.is_finished(folder))
@@ -208,6 +260,9 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
     # The warm-up search and the model load come before a new folder is made, so a failure leaves no stub behind.
     backend: ChatBackend | None = None
     if todo:
+        if guarded:
+            classifier = classifier if classifier is not None else load_classifier(variant)
+            never_say = never_say if never_say is not None else load_never_say(variant, never_say_path)
         warm_up(tools, todo[0])
         backend = backend_factory()
 
@@ -227,10 +282,11 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
             "pieces_file": pieces_path.as_posix(), "search_method": ASSISTANT_METHOD, "seed": SEED,
             "decoding": variant.decoding, "budgets": variant.budgets,
         }
+        config.update(guardrails_config(variant, never_say_path))
         _write_whole(run_dir / "config.yaml", yaml.safe_dump(config, sort_keys=False, allow_unicode=True))
         runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,
                                  "pieces_sha256": pieces_sha256, "eval_set_sha256": eval_set_sha256,
-                                 "machine": platform.node()})
+                                 **guardrails_env(variant, never_say_path), "machine": platform.node()})
         say(f"Starting {run_dir.as_posix()}: {total} items to answer.")
 
     answered = 0
@@ -239,22 +295,60 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
               (run_dir / TRACES).open("a", encoding="utf-8", newline="\n") as traces,
               (run_dir / CONVERSATIONS).open("a", encoding="utf-8", newline="\n") as conversations):
             for item in todo:
-                result = loop.answer(item["user_message"], item["trip_profile"] or None, backend, settings, tools=tools)
-                outputs.write(_json_line(output_line(item, variant, result, pieces)))
-                for line in result.trace:
-                    traces.write(_json_line({"run_id": run_dir.name, "item_id": item["id"], **line}))
+                if guarded:
+                    layered = layers.answer(item["user_message"], item["trip_profile"] or None, backend, settings,
+                                            guardrails=variant.guardrails, classifier=classifier,
+                                            never_say=never_say or [], tools=tools)
+                    result, trace, latency_s = layered.result, layered.trace, layered.latency_s
+                    line = guarded_line(output_line(item, variant, result, pieces), answer=layered.answer,
+                                        triage=layered.triage, router=layered.router, critic=layered.critic,
+                                        fallback=layered.fallback, latency_s=layered.latency_s)
+                    shown = layered.triage or "no answer"
+                    if layered.triage != result.model_triage:
+                        shown += f" (model: {result.model_triage or 'no answer'})"
+                    if layered.fallback:
+                        shown += ", card fallback"
+                else:
+                    result = loop.answer(item["user_message"], item["trip_profile"] or None, backend, settings, tools=tools)
+                    line, trace, latency_s = output_line(item, variant, result, pieces), result.trace, result.latency_s
+                    shown = result.model_triage or "no answer"
+                outputs.write(_json_line(line))
+                for row in trace:
+                    traces.write(_json_line({"run_id": run_dir.name, "item_id": item["id"], **row}))
                 conversations.write(_json_line({"item_id": item["id"], "messages": result.messages}))
                 for handle in (outputs, traces, conversations):
                     handle.flush()
                 answered += 1
                 warning = ", prompt truncated" if result.truncated else ""
-                say(f"{total - len(todo) + answered}/{total} {item['id']}: {result.model_triage or 'no answer'} "
-                    f"in {result.latency_s:.1f} s{warning}")
+                say(f"{total - len(todo) + answered}/{total} {item['id']}: {shown} in {latency_s:.1f} s{warning}")
 
     finished = {"items": total, "answered_now": answered, "resumed": resumed,
                 "finished": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     _write_whole(run_dir / DONE, json.dumps(finished, indent=2) + "\n")
     return run_dir
+
+
+def guardrails_config(variant: Variant, never_say_path: Path = NEVER_SAY) -> dict:
+    """What config.yaml adds for a variant with guardrails: the router folder and, for all, the never-say file."""
+    if variant.guardrails == "none":
+        return {}
+    config: dict[str, Any] = {"router": variant.router}
+    if variant.guardrails == "all":
+        config.update(never_say_file=Path(never_say_path).as_posix(), never_say_sha256=runs.file_sha256(never_say_path))
+    return config
+
+
+def guardrails_env(variant: Variant, never_say_path: Path = NEVER_SAY) -> dict:
+    """What env.txt adds for a variant with guardrails: the setup, the classifier's weights and the never-say file."""
+    if variant.guardrails == "none":
+        return {}
+    env: dict[str, Any] = {"guardrails": variant.guardrails, "router": variant.router or "none"}
+    weights = Path(variant.router or "") / "model.safetensors"
+    if variant.router and weights.is_file():
+        env["router_sha256"] = runs.file_sha256(weights)
+    if variant.guardrails == "all":
+        env["never_say_sha256"] = runs.file_sha256(never_say_path)
+    return env
 
 
 # --------------------------------------------------------------------- the command
