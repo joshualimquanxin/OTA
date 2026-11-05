@@ -329,7 +329,7 @@ def load_folder(run_dir: Path, *, eval_set: Path | None, pieces_path: Path | Non
     return folder
 
 
-def _run_jobs(jobs: list[Callable[[], dict]], rater: Judge, workers: int, max_cost: float) -> list[dict]:
+def run_jobs(jobs: list[Callable[[], dict]], rater: Judge, workers: int, max_cost: float) -> list[dict]:
     results: list[dict | None] = [None] * len(jobs)
 
     def work(index: int) -> None:
@@ -352,10 +352,10 @@ def judge_folder(folder: Folder, rater: Judge, *, workers: int, max_cost: float)
     usage = rater.usage
     before = (usage.calls, usage.cached, usage.prompt_tokens, usage.completion_tokens, rater.cost())
     ids = list(folder.shown)
-    scores = _run_jobs([lambda i=i: rater.score(folder.shown[i]) for i in ids], rater, workers, max_cost)
+    scores = run_jobs([lambda i=i: rater.score(folder.shown[i]) for i in ids], rater, workers, max_cost)
     pairs = None
     if folder.base_shown is not None:
-        pairs = _run_jobs([lambda i=i: rater.compare(folder.shown[i], folder.base_shown[i]) for i in ids],
+        pairs = run_jobs([lambda i=i: rater.compare(folder.shown[i], folder.base_shown[i]) for i in ids],
                           rater, workers, max_cost)
     run_dir = folder.run.run_dir
     _save(run_dir / "judge.jsonl", _jsonl([{"item_id": i, **result} for i, result in zip(ids, scores)]))
