@@ -105,3 +105,4 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 5 Nov | Joshua | Added the judge's numbers to `score` (`--judge`), with a guard that stops if anything else would change. | `src/ota/eval/score.py` |
 | 5 Nov | Joshua | Added E3's laptop variants and the f16 Modelfile, and started E3's `core_qa` runs at f16, q8_0 and q4_k_m (row 145). | `configs/eval_models.yaml`, `models/Modelfile.f16` |
 | 5 Nov | Joshua | Ran protocol J (rubric v1, not passed), found the judge's head-to-head picks follow position and length, and wrote rubric v2: the judge scores both answers and the verdict comes from the totals, as the raters' did (row 147). | `src/ota/eval/judge.py` |
+| 5 Nov | Joshua | Ran J with rubric v2 (not passed), analysed where the judge and the raters part ways, and applied the pre-registered fallback: no judge scores in any decision (row 148). | `results/runs/20261105_j_0f24e2` |
