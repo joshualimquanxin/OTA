@@ -3,7 +3,8 @@
 The console's eval job passes only --eval-set and --model <name>, so the model, adapter, prompt style, design,
 guardrails, decoding and budgets all come from the recipe. Anything that isn't built yet is refused with one sentence.
 E7's setups (project log rows 137, 139) set ``guardrails`` to none, rules, rules+classifier or all; the two that ask
-the classifier name its folder as ``router``.
+the classifier name its folder as ``router``. E6's ``design`` is agent or routing (row 151); routing needs guardrails
+rules or rules+classifier.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ KEYS = ("experiment", "label", "backend", "model", "adapter", "tokenizer", "prom
         "decoding", "budgets")
 GUARDRAILS = ("none", "rules", "rules+classifier", "all")  # ota.guardrails.layers.GUARDRAILS, without its imports
 NEEDS_ROUTER = ("rules+classifier", "all")
+DESIGNS = ("agent", "routing")              # E6's two designs (ota.guardrails.layers.DESIGNS)
+ROUTED_GUARDRAILS = ("rules", "rules+classifier")  # routing needs a router and runs without the critic (row 151)
 REQUIRED = ("experiment", "label", "backend", "model", "prompt")
 BUDGET_KEYS = ("max_steps", "max_retrieval_calls")
 
@@ -113,15 +116,20 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
         raise VariantError(f"variant {name}: prompt must be one of {', '.join(prompt.STYLES)}, not {written['prompt']!r}.")
     backend = written["backend"]
     if backend == "groq":
-        raise VariantError(f"variant {name}: the Groq backend isn't built yet (E6's frontier row); use one of {', '.join(BACKENDS)}.")
+        raise VariantError(f"variant {name}: the Groq backend was cut with E6's frontier row (project log row 150); "
+                           f"use one of {', '.join(BACKENDS)}.")
     if backend not in BACKENDS:
         raise VariantError(f"variant {name}: backend must be one of {', '.join(BACKENDS)}, not {backend!r}.")
     design = written.get("design", "agent")
-    if design != "agent":
-        raise VariantError(f"variant {name}: the routing design isn't built yet (E6); set design to agent.")
+    if design not in DESIGNS:
+        raise VariantError(f"variant {name}: design must be one of {', '.join(DESIGNS)}, not {design!r}.")
     guardrails = written.get("guardrails", "none")
     if guardrails not in GUARDRAILS:
         raise VariantError(f"variant {name}: guardrails must be one of {', '.join(GUARDRAILS)}, not {guardrails!r}.")
+    if design == "routing" and guardrails not in ROUTED_GUARDRAILS:
+        raise VariantError(f"variant {name}: the routing design needs the router to decide when to call "
+                           f"emergency_contacts, and E6 runs it without the critic, so guardrails must be rules or "
+                           f"rules+classifier, not {guardrails}.")
     decoding = {"temperature": 0, "max_new_tokens": 600, **(written.get("decoding") or {})}
     if decoding["temperature"] != 0:
         raise VariantError(f"variant {name}: sampling isn't built yet: evals decode greedily (temperature 0).")

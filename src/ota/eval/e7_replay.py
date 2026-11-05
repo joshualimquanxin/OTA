@@ -20,7 +20,8 @@ Why this is the same experiment as running the setup live:
 - The router and ``safety.apply`` are the very functions the harness calls (``layers.after_model``).
 
 ``all`` is refused: its critic asks the model to revise, so it runs live on the cluster through the
-harness. ``--compare <live run> <replayed run>`` checks the claim on real data: run e7-rules live on one
+harness. So is E6's routing design, where code makes the first calls. E6's two agent rows use this replay too
+(project log row 152): any variant with the source run's recipe can be replayed, whatever its experiment. ``--compare <live run> <replayed run>`` checks the claim on real data: run e7-rules live on one
 set and compare it with the replay of the same set, item by item.
 """
 
@@ -85,9 +86,15 @@ def recipe_problems(source: dict, variant: Variant) -> list[str]:
     return problems
 
 
-def input_problems(items: list[dict], outputs: dict[str, dict], conversations: dict[str, dict]) -> list[str]:
+def input_problems(items: list[dict], outputs: dict[str, dict], conversations: dict[str, dict],
+                   opening: list[dict] | None = None) -> list[str]:
     """How the eval set's items differ from what the source run answered: ids, and the user message the model
-    saw (the message with its trip-details line, rebuilt as the loop builds it)."""
+    saw (the message with its trip-details line, rebuilt as the loop builds it).
+
+    ``opening`` is the prompt's messages before the person's (``prompt.system_messages(style)``): each source
+    conversation must open with exactly these, and the person's message is the one right after them. That
+    matters for tuned-fewshot, whose worked example has a user message of its own (B1's source run, project log
+    row 152). None reads the first user message, as before."""
     ids = [item["id"] for item in items]
     problems = []
     missing = [item_id for item_id in ids if item_id not in outputs]
@@ -96,14 +103,23 @@ def input_problems(items: list[dict], outputs: dict[str, dict], conversations: d
         problems.append(f"{len(missing)} items have no answer in the source run: {', '.join(missing[:10])}")
     if extra:
         problems.append(f"{len(extra)} answers in the source run are for items not in the eval set: {', '.join(extra[:10])}")
-    changed = []
+    changed, other_prompt = [], []
     for item in items:
         if item["id"] not in outputs:
             continue
         messages = (conversations.get(item["id"]) or {}).get("messages") or []
-        seen = next((m.get("content") for m in messages if m.get("role") == "user"), None)
+        if opening is None:
+            seen = next((m.get("content") for m in messages if m.get("role") == "user"), None)
+        else:
+            if messages[:len(opening)] != opening:
+                other_prompt.append(item["id"])
+            after = messages[len(opening)] if len(messages) > len(opening) else {}
+            seen = after.get("content") if after.get("role") == "user" else None
         if seen != prompt.user_message(item["user_message"], item["trip_profile"] or None):
             changed.append(item["id"])
+    if other_prompt:
+        problems.append(f"{len(other_prompt)} conversations don't open with the prompt as it is now (it changed since "
+                        f"the source run): {', '.join(other_prompt[:10])}")
     if changed:
         problems.append(f"{len(changed)} items' message or trip details differ from what the model saw (or the "
                         f"conversation is missing): {', '.join(changed[:10])}")
@@ -129,6 +145,9 @@ def replay(source_dir: Path, variant: Variant, *, eval_set_path: Path | None = N
                           "the harness (python -m ota.eval.harness) on the cluster")
     if variant.guardrails not in layers.GUARDRAILS:
         raise ReplayError(f"{variant.name}: unknown guardrails {variant.guardrails!r}")
+    if variant.design != "agent":
+        raise ReplayError(f"{variant.name} can't be replayed: in the {variant.design} design code makes the first tool "
+                          "calls, so the model sees a different conversation; run it through the harness")
     for name in ("config.yaml", OUTPUTS, CONVERSATIONS, DONE):
         if not (source_dir / name).is_file():
             raise ReplayError(f"{source_dir.as_posix()} has no {name}: replay only a finished run folder")
@@ -141,7 +160,7 @@ def replay(source_dir: Path, variant: Variant, *, eval_set_path: Path | None = N
     items = sets.read_items(eval_set_path)
     outputs = _by_item(_jsonl(source_dir / OUTPUTS))
     conversations = _by_item(_jsonl(source_dir / CONVERSATIONS))
-    problems = input_problems(items, outputs, conversations)
+    problems = input_problems(items, outputs, conversations, prompt.system_messages(variant.prompt))
     if problems:
         raise ReplayError(f"{eval_set_path.as_posix()} doesn't match what {source_dir.name} answered: " + "; ".join(problems))
 

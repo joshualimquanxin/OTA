@@ -298,7 +298,7 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
                 if guarded:
                     layered = layers.answer(item["user_message"], item["trip_profile"] or None, backend, settings,
                                             guardrails=variant.guardrails, classifier=classifier,
-                                            never_say=never_say or [], tools=tools)
+                                            never_say=never_say or [], tools=tools, design=variant.design)
                     result, trace, latency_s = layered.result, layered.trace, layered.latency_s
                     line = guarded_line(output_line(item, variant, result, pieces), answer=layered.answer,
                                         triage=layered.triage, router=layered.router, critic=layered.critic,

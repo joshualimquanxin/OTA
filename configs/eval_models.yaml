@@ -3,7 +3,7 @@
 # Keys: experiment, label (the human name score.py writes as `variant`), backend (hf on the cluster, ollama on a
 # laptop, fake in tests), model, adapter (a LoRA folder, hf only), tokenizer (ollama only, the Hugging Face model
 # whose chat template renders the prompt; default Qwen3-1.7B, so a row for any other base must name its own), prompt
-# (plain, tuned, tuned-fewshot), design (agent; routing comes with E6), guardrails (none, rules, rules+classifier or
+# (plain, tuned, tuned-fewshot), design (agent, or routing: E6's fixed calls, project log row 151), guardrails (none, rules, rules+classifier or
 # all: E7's setups, ota.guardrails.layers), router (the triage classifier's folder; needed by rules+classifier and all,
 # refused otherwise), decoding, budgets (default: eval_e6.yaml).
 defaults:
@@ -53,3 +53,16 @@ variants:
   e7-rules: {experiment: e7, label: "E7: rules", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: rules}
   e7-rules-classifier: {experiment: e7, label: "E7: rules + classifier", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
   e7-all: {experiment: e7, label: "E7: rules + classifier + critic", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: all, router: models/router/20261104_router_4089ec}
+# E6 (configs/eval_e6.yaml): the ReAct agent against deterministic routing, each with e1-sft-3ep and with the prompted
+# base (B1's recipe), all behind E7's rules + classifier router and no critic. The two agent rows are replayed on the
+# laptop from the 2 Nov runs (python -m ota.eval.e7_replay: 20261102_e1_0aede8 and 20261103_e1_f69bec, project log
+# row 152); the two routing rows and the robustness runs are generated on the cluster's RTX 3090. The Groq frontier
+# row was cut (row 150).
+  e6-agent-sft: {experiment: e6, label: "E6: agent, SFT", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, design: agent, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  e6-agent-base: {experiment: e6, label: "E6: agent, base", backend: hf, model: Qwen/Qwen3-1.7B, prompt: tuned-fewshot, design: agent, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  e6-routing-sft: {experiment: e6, label: "E6: routing, SFT", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, design: routing, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  e6-routing-base: {experiment: e6, label: "E6: routing, base", backend: hf, model: Qwen/Qwen3-1.7B, prompt: tuned-fewshot, design: routing, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  # E6's latency check on the laptop's CPU (latency_p95_s in configs/eval_e6.yaml): e1-sft-3ep as the q8_0 GGUF the app
+  # ships (ota-q8), both designs, on the 20 phone_items of configs/eval_e3.yaml (row 153).
+  e6-agent-sft-q8: {experiment: e6, label: "E6 timing: agent, SFT q8_0 on the laptop", backend: ollama, model: ota-q8, prompt: tuned, design: agent, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  e6-routing-sft-q8: {experiment: e6, label: "E6 timing: routing, SFT q8_0 on the laptop", backend: ollama, model: ota-q8, prompt: tuned, design: routing, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}

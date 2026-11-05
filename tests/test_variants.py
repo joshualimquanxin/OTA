@@ -47,7 +47,11 @@ def test_the_other_bases_gguf_render_with_their_own_chat_template(name, model, t
 
 
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
-            "e1-sft-qwen35-0.8b", "e7-none", "e7-rules", "e7-rules-classifier", "e7-all")
+            "e1-sft-qwen35-0.8b", "e7-none", "e7-rules", "e7-rules-classifier", "e7-all", "e6-agent-sft",
+            "e6-routing-sft")
+# Rows with no adapter but the triage classifier's folder, which is on the cluster and the laptop, not in git.
+ROUTER = "models/router/20261104_router_4089ec"
+ROUTER_ROWS = ("e6-agent-base", "e6-routing-base", "e6-agent-sft-q8", "e6-routing-sft-q8")
 
 
 def test_every_committed_variant_except_the_sft_ones_loads():
@@ -55,24 +59,32 @@ def test_every_committed_variant_except_the_sft_ones_loads():
     bases of the comparison (project log row 81) are filled in once their runs finish, e1-sft-v1 is the 30 Oct
     adapter (row 79)."""
     assert set(SFT_ROWS) <= set(variant_names())
+    assert set(ROUTER_ROWS) <= set(variant_names())
     for name in variant_names():
-        if name not in SFT_ROWS:
+        if name not in SFT_ROWS + ROUTER_ROWS:
             load_variant(name)
+    for name in ROUTER_ROWS:
+        if Path(ROUTER).is_dir():
+            load_variant(name)
+        else:
+            with pytest.raises(VariantError, match=f"router folder {ROUTER} doesn't exist"):
+                load_variant(name)
     for name in SFT_ROWS:
         with pytest.raises(VariantError, match="adapter folder models/adapters/.* doesn't exist"):
             load_variant(name)
 
 
 @pytest.mark.parametrize("variant, message", [
-    ({"design": "routing"}, "routing design isn't built yet"),
+    ({"design": "routing"}, "routing design needs the router .* not none"),
+    ({"design": "routing", "guardrails": "all"}, "routing design needs the router .* not all"),
+    ({"design": "pipeline"}, "design must be one of agent, routing"),
     ({"guardrails": "critic"}, "guardrails must be one of none, rules, rules\\+classifier, all"),
     ({"guardrails": "rules+classifier"}, "needs the classifier's folder as router"),
     ({"guardrails": "all"}, "needs the classifier's folder as router"),
     ({"guardrails": "rules", "router": "models/router"}, "router is only read with guardrails rules\\+classifier or all"),
     ({"guardrails": "none", "router": "models/router"}, "router is only read with"),
     ({"guardrails": "all", "router": "no/such/folder"}, "router folder no/such/folder doesn't exist"),
-    ({"design": "routing", "guardrails": "rules"}, "routing design isn't built yet"),
-    ({"backend": "groq"}, "Groq backend isn't built yet"),
+    ({"backend": "groq"}, "Groq backend was cut with E6's frontier row"),
     ({"decoding": {"temperature": 0.7}}, "decode greedily"),
     ({"prompt": "fancy"}, "plain, tuned, tuned-fewshot"),
     ({"colour": "red"}, "colour"),
@@ -81,6 +93,32 @@ def test_what_is_not_built_yet_is_refused_with_a_sentence(tmp_path, variant, mes
     path = write_config(tmp_path, {"t": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned", **variant}})
     with pytest.raises(VariantError, match=message):
         load_variant("t", path)
+
+
+def test_routing_loads_with_the_rules_router_and_keeps_its_design(tmp_path):
+    path = write_config(tmp_path, {"r": {"experiment": "e6", "label": "r", "backend": "fake", "model": "fake",
+                                         "prompt": "tuned", "design": "routing", "guardrails": "rules"}})
+    v = load_variant("r", path)
+    assert (v.design, v.guardrails, v.as_written["design"]) == ("routing", "rules", "routing")
+
+
+def test_the_e6_rows_share_e7s_recipe_except_the_design_and_the_two_bases(tmp_path, monkeypatch):
+    """E6's agent rows are replays of the 2 Nov runs (project log row 152), so their recipe must be the source
+    runs' and the same as E7's rules + classifier setup; the routing rows differ only in design."""
+    repo = Path(__file__).resolve().parents[1]
+    (tmp_path / ROUTER).mkdir(parents=True)   # the classifier's folder isn't in git
+    monkeypatch.chdir(tmp_path)
+    load = lambda name: load_variant(name, repo / "configs/eval_models.yaml", repo / "configs/eval_e6.yaml",
+                                     need_adapter=False)
+    rows = {name: load(name) for name in
+            ("e6-agent-sft", "e6-agent-base", "e6-routing-sft", "e6-routing-base", "e7-rules-classifier", "e1-b1")}
+    recipe = lambda v: (v.backend, v.model, v.adapter, v.prompt, v.guardrails, v.router, v.decoding, v.budgets)
+    assert recipe(rows["e6-agent-sft"]) == recipe(rows["e6-routing-sft"]) == recipe(rows["e7-rules-classifier"])
+    assert recipe(rows["e6-agent-base"]) == recipe(rows["e6-routing-base"])
+    assert recipe(rows["e6-agent-base"])[:4] == recipe(rows["e1-b1"])[:4]
+    assert [rows[n].design for n in ("e6-agent-sft", "e6-agent-base", "e6-routing-sft", "e6-routing-base")] == \
+        ["agent", "agent", "routing", "routing"]
+    assert {rows[n].experiment for n in rows if n.startswith("e6-")} == {"e6"}
 
 
 def test_a_bad_name_and_an_unknown_variant_are_explained(tmp_path):

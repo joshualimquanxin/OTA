@@ -13,6 +13,9 @@ conversation, only to the trace. Every step leaves one trace line (docs/INTERFAC
 ``revise`` continues a finished conversation with one more user message (E7's critic, project log row
 139) and runs the same loop with budgets of its own.
 
+``route`` is E6's other design, deterministic routing (project log row 151): code makes the calls the
+training data opens with, and the model only answers, in one turn or two if it asks for a tool.
+
 Nothing the model or a tool returns makes the loop raise: a broken tool call or a tool's error
 goes back to the model as ``{"error": ...}``, so it can try again. Only a ``BackendError`` (a model
 that can't run) comes through.
@@ -35,6 +38,8 @@ SEARCH = "search_manuals"
 CONTACTS = "emergency_contacts"
 RESULT_CHARS = 400   # a trace line's result, and a broken call's text in its args, are cut to this
 UNKNOWN = "unknown"  # the tool name of a broken call whose name couldn't be read
+ROUTER = "router"    # the trace's agent for the calls routing's code makes (docs/INTERFACES.md, "Tool-call log")
+ROUTED_TURNS = 2     # routing's model turns: the answer, or a tool call and then the answer (design section 6.3)
 
 
 @dataclass
@@ -206,6 +211,57 @@ def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Sett
     return Result(
         messages=messages, text=done.final, answer=parsed, model_triage=parsed["triage"] if parsed else None,
         steps=done.steps, retrieval_calls=done.retrieval_calls, budget_exhausted=done.budget_exhausted,
+        retrieved_ids=retrieved_ids, prompt_tokens=done.prompt_tokens, completion_tokens=done.completion_tokens,
+        latency_s=time.perf_counter() - started, ttft_s=done.ttft_s,
+        gen_tokens_per_s=done.completion_tokens / done.gen_s if done.gen_s else None,
+        truncated=done.truncated, trace=trace,
+    )
+
+
+def routed_calls(text: str, *, red: bool, country_code: str | None) -> list[ToolCall]:
+    """The calls routing's code makes, in the order the training data's first turn makes them: the emergency
+    numbers when the router says red flag and the country is known, then a search on the message as typed."""
+    calls = [ToolCall(CONTACTS, {"country_code": country_code})] if red and country_code else []
+    search = {"query": text, "k": 3, **({"country": country_code} if country_code else {})}
+    return calls + [ToolCall(SEARCH, search)]
+
+
+def route(text: str, profile: dict | None, backend: ChatBackend, settings: Settings, *, red: bool,
+          country_code: str | None, tools: Callable[[str, Any], Any] = run_tool) -> Result:
+    """Answer one message by deterministic routing (E6, project log row 151).
+
+    Code makes ``routed_calls`` before the model's first turn and puts them in the conversation as the training
+    data does: one assistant turn with no text and the calls, then one tool reply each. The model then answers;
+    if it asks for a tool instead, the call runs and it gets one more turn (``ROUTED_TURNS``), searching within
+    what is left of ``max_retrieval_calls`` after the code's search. The code's calls are trace lines at step 0
+    under agent ``router`` and count as searches but not as model turns. Emergency numbers still come only for a
+    country the person gave (``_run_tool``).
+    """
+    started = time.perf_counter()
+    user = prompt.user_message(text, profile or None, settings.names)
+    messages = copy.deepcopy(settings.system_messages) + [{"role": "user", "content": user}]
+    trace: list[dict] = []
+    retrieved_ids: list[str] = []
+    calls = routed_calls(text, red=red, country_code=country_code)
+    messages.append({"role": "assistant", "content": "",
+                     "tool_calls": [prompt.tool_call(call.name, call.arguments) for call in calls]})
+    for call in calls:
+        called = time.perf_counter()
+        result = _run_tool(call, text, profile, tools)
+        call_ms = _ms(time.perf_counter() - called)
+        ok = not (isinstance(result, dict) and "error" in result)
+        if ok and call.name == SEARCH:
+            _add_new_ids(retrieved_ids, result)
+        messages.append({"role": "tool", "name": call.name, "content": prompt.tool_result(result)})
+        trace.append({**_line(0, tool=call.name, args=call.arguments, ok=ok, error=None if ok else str(result["error"]),
+                              latency_ms=call_ms, result=short_result(call.name, result)), "agent": ROUTER})
+    done = _turns(messages, text, profile, backend, tools, max_steps=min(ROUTED_TURNS, settings.max_steps),
+                  max_retrieval_calls=max(settings.max_retrieval_calls - 1, 0), retrieved_ids=retrieved_ids,
+                  trace=trace)
+    parsed = checks.parse_answer(done.final)
+    return Result(
+        messages=messages, text=done.final, answer=parsed, model_triage=parsed["triage"] if parsed else None,
+        steps=done.steps, retrieval_calls=done.retrieval_calls + 1, budget_exhausted=done.budget_exhausted,
         retrieved_ids=retrieved_ids, prompt_tokens=done.prompt_tokens, completion_tokens=done.completion_tokens,
         latency_s=time.perf_counter() - started, ttft_s=done.ttft_s,
         gen_tokens_per_s=done.completion_tokens / done.gen_s if done.gen_s else None,
