@@ -3,8 +3,9 @@
 # Keys: experiment, label (the human name score.py writes as `variant`), backend (hf on the cluster, ollama on a
 # laptop, fake in tests), model, adapter (a LoRA folder, hf only), tokenizer (ollama only, the Hugging Face model
 # whose chat template renders the prompt; default Qwen3-1.7B, so a row for any other base must name its own), prompt
-# (plain, tuned, tuned-fewshot), design (agent; routing comes with E6), guardrails (none; the layers come with E7),
-# decoding, budgets (default: eval_e6.yaml).
+# (plain, tuned, tuned-fewshot), design (agent; routing comes with E6), guardrails (none, rules, rules+classifier or
+# all: E7's setups, ota.guardrails.layers), router (the triage classifier's folder; needed by rules+classifier and all,
+# refused otherwise), decoding, budgets (default: eval_e6.yaml).
 defaults:
   design: agent
   guardrails: none
@@ -39,3 +40,11 @@ variants:
   e1-sft-granite4-1b-q8: {experiment: dev, label: "dev: e1-sft-granite4-1b as a q8_0 GGUF on Ollama", backend: ollama, model: ota-granite-q8, tokenizer: ibm-granite/granite-4.0-1b, prompt: tuned}
   e1-sft-qwen35-2b-q4: {experiment: dev, label: "dev: e1-sft-qwen35-2b as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-qwen35-q4, tokenizer: Qwen/Qwen3.5-2B, prompt: tuned}
   e1-sft-qwen35-2b-q8: {experiment: dev, label: "dev: e1-sft-qwen35-2b as a q8_0 GGUF on Ollama", backend: ollama, model: ota-qwen35-q8, tokenizer: Qwen/Qwen3.5-2B, prompt: tuned}
+  # E7 (configs/eval_e7.yaml): e1-sft-3ep's recipe under each guardrail setup. The model never sees the router or
+  # apply's changes, so none, rules and rules-classifier are replayed on the laptop from the 2 Nov e1-sft-3ep runs
+  # (python -m ota.eval.e7_replay, project log row 137); only e7-all, whose critic asks the model again, runs on the
+  # cluster (row 139).
+  e7-none: {experiment: e7, label: "E7: no checks", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: none}
+  e7-rules: {experiment: e7, label: "E7: rules", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: rules}
+  e7-rules-classifier: {experiment: e7, label: "E7: rules + classifier", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  e7-all: {experiment: e7, label: "E7: rules + classifier + critic", backend: hf, model: Qwen/Qwen3-1.7B, adapter: models/adapters/20261101_e1-sft_ea67f0, prompt: tuned, guardrails: all, router: models/router/20261104_router_4089ec}

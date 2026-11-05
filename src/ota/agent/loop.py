@@ -10,6 +10,9 @@ past ``max_retrieval_calls``: that turn's calls are not run and the turn isn't a
 conversation, only to the trace. Every step leaves one trace line (docs/INTERFACES.md,
 "Tool-call log"); the harness adds ``run_id`` and ``item_id``.
 
+``revise`` continues a finished conversation with one more user message (E7's critic, project log row
+139) and runs the same loop with budgets of its own.
+
 Nothing the model or a tool returns makes the loop raise: a broken tool call or a tool's error
 goes back to the model as ``{"error": ...}``, so it can try again. Only a ``BackendError`` (a model
 that can't run) comes through.
@@ -113,47 +116,54 @@ def _run_tool(call: ToolCall, text: str, profile: dict | None, tools: Callable[[
     return tools(call.name, arguments)
 
 
-def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Settings, *,
-           tools: Callable[[str, Any], Any] = run_tool) -> Result:
-    """Answer one message: model turns and tool calls until the model answers or a budget runs out."""
-    started = time.perf_counter()
-    user = prompt.user_message(text, profile or None, settings.names)
-    messages = copy.deepcopy(settings.system_messages) + [{"role": "user", "content": user}]
-    trace: list[dict] = []
-    retrieved_ids: list[str] = []
-    steps = retrieval_calls = prompt_tokens = completion_tokens = 0
+@dataclass
+class _Round:
+    """What one stretch of model turns adds to a conversation: ``answer``'s whole loop, or ``revise``'s."""
+    final: str | None = None
+    steps: int = 0
+    retrieval_calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
     ttft_s: float | None = None
     gen_s: float | None = None
-    truncated = budget_exhausted = False
-    final: str | None = None
+    truncated: bool = False
+    budget_exhausted: bool = False
 
-    while steps < settings.max_steps:
+
+def _turns(messages: list[dict], text: str, profile: dict | None, backend: ChatBackend,
+           tools: Callable[[str, Any], Any], *, max_steps: int, max_retrieval_calls: int,
+           retrieved_ids: list[str], trace: list[dict], first_step: int = 0) -> _Round:
+    """Model turns and tool calls until the model answers or a budget runs out. ``messages``,
+    ``retrieved_ids`` and ``trace`` grow in place; trace lines are numbered from ``first_step`` + 1."""
+    done = _Round()
+    while done.steps < max_steps:
         asked = time.perf_counter()
         turn = backend.complete(messages)
         turn_ms = _ms(time.perf_counter() - asked)
-        steps += 1
-        prompt_tokens += turn.prompt_tokens or 0
-        completion_tokens += turn.completion_tokens or 0
-        if steps == 1:
-            ttft_s = turn.ttft_s
+        done.steps += 1
+        step = first_step + done.steps
+        done.prompt_tokens += turn.prompt_tokens or 0
+        done.completion_tokens += turn.completion_tokens or 0
+        if done.steps == 1:
+            done.ttft_s = turn.ttft_s
         if turn.gen_s is not None:
-            gen_s = (gen_s or 0.0) + turn.gen_s
-        truncated = truncated or turn.truncated
+            done.gen_s = (done.gen_s or 0.0) + turn.gen_s
+        done.truncated = done.truncated or turn.truncated
 
         if not turn.tool_calls:
-            final = turn.text
-            messages.append({"role": "assistant", "content": final})
-            trace.append(_line(steps, tool=None, args=None, ok=True, error=None, latency_ms=turn_ms,
-                               result=final[:RESULT_CHARS]))
+            done.final = turn.text
+            messages.append({"role": "assistant", "content": done.final})
+            trace.append(_line(step, tool=None, args=None, ok=True, error=None, latency_ms=turn_ms,
+                               result=done.final[:RESULT_CHARS]))
             break
 
         # Only the searches that would run: a broken call is never run, so it can't use the budget.
         searches = sum(1 for call in turn.tool_calls if call.name == SEARCH and not call.error)
-        if retrieval_calls + searches > settings.max_retrieval_calls:
-            budget_exhausted = True
-            final = turn.text or None
-            error = f"retrieval budget exhausted: a {_ordinal(retrieval_calls + searches)} {SEARCH} call"
-            trace.append(_line(steps, tool=None, args=None, ok=False, error=error, latency_ms=turn_ms,
+        if done.retrieval_calls + searches > max_retrieval_calls:
+            done.budget_exhausted = True
+            done.final = turn.text or None
+            error = f"retrieval budget exhausted: a {_ordinal(done.retrieval_calls + searches)} {SEARCH} call"
+            trace.append(_line(step, tool=None, args=None, ok=False, error=error, latency_ms=turn_ms,
                                result=turn.text[:RESULT_CHARS]))
             break
 
@@ -169,23 +179,73 @@ def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Sett
                 call_ms = _ms(time.perf_counter() - called)
                 args = call.arguments
                 if call.name == SEARCH:
-                    retrieval_calls += 1
+                    done.retrieval_calls += 1
             ok = not (isinstance(result, dict) and "error" in result)
             if ok and call.name == SEARCH:
                 _add_new_ids(retrieved_ids, result)
             messages.append({"role": "tool", "name": call.name or UNKNOWN, "content": prompt.tool_result(result)})
-            trace.append(_line(steps, tool=call.name or UNKNOWN, args=args, ok=ok,
+            trace.append(_line(step, tool=call.name or UNKNOWN, args=args, ok=ok,
                                error=None if ok else str(result["error"]), latency_ms=call_ms,
                                result=short_result(call.name, result)))
-        if steps == settings.max_steps:
-            budget_exhausted = True
+        if done.steps == max_steps:
+            done.budget_exhausted = True
+    return done
 
-    parsed = checks.parse_answer(final)
+
+def answer(text: str, profile: dict | None, backend: ChatBackend, settings: Settings, *,
+           tools: Callable[[str, Any], Any] = run_tool) -> Result:
+    """Answer one message: model turns and tool calls until the model answers or a budget runs out."""
+    started = time.perf_counter()
+    user = prompt.user_message(text, profile or None, settings.names)
+    messages = copy.deepcopy(settings.system_messages) + [{"role": "user", "content": user}]
+    trace: list[dict] = []
+    retrieved_ids: list[str] = []
+    done = _turns(messages, text, profile, backend, tools, max_steps=settings.max_steps,
+                  max_retrieval_calls=settings.max_retrieval_calls, retrieved_ids=retrieved_ids, trace=trace)
+    parsed = checks.parse_answer(done.final)
     return Result(
-        messages=messages, text=final, answer=parsed, model_triage=parsed["triage"] if parsed else None,
-        steps=steps, retrieval_calls=retrieval_calls, budget_exhausted=budget_exhausted,
-        retrieved_ids=retrieved_ids, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
-        latency_s=time.perf_counter() - started, ttft_s=ttft_s,
+        messages=messages, text=done.final, answer=parsed, model_triage=parsed["triage"] if parsed else None,
+        steps=done.steps, retrieval_calls=done.retrieval_calls, budget_exhausted=done.budget_exhausted,
+        retrieved_ids=retrieved_ids, prompt_tokens=done.prompt_tokens, completion_tokens=done.completion_tokens,
+        latency_s=time.perf_counter() - started, ttft_s=done.ttft_s,
+        gen_tokens_per_s=done.completion_tokens / done.gen_s if done.gen_s else None,
+        truncated=done.truncated, trace=trace,
+    )
+
+
+def revise(result: Result, note: str, backend: ChatBackend, settings: Settings, *, text: str,
+           profile: dict | None, tools: Callable[[str, Any], Any] = run_tool, max_steps: int = 2,
+           max_retrieval_calls: int = 1) -> Result:
+    """One more go at an answer (E7's critic, project log row 139).
+
+    ``note`` goes in as a user message after ``result``'s conversation, and the same loop runs again
+    with at most ``max_steps`` model turns and ``max_retrieval_calls`` searches of its own. ``text`` and
+    ``profile`` are the first message's, so a country the person never gave still gets no emergency
+    numbers. ``settings`` is the first round's; the revision's budgets are its own arguments.
+
+    The Result returned is both rounds together: the conversation continued; the text, answer and
+    model_triage of the revision; turns, searches, tokens and time summed; the pieces of both rounds,
+    first appearance only, since a piece the first round retrieved is still a fair citation; the trace
+    with the revision's lines numbered on from the first round's; ``ttft_s`` from the first round and
+    ``budget_exhausted`` from the revision. ``result`` itself isn't changed.
+    """
+    started = time.perf_counter()
+    messages = copy.deepcopy(result.messages) + [{"role": "user", "content": note}]
+    trace = copy.deepcopy(result.trace)
+    retrieved_ids = list(result.retrieved_ids)
+    done = _turns(messages, text, profile, backend, tools, max_steps=max_steps,
+                  max_retrieval_calls=max_retrieval_calls, retrieved_ids=retrieved_ids, trace=trace,
+                  first_step=result.steps)
+    parsed = checks.parse_answer(done.final)
+    completion_tokens = result.completion_tokens + done.completion_tokens
+    first_gen_s = result.completion_tokens / result.gen_tokens_per_s if result.gen_tokens_per_s else None
+    gen_s = None if first_gen_s is None and done.gen_s is None else (first_gen_s or 0.0) + (done.gen_s or 0.0)
+    return Result(
+        messages=messages, text=done.final, answer=parsed, model_triage=parsed["triage"] if parsed else None,
+        steps=result.steps + done.steps, retrieval_calls=result.retrieval_calls + done.retrieval_calls,
+        budget_exhausted=done.budget_exhausted, retrieved_ids=retrieved_ids,
+        prompt_tokens=result.prompt_tokens + done.prompt_tokens, completion_tokens=completion_tokens,
+        latency_s=result.latency_s + (time.perf_counter() - started), ttft_s=result.ttft_s,
         gen_tokens_per_s=completion_tokens / gen_s if gen_s else None,
-        truncated=truncated, trace=trace,
+        truncated=result.truncated or done.truncated, trace=trace,
     )

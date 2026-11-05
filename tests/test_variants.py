@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import yaml
 
@@ -45,7 +47,7 @@ def test_the_other_bases_gguf_render_with_their_own_chat_template(name, model, t
 
 
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
-            "e1-sft-qwen35-0.8b")
+            "e1-sft-qwen35-0.8b", "e7-none", "e7-rules", "e7-rules-classifier", "e7-all")
 
 
 def test_every_committed_variant_except_the_sft_ones_loads():
@@ -63,7 +65,13 @@ def test_every_committed_variant_except_the_sft_ones_loads():
 
 @pytest.mark.parametrize("variant, message", [
     ({"design": "routing"}, "routing design isn't built yet"),
-    ({"guardrails": "rules"}, "guardrail layers aren't built yet"),
+    ({"guardrails": "critic"}, "guardrails must be one of none, rules, rules\\+classifier, all"),
+    ({"guardrails": "rules+classifier"}, "needs the classifier's folder as router"),
+    ({"guardrails": "all"}, "needs the classifier's folder as router"),
+    ({"guardrails": "rules", "router": "models/router"}, "router is only read with guardrails rules\\+classifier or all"),
+    ({"guardrails": "none", "router": "models/router"}, "router is only read with"),
+    ({"guardrails": "all", "router": "no/such/folder"}, "router folder no/such/folder doesn't exist"),
+    ({"design": "routing", "guardrails": "rules"}, "routing design isn't built yet"),
     ({"backend": "groq"}, "Groq backend isn't built yet"),
     ({"decoding": {"temperature": 0.7}}, "decode greedily"),
     ({"prompt": "fancy"}, "plain, tuned, tuned-fewshot"),
@@ -104,3 +112,39 @@ def test_a_tokenizer_on_a_row_that_would_ignore_it_is_refused(tmp_path):
 def test_make_backend_builds_the_fake_without_touching_a_model(tmp_path):
     v = load_variant("t", write_config(tmp_path, {"t": {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned"}}))
     assert isinstance(make_backend(v), FakeBackend)
+
+
+@pytest.mark.parametrize("guardrails", ["none", "rules", "rules+classifier", "all"])
+def test_each_e7_setup_loads_and_names_its_router_only_when_it_asks_the_classifier(tmp_path, guardrails):
+    router = tmp_path / "router"
+    router.mkdir()
+    row = {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned", "guardrails": guardrails}
+    if guardrails in ("rules+classifier", "all"):
+        row["router"] = str(router)
+    v = load_variant("t", write_config(tmp_path, {"t": row}))
+    assert v.guardrails == guardrails and v.router == row.get("router")
+    assert v.as_written["guardrails"] == guardrails
+
+
+def test_the_e7_rows_are_e1_sft_3ep_under_each_setup():
+    """E7 replays e1-sft-3ep's 2 Nov runs (project log row 137), so its rows must be that recipe exactly."""
+    base = load_variant("e1-sft-3ep", need_adapter=False)
+    setups = {"e7-none": ("none", None), "e7-rules": ("rules", None),
+              "e7-rules-classifier": ("rules+classifier", "models/router/20261104_router_4089ec"),
+              "e7-all": ("all", "models/router/20261104_router_4089ec")}
+    for name, (guardrails, router) in setups.items():
+        if router and not Path(router).is_dir():
+            pytest.skip("the shipped classifier isn't on this machine")
+        v = load_variant(name, need_adapter=False)
+        assert (v.experiment, v.guardrails, v.router) == ("e7", guardrails, router)
+        assert (v.backend, v.model, v.adapter, v.prompt, v.design, v.decoding, v.budgets) == \
+            (base.backend, base.model, base.adapter, base.prompt, base.design, base.decoding, base.budgets)
+    assert load_variant("e7-all", need_adapter=False).label == "E7: rules + classifier + critic"
+
+
+def test_need_adapter_false_reads_a_recipe_whose_adapter_is_elsewhere(tmp_path):
+    row = {"experiment": "t", "label": "t", "backend": "hf", "model": "m", "prompt": "tuned", "adapter": "not/here"}
+    path = write_config(tmp_path, {"t": row})
+    with pytest.raises(VariantError, match="adapter folder not/here doesn't exist"):
+        load_variant("t", path)
+    assert load_variant("t", path, need_adapter=False).adapter == "not/here"
