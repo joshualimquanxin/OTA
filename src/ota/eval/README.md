@@ -17,7 +17,8 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `keys.py` | The metric names (the console registry's), which are rates, which are better lower, and the table's columns per experiment | Done |
 | `variants.py` | Reads `configs/eval_models.yaml`: one variant name is the whole recipe (model, adapter, prompt style, budgets). Says in one sentence what is not built yet | Done |
 | `harness.py` | Answers an eval set with one variant and writes the run folder; it is the command the console's eval job runs | Done |
-| `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` reads the filled sheets back and compares the two raters; the judge's half of protocol J is not built yet | Done (the judge's half not yet) |
+| `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` reads the filled sheets back and compares the two raters; `judge_check judge` runs protocol J (the AI judge on the same answers, against the raters) and writes the J run folder with `passed` | Done |
+| `judge.py` | The AI judge (Llama 3.3 70B, served by Groq through OpenRouter): scores an answer 1 to 5 on Appendix C's four criteria and compares two answers with swap-and-tie, every reply saved in `data/judge_cache/`. `judge rate` judges existing run folders; `judge compare-bases` applies row 81's judge step | Done |
 | `retrieval.py` | E4: runs every search setup over the answer key at an equal token budget, scores recall, MRR and speed, and gives the table and the decision; it is also the command | Done |
 
 ## Draft the questions
@@ -140,6 +141,30 @@ It writes four files to `--out`:
 
 What to look for: a summary of those counts, then `Give the raters only their sheet; the key stays with the lead.` If no question was answered in the required form by both runs, the command says so in one sentence and writes nothing. The sheets start with a UTF-8 byte-order mark, so they open as they are in Excel (double-click) and in Google Sheets (File > Import), emoji badges included.
 
+## Run the AI judge and protocol J
+
+The judge runs on a laptop, online, over run folders that already exist; it never generates answers. It needs `OPEN_ROUTER_KEY` in `.env` (an API key, not a provisioning key). Every reply is saved in `data/judge_cache/`, so running a command again costs nothing and a stopped run carries on where it stopped. Each command first prints how many requests aren't saved yet and what they cost, and sends nothing if that is over `--max-cost`; `--dry-run` prints the count only.
+
+**1. Protocol J.** The judge scores the 50 answers the raters scored, compares the 25 pairs in both orders, compares each pair's better answer with a padded copy of itself, and checks that the 5 clearly wrong answers in `data/eval/judge_sanity.jsonl` lose:
+
+```powershell
+$J = "data/eval/judge_check"
+python -m ota.eval.judge_check judge --sheet $J/judge_check_nixon.csv --done $J/judge_check_nixon_done.csv $J/judge_check_darren_done.csv --key $J/judge_check_key.jsonl --sanity data/eval/judge_sanity.jsonl
+```
+
+It prints the raters' agreement first, then each of `configs/eval_j.yaml`'s five targets with `pass` or `FAIL`, then `PASSED` or `NOT PASSED`, and writes `results/runs/<date>_j_<hash>/`. Until a J folder says `"passed": true`, the table greys every judge column.
+
+**2. Judge run folders.** Scores for every answer in each folder (`judge.jsonl`), and with `--pairwise-vs` a head-to-head against the baseline's answers (`judge_pairwise.jsonl`):
+
+```powershell
+python -m ota.eval.judge rate --run results/runs/<run> [--run ...] [--pairwise-vs results/runs/<baseline>] [--max-cost 1.00] [--dry-run]
+python -m ota.eval.score --run results/runs/<run> --baseline results/runs/<baseline> --judge --eval-config configs/eval_e1.yaml
+```
+
+`score --judge` adds the judge's means (with bootstrap intervals), the paired differences against a judged baseline, and the win and tie rates. Score with the same `--baseline` (and `--pool`) as before: if anything other than the judge's numbers would change, it stops and names what, unless you add `--allow-changes`. What to look for: `Only the judge's numbers are new; nothing else changed.`
+
+**3. Row 81's base choice:** `python -m ota.eval.judge compare-bases --runs <qwen3> <granite> <qwen35>` prints every paired difference on judge correctness and safety, which bases drop out, and what decides among the rest (`results/base_choice.json`).
+
 ## Run E4, the search experiment
 
 It runs on a laptop's CPU and needs no cluster. First copy `chunks_200.jsonl`, `chunks_400.jsonl` and `chunks_800.jsonl` from the Drive folder's `sources/processed` subfolder into `data/processed/`, then:
@@ -199,8 +224,6 @@ You should see `Wrote ...metrics.json (4 items scored).`, no warnings, and a tab
 
 Still missing:
 
-- The AI judge with its swap-and-tie check, which fills the `judge_*` columns.
-- `judge_check score`, and J (how well the judge agrees with people).
 - The real eval sets from the sheet (`build_sets` on the CSV exports).
 - The robustness set, and E3.
 - E4's second phase: the whole-chapter row and the faithfulness check.
