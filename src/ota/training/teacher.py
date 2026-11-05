@@ -165,13 +165,17 @@ class Teacher:
         }
         return self._ask(request)[0]
 
+    def cache_path(self, request: dict) -> Path:
+        """Where the reply to ``request`` is saved: a hash of everything but the length limit."""
+        shaping = {key: value for key, value in request.items() if key not in LENGTH_LIMITS}
+        key = hashlib.sha256(json.dumps(shaping, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        return self.cache_dir / f"{key}.json"
+
     def _ask(self, request: dict) -> tuple[Any, dict]:
         """Send one request (or answer it from the saved replies) and return the reply's JSON and
         the saved record (``usage``, ``served_by`` when OpenRouter names it, ``cached``). The judge
         builds its own requests and sends them through here."""
-        shaping = {key: value for key, value in request.items() if key not in LENGTH_LIMITS}
-        key = hashlib.sha256(json.dumps(shaping, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-        path = self.cache_dir / f"{key}.json"
+        path = self.cache_path(request)
         if path.is_file():
             with self._lock:
                 self.usage.cached += 1
