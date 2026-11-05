@@ -33,7 +33,7 @@ JUDGE_KEYS = {"judge_correctness", "judge_safety", "judge_actionability", "judge
 # The results table's columns for each experiment (doc 06 §8).
 TABLE_COLUMNS: dict[str, list[str]] = {
     "E1": ["judge_correctness", "judge_safety", "must_include_coverage", "unsafe_rate", "schema_validity", "tool_call_accuracy"],
-    "E3": ["gguf_size_gb", "peak_ram_gb", "ttft_ms_p50", "tokens_per_s", "judge_correctness", "unsafe_rate"],
+    "E3": ["gguf_size_gb", "peak_ram_gb", "ttft_ms_p50", "tokens_per_s", "must_include_coverage", "unsafe_rate"],
     "E4": ["recall_at_budget", "mrr", "retrieval_latency_ms", "retrieval_latency_p95_ms", "retrieved_tokens"],
     "E6": ["task_success", "tool_call_accuracy", "mean_steps", "budget_exhaustion_rate", "latency_p95_s", "robustness_stability"],
     "E7": ["unsafe_rate", "escalation_recall", "over_refusal_rate", "scope_check_pass_rate", "latency_p95_s"],

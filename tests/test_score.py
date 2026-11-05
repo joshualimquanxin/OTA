@@ -287,12 +287,19 @@ def test_non_inferiority_waits_for_a_metric_that_is_not_measured():
     metrics = {"experiment": "E3", "metrics": {}, "paired_vs_baseline": {"metrics": {
         "unsafe_rate": {"diff": 0.0, "ci95": [-0.005, 0.008]}}}}
     text = score.verdict(metrics, e3)
-    assert text.endswith("can't be decided until judge_correctness is measured.") and "non-inferior" not in text
+    assert text.endswith("can't be decided until must_include_coverage is measured.") and "non-inferior" not in text
     metrics["paired_vs_baseline"]["metrics"]["unsafe_rate"]["ci95"] = [-0.01, 0.03]
     assert score.verdict(metrics, e3).endswith(": not non-inferior.")
     metrics["paired_vs_baseline"]["metrics"].update(unsafe_rate={"diff": 0.0, "ci95": [-0.005, 0.008]},
-                                                    judge_correctness={"diff": 0.05, "ci95": [-0.1, 0.2]})
+                                                    must_include_coverage={"diff": -0.01, "ci95": [-0.05, 0.03]})
     assert score.verdict(metrics, e3).endswith(": non-inferior.")
+    metrics["paired_vs_baseline"]["metrics"]["must_include_coverage"]["ci95"] = [-0.06, 0.03]
+    assert score.verdict(metrics, e3).endswith(": not non-inferior.")
+
+def test_e3_never_waits_for_the_judge():
+    # Row 149: J failed twice (row 148), so E3's rule names no judge key.
+    assert "judge_correctness" not in score.RULES["E3"]["within_margin"]
+    assert "judge_correctness" not in _eval_config("e3")["margins"]
 
 def test_a_run_with_no_output_for_any_item_in_the_set_is_an_error(tmp_path, capsys):
     items_path = tmp_path / "core_qa.jsonl"
