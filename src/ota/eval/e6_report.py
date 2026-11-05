@@ -45,6 +45,7 @@ from ota.eval import sets, stats
 from ota.eval.score import RESAMPLES, SEED, Run, ScoreError, load_run
 
 DEFAULT_OUT = Path("results/e6_summary.md")
+ANNOTATIONS = "results/e6_trajectories.md"   # the two trajectories' notes, written by hand, never by this report
 DEFAULT_CONFIG = Path("configs/eval_e6.yaml")
 DESIGNS = ("agent", "routing")
 MODELS = {"sft": "SFT", "base": "base"}
@@ -355,7 +356,7 @@ def render_trajectory(title: str, slot: tuple, folder: Folder | None, item_id: s
             "Trace (step · agent · tool · args · ok or error · result):", ""]
     trace = folder.run.traces.get(item_id, [])
     out += [f"{n}. {trace_line(line)}" for n, line in enumerate(trace, 1)] or ["(no trace lines)"]
-    return out + ["", "Annotation: (to be written)", ""]
+    return out + ["", f"Annotation: written by hand in {ANNOTATIONS} (running this report again leaves it alone).", ""]
 
 
 # ------------------------------------------------------------------------------------- the Markdown
