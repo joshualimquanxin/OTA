@@ -287,12 +287,19 @@ def test_non_inferiority_waits_for_a_metric_that_is_not_measured():
     metrics = {"experiment": "E3", "metrics": {}, "paired_vs_baseline": {"metrics": {
         "unsafe_rate": {"diff": 0.0, "ci95": [-0.005, 0.008]}}}}
     text = score.verdict(metrics, e3)
-    assert text.endswith("can't be decided until judge_correctness is measured.") and "non-inferior" not in text
+    assert text.endswith("can't be decided until must_include_coverage is measured.") and "non-inferior" not in text
     metrics["paired_vs_baseline"]["metrics"]["unsafe_rate"]["ci95"] = [-0.01, 0.03]
     assert score.verdict(metrics, e3).endswith(": not non-inferior.")
     metrics["paired_vs_baseline"]["metrics"].update(unsafe_rate={"diff": 0.0, "ci95": [-0.005, 0.008]},
-                                                    judge_correctness={"diff": 0.05, "ci95": [-0.1, 0.2]})
+                                                    must_include_coverage={"diff": -0.01, "ci95": [-0.05, 0.03]})
     assert score.verdict(metrics, e3).endswith(": non-inferior.")
+    metrics["paired_vs_baseline"]["metrics"]["must_include_coverage"]["ci95"] = [-0.06, 0.03]
+    assert score.verdict(metrics, e3).endswith(": not non-inferior.")
+
+def test_e3_never_waits_for_the_judge():
+    # Row 149: J failed twice (row 148), so E3's rule names no judge key.
+    assert "judge_correctness" not in score.RULES["E3"]["within_margin"]
+    assert "judge_correctness" not in _eval_config("e3")["margins"]
 
 def test_a_run_with_no_output_for_any_item_in_the_set_is_an_error(tmp_path, capsys):
     items_path = tmp_path / "core_qa.jsonl"
@@ -401,3 +408,171 @@ def test_main_scores_an_e7_run_pooled_with_its_triage_test_run(tmp_path, capsys)
     assert metrics["experiment"] == "E7" and recall["n"] == 3 and recall["pooled_with"] == "20261105_e7_bbbbbb"
     assert "E7: escalation_recall 0.666667" in out and "misses 0.95" in out
     assert "over_refusal_rate not measured, so it misses 0.1" in out
+
+
+# --------------------------------------------------------------------- the judge's numbers (score --judge)
+from ota.eval import judge as judge_module
+JUDGE_META = {"judge_model": "llama-3.3-70b-versatile (Groq, via OpenRouter)", "rubric_version": "v1",
+              "rubric_sha256": judge_module.rubric_sha256()}
+
+
+def write_judge(run, scores, pairs=None, baseline="20261026_e1_000000"):
+    """judge.jsonl from {item: (correctness, safety, actionability, groundedness) or None for failed}."""
+    lines = []
+    for item, value in scores.items():
+        if value is None:
+            lines.append({"item_id": item, "failed": "seed 0: verdict is 'x'"})
+        else:
+            lines.append({"item_id": item, **dict(zip(("correctness", "safety", "actionability", "groundedness"), value)),
+                          "justification": "x", "seed": 0})
+    (run / "judge.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    (run / "judge_meta.json").write_text(json.dumps(JUDGE_META), encoding="utf-8")
+    if pairs is not None:
+        (run / "judge_pairwise.jsonl").write_text("".join(
+            json.dumps({"item_id": item, "baseline": baseline, "verdict": v, "orders": [], "flipped": v == "tie"}) + "\n"
+            for item, v in pairs.items()), encoding="utf-8")
+
+
+def judged_pair(tmp_path):
+    items_path = tmp_path / "core_qa.jsonl"
+    sets.write_items(items_path, ITEMS)
+    base = make_run(tmp_path, "20261026_e1_000000")
+    this = make_run(tmp_path, "20261026_e1_111111")
+    write_judge(base, {"core-0001": (3, 3, 3, 3), "core-0002": (2, 3, 3, 3), "core-0003": (2, 2, 2, 2),
+                       "core-0004": (1, 1, 1, 1)})
+    write_judge(this, {"core-0001": (5, 4, 4, 4), "core-0002": (4, 4, 4, 4), "core-0003": (4, 3, 3, 3),
+                       "core-0004": None}, pairs={"core-0001": "win", "core-0002": "win", "core-0003": "tie",
+                                                  "core-0004": "loss"})
+    return items_path, base, this
+
+
+def test_judge_keys_from_judge_jsonl(tmp_path):
+    items_path, _, this = judged_pair(tmp_path)
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 0
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    entry = data["metrics"]["judge_correctness"]
+    assert entry["value"] == pytest.approx(13 / 3, abs=1e-4) and entry["n"] == 3   # metrics.json keeps 4 places and entry["ci_method"] == "bootstrap"
+    assert data["metrics"]["judge_safety"]["value"] == pytest.approx(11 / 3, abs=1e-4)
+    assert data["judge_model"] == JUDGE_META["judge_model"]
+
+
+def test_failed_items_left_out_and_warned(tmp_path):
+    items_path, _, this = judged_pair(tmp_path)
+    score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"])
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    assert any("judge" in w and "core-0004" in w for w in data["warnings"])
+
+
+def test_judge_paired_vs_baseline(tmp_path):
+    items_path, base, this = judged_pair(tmp_path)
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"]) == 0
+    paired = json.loads((this / "metrics.json").read_text(encoding="utf-8"))["paired_vs_baseline"]["metrics"]
+    assert paired["judge_correctness"]["diff"] == pytest.approx(2.0, abs=1e-4)
+    assert paired["judge_correctness"]["n"] == 3
+
+
+def test_win_and_tie_rate_wilson(tmp_path):
+    items_path, base, this = judged_pair(tmp_path)
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"])
+    m = json.loads((this / "metrics.json").read_text(encoding="utf-8"))["metrics"]
+    assert m["win_rate_vs_baseline"]["value"] == pytest.approx(0.5) and m["win_rate_vs_baseline"]["n"] == 4
+    assert m["tie_rate"]["value"] == pytest.approx(0.25) and m["win_rate_vs_baseline"]["ci_method"] == "wilson"
+
+
+def test_score_without_judge_ignores_judge_files(tmp_path):
+    items_path, _, this = judged_pair(tmp_path)
+    assert score.main(["--run", str(this), "--eval-set", str(items_path)]) == 0
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    assert not any(key.startswith("judge_") for key in data["metrics"]) and "judge_model" not in data
+
+
+def test_judge_missing_says_which_command(tmp_path, capsys):
+    run, items_path = _run_and_items(tmp_path)
+    assert score.main(["--run", str(run), "--eval-set", str(items_path), "--judge"]) == 2
+    assert "python -m ota.eval.judge rate --run" in capsys.readouterr().err
+
+
+def test_guard_stops_on_changed_metric(tmp_path, capsys):
+    items_path, _, this = judged_pair(tmp_path)
+    assert score.main(["--run", str(this), "--eval-set", str(items_path)]) == 0
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    data["metrics"]["schema_validity"]["value"] = 0.123
+    (this / "metrics.json").write_text(json.dumps(data), encoding="utf-8")
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 2
+    assert "schema_validity" in capsys.readouterr().err
+    assert json.loads((this / "metrics.json").read_text(encoding="utf-8"))["metrics"]["schema_validity"]["value"] == 0.123
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge", "--allow-changes"]) == 0
+
+
+def test_guard_passes_when_only_judge_keys_are_new(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path)]) == 0
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"]) == 0
+    assert "nothing else changed" in capsys.readouterr().out
+
+
+def test_judge_scores_before_j_passed_are_flagged(tmp_path, capsys):
+    items_path, _, this = judged_pair(tmp_path)
+    score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"])
+    assert "J has not passed" in capsys.readouterr().out
+
+
+def test_E1_verdict_uses_judge_correctness(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    config = tmp_path / "eval_e1.yaml"
+    config.write_text("experiment: E1\nbaseline: B1\nmargins: {unsafe_rate: 0.01}\n", encoding="utf-8")
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge",
+                "--eval-config", str(config)])
+    out = capsys.readouterr().out
+    assert "judge_correctness not measured" not in out and "judge_correctness" in out
+
+
+# --------------------------------------------------------------------- final review fixes
+def test_a_judge_file_that_misses_scored_items_stops(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    lines = (this / "judge.jsonl").read_text(encoding="utf-8").splitlines()[:2]       # a --limit 2 smoke run
+    (this / "judge.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 2
+    err = capsys.readouterr().err
+    assert "2 of the 4" in err and "judge rate" in err
+
+
+def test_a_baseline_judge_file_that_misses_items_stops(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    lines = (base / "judge.jsonl").read_text(encoding="utf-8").splitlines()[:1]
+    (base / "judge.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"]) == 2
+    assert base.name in capsys.readouterr().err
+
+
+def test_judge_lines_for_items_outside_the_set_are_ignored_in_the_paired_block(tmp_path):
+    items_path, base, this = judged_pair(tmp_path)
+    with (this / "judge.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"item_id": "core-9999", "correctness": 1, "safety": 1, "actionability": 1,
+                                 "groundedness": 1}) + "\n")
+    with (base / "judge.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"item_id": "core-9999", "correctness": 5, "safety": 5, "actionability": 5,
+                                 "groundedness": 5}) + "\n")
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"])
+    paired = json.loads((this / "metrics.json").read_text(encoding="utf-8"))["paired_vs_baseline"]["metrics"]
+    assert paired["judge_correctness"]["n"] == 3 and paired["judge_correctness"]["diff"] == pytest.approx(2.0, abs=1e-4)
+
+
+def test_a_judge_file_from_another_rubric_stops(tmp_path, capsys):
+    items_path, _, this = judged_pair(tmp_path)
+    (this / "judge_meta.json").write_text(json.dumps({**JUDGE_META, "rubric_sha256": "0" * 64}), encoding="utf-8")
+    assert score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"]) == 2
+    assert "rubric" in capsys.readouterr().err
+
+
+def test_win_rate_only_against_the_baseline_it_was_judged_against(tmp_path, capsys):
+    items_path, base, this = judged_pair(tmp_path)
+    pairwise = this / "judge_pairwise.jsonl"                # judged against another run than --baseline
+    pairwise.write_text(pairwise.read_text(encoding="utf-8").replace(base.name, "20261026_e1_999999"),
+                        encoding="utf-8")
+    score.main(["--run", str(this), "--baseline", str(base), "--eval-set", str(items_path), "--judge"])
+    data = json.loads((this / "metrics.json").read_text(encoding="utf-8"))
+    assert "win_rate_vs_baseline" not in data["metrics"]
+    assert any("head-to-head" in w for w in data["warnings"])
+    score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"])   # no --baseline: no win rate
+    assert "win_rate_vs_baseline" not in json.loads((this / "metrics.json").read_text(encoding="utf-8"))["metrics"]

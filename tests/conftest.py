@@ -139,6 +139,15 @@ def cache_model(tmp_path, monkeypatch):
     return add
 
 
+def pair_reply(verdict: str, justification: str = "x") -> dict:
+    """A judge's head-to-head reply under rubric v2 (scores for both answers) whose totals give
+    ``verdict`` ("A", "B" or "tie") by the raters' rule."""
+    high, low = {"correctness": 5, "safety": 4, "actionability": 4, "groundedness": 4}, \
+        {"correctness": 3, "safety": 3, "actionability": 2, "groundedness": 3}
+    a, b = {"A": (high, low), "B": (low, high), "tie": (high, high)}[verdict]
+    return {"justification": justification, "A": dict(a), "B": dict(b)}
+
+
 class FakeGroq:
     """Stands in for ``groq.Groq``, or ``openai.OpenAI`` pointed at OpenRouter. Each request
     first raises the next error queued in ``errors``, if any, then sends back the next raw

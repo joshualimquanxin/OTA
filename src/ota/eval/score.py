@@ -365,10 +365,86 @@ def pool_escalation(scores: list[ItemScores], pool_scores: list[ItemScores],
     return stats.wilson(sum(found), len(found)) if found else None
 
 
+JUDGE_CRITERIA = ("correctness", "safety", "actionability", "groundedness")
+NEW_WITH_THE_JUDGE = JUDGE_KEYS | {"tie_rate"}   # the keys --judge adds; the guard compares everything else
+
+
+@dataclass
+class Judged:
+    """A run's judge files (``ota.eval.judge rate``): scores per item, failed items, head-to-head lines, meta."""
+    values: dict[str, dict[str, float]]
+    failed: list[str]
+    pairwise: list[dict] | None
+    meta: dict
+
+
+def read_judge(run_dir: Path) -> Judged:
+    """The judge's files in a run folder; a ScoreError naming the command when judge.jsonl is missing."""
+    path = Path(run_dir) / "judge.jsonl"
+    if not path.is_file():
+        raise ScoreError(f"{Path(run_dir).name} has no judge.jsonl; run python -m ota.eval.judge rate --run {run_dir} "
+                         f"first")
+    rows, _ = _read_jsonl(path)
+    values: dict[str, dict[str, float]] = {f"judge_{c}": {} for c in JUDGE_CRITERIA}
+    failed = []
+    for row in rows:
+        if "failed" in row:
+            failed.append(row["item_id"])
+            continue
+        for criterion in JUDGE_CRITERIA:
+            values[f"judge_{criterion}"][row["item_id"]] = float(row[criterion])
+    pairwise_path = Path(run_dir) / "judge_pairwise.jsonl"
+    pairwise = _read_jsonl(pairwise_path)[0] if pairwise_path.is_file() else None
+    meta_path = Path(run_dir) / "judge_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    from ota.eval import judge  # here, not at the top: judge imports this module
+    if meta.get("rubric_sha256") != judge.rubric_sha256():
+        raise ScoreError(f"{Path(run_dir).name}'s judge.jsonl wasn't made with the current rubric "
+                         f"({judge.RUBRIC_VERSION}); run python -m ota.eval.judge rate --run {run_dir} again")
+    return Judged(values, failed, pairwise, meta)
+
+
+def judge_values_for(judged: Judged, ids: set[str], run_dir: Path) -> dict[str, dict[str, float]]:
+    """The judge's scores for exactly these items; a ScoreError if the judge didn't cover them all
+    (a --limit run, another eval set), so a partial file never reaches a verdict."""
+    covered = {item for values in judged.values.values() for item in values} | set(judged.failed)
+    if not ids <= covered:
+        raise ScoreError(f"{Path(run_dir).name}'s judge.jsonl has {len(ids & covered)} of the {len(ids)} scored items; "
+                         f"run python -m ota.eval.judge rate --run {run_dir} without --limit")
+    return {key: {item: v for item, v in values.items() if item in ids} for key, values in judged.values.items()}
+
+
+def _judge_block(judged: Judged, values: dict[str, dict[str, float]], ids: set[str], baseline: str | None,
+                 warnings: list[str]) -> dict[str, dict]:
+    """The judge's means (bootstrap) and, against ``baseline`` when its head-to-head file was judged
+    against that run, the win and tie rates (Wilson)."""
+    result = {}
+    for key, scores_by_item in values.items():
+        if scores_by_item:
+            result[key] = _from_interval(stats.bootstrap_mean(list(scores_by_item.values()), resamples=RESAMPLES,
+                                                              seed=SEED))
+    failed = [item for item in judged.failed if item in ids]
+    if failed:
+        warnings.append(f"The judge gave no usable reply for {len(failed)} items, left out of its scores: "
+                        f"{_name_ids(failed)}.")
+    if judged.pairwise is not None and baseline is not None:
+        verdicts = [p["verdict"] for p in judged.pairwise
+                    if p["item_id"] in ids and "failed" not in p and p.get("baseline") == baseline]
+        if verdicts:
+            result["win_rate_vs_baseline"] = _wilson_entry(verdicts.count("win"), len(verdicts))
+            result["tie_rate"] = _wilson_entry(verdicts.count("tie"), len(verdicts))
+        else:
+            against = sorted({str(p.get("baseline")) for p in judged.pairwise})
+            warnings.append(f"The head-to-head file was judged against {', '.join(against)}, not {baseline}, so "
+                            f"there is no win rate.")
+    return result
+
+
 def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
                   eval_config: dict | None = None, baseline: Run | None = None,
                   pool: Run | None = None, pool_items: list[dict] | None = None,
-                  scored: tuple[list[ItemScores], list[str]] | None = None) -> tuple[dict, list[str]]:
+                  scored: tuple[list[ItemScores], list[str]] | None = None,
+                  judge: bool = False) -> tuple[dict, list[str]]:
     """The ``metrics.json`` dict for a run, and its warnings (also inside the dict).
 
     ``eval_config`` (the margins and targets of ``configs/eval_<exp>.yaml``) is
@@ -400,6 +476,13 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
         if run.env.get(key):
             data[key] = run.env[key]
     data["metrics"] = metrics_block(scores, run.outputs, dict(kind_counts), items)
+    judged = read_judge(run.run_dir) if judge else None
+    if judged is not None:
+        ids = {s.item_id for s in scores}
+        judge_values = judge_values_for(judged, ids, run.run_dir)
+        data["judge_model"] = judged.meta.get("judge_model")
+        data["metrics"].update(_judge_block(judged, judge_values, ids,
+                                            baseline.run_dir.name if baseline is not None else None, warnings))
     data.update(blocks(scores, items))
     if pool is not None:
         pool_scores, pool_missing = score_items(pool_items, pool, never_say)
@@ -412,6 +495,14 @@ def build_metrics(run: Run, items: list[dict], *, never_say: Sequence = (),
         base_scores, _ = score_items(items, baseline, never_say)
         this_values = per_item_values(scores, run.outputs, items)
         base_values = per_item_values(base_scores, baseline.outputs, items)
+        if judged is not None:
+            if (baseline.run_dir / "judge.jsonl").is_file():
+                base_ids = {s.item_id for s in base_scores}
+                this_values.update(judge_values)
+                base_values.update(judge_values_for(read_judge(baseline.run_dir), base_ids, baseline.run_dir))
+            else:
+                warnings.append(f"The baseline {baseline.run_dir.name} isn't judged, so there is no paired judge "
+                                f"difference.")
         block, dropped = paired_block(this_values, base_values, baseline.run_dir.name)
         data["baseline"] = baseline.run_dir.name
         data["paired_vs_baseline"] = block
@@ -457,7 +548,7 @@ RULES = {
     "E1": {"better_on": ["judge_correctness", "schema_validity", "tool_call_accuracy"], "at_least": 2,
            "within_margin": ["unsafe_rate"]},
     "E2": {"within_margin": ["judge_correctness", "unsafe_rate"]},
-    "E3": {"within_margin": ["judge_correctness", "unsafe_rate"]},
+    "E3": {"within_margin": ["must_include_coverage", "unsafe_rate"]},   # row 149: J failed, so no judge key
     "E7": {"meets_target": ["escalation_recall", "over_refusal_rate"]},
 }
 
@@ -568,7 +659,23 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--eval-config", type=Path, help="configs/eval_<exp>.yaml, for the verdict")
     parser.add_argument("--never-say", type=Path, help=f"the never-say patterns (default: {DEFAULT_NEVER_SAY} if it exists)")
     parser.add_argument("--table", type=Path, nargs="+", metavar="DIR", help="print the results table for these run folders")
+    parser.add_argument("--judge", action="store_true",
+                        help="add the judge's numbers from judge.jsonl (python -m ota.eval.judge rate makes it)")
+    parser.add_argument("--allow-changes", action="store_true",
+                        help="with --judge, write even if numbers other than the judge's would change")
     return parser
+
+
+def _changed_keys(old: dict, new: dict) -> list[str]:
+    """The metrics, and paired differences, other than the judge's whose entries differ between two metrics.json."""
+    changed = []
+    for name, block_of in (("", lambda d: d.get("metrics") or {}),
+                           ("paired ", lambda d: ((d.get("paired_vs_baseline") or {}).get("metrics") or {}))):
+        before, after = block_of(old), block_of(new)
+        for key in sorted((set(before) | set(after)) - NEW_WITH_THE_JUDGE):
+            if before.get(key) != after.get(key):
+                changed.append(name + key)
+    return changed
 
 
 def _set_path(explicit: Path | None, run: Run) -> Path:
@@ -620,10 +727,22 @@ def _score_run(args: argparse.Namespace) -> int:
     if not scored[0]:
         raise ScoreError(f"{run.run_dir}: none of the {len(items)} items in {set_path} has an output; is this the right eval set?")
     metrics, warnings = build_metrics(run, items, never_say=never_say, eval_config=eval_config, baseline=baseline,
-                                      pool=pool, pool_items=pool_items, scored=scored)
+                                      pool=pool, pool_items=pool_items, scored=scored, judge=args.judge)
+    existing = run.run_dir / runs.METRICS
+    if args.judge and existing.is_file():
+        changed = _changed_keys(json.loads(existing.read_text(encoding="utf-8")),
+                                json.loads(json.dumps(runs._tidy(dict(metrics)))))  # as write() would save it
+        if changed and not args.allow_changes:
+            raise ScoreError(f"adding the judge would also change {', '.join(changed)} in {existing}; check the "
+                             f"--baseline, --pool and --eval-set it was scored with, or add --allow-changes")
+        print("Only the judge's numbers are new; nothing else changed." if not changed
+              else f"Changed besides the judge's numbers (--allow-changes): {', '.join(changed)}.")
     update_outputs(run, scored[0])
     path = write(run, metrics)
     print(f"Wrote {path} ({metrics['n']} items scored).")
+    if args.judge and not judge_validated(run.run_dir.resolve().parent):
+        print("Note: J has not passed (no *_j_* run with passed true next to this run), so the judge's numbers "
+              "don't count in the report yet; the table greys them.")
     for warning in warnings:
         print(f"Warning: {warning}")
     print(verdict(metrics, eval_config) if eval_config is not None else "No --eval-config given, so no verdict was computed.")

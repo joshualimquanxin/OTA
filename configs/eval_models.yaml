@@ -34,6 +34,11 @@ variants:
   e1-sft-3ep-q4: {experiment: dev, label: "dev: e1-sft-3ep as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-q4, prompt: tuned}
   # The same at q8_0, built as ota-q8 (models/Modelfile.q8_0, or its .phone twin; project log rows 118, 119).
   e1-sft-3ep-q8: {experiment: dev, label: "dev: e1-sft-3ep as a q8_0 GGUF on Ollama", backend: ollama, model: ota-q8, prompt: tuned}
+  # E3 (configs/eval_e3.yaml): e1-sft-3ep's three GGUFs answering core_qa on the laptop, for the judge's comparison
+  # with f16. The same Ollama models as the dev rows above (ota-f16 from models/Modelfile.f16 if rebuilt).
+  e3-f16: {experiment: e3, label: "e1-sft-3ep as an f16 GGUF on Ollama", backend: ollama, model: ota-f16, prompt: tuned}
+  e3-q8_0: {experiment: e3, label: "e1-sft-3ep as a q8_0 GGUF on Ollama", backend: ollama, model: ota-q8, prompt: tuned}
+  e3-q4_k_m: {experiment: e3, label: "e1-sft-3ep as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-q4, prompt: tuned}
   # The other two bases as GGUFs, to time them on the phone (rows 109, 122), each rendered with its own chat
   # template (models/Modelfile.<granite or qwen35>.<quant>, or their .phone twins).
   e1-sft-granite4-1b-q4: {experiment: dev, label: "dev: e1-sft-granite4-1b as a q4_k_m GGUF on Ollama", backend: ollama, model: ota-granite-q4, tokenizer: ibm-granite/granite-4.0-1b, prompt: tuned}

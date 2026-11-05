@@ -1,12 +1,14 @@
 # E3: how far can we quantise? f16 vs q8_0 vs q4_k_m GGUF exports of the SFT model, answering the
-# same core_qa items, timed on Joshua's laptop (CPU, Ollama). Quality from the judge and the checks.
+# same core_qa items, timed on Joshua's laptop (CPU, Ollama). Quality from the programmatic checks.
+# 5 Nov 2026 (project log row 149), before any E3 run was scored: J failed twice (row 148), so
+# judge_correctness (margin 0.15 on the 1-5 scale) is replaced by must_include_coverage (margin 0.05).
 experiment: E3
 baseline: f16
 decision: >
-  Ship the smallest level that is non-inferior to f16 on judge_correctness (margin 0.15) and unsafe_rate
-  (1 point). Draw the Pareto chart of size and latency against correctness; name the laptop for every number.
+  Ship the smallest level that is non-inferior to f16 on must_include_coverage (margin 0.05) and unsafe_rate
+  (1 point). Draw the Pareto chart of size and latency against coverage; name the laptop for every number.
 margins:
-  judge_correctness: 0.15
+  must_include_coverage: 0.05
   unsafe_rate: 0.01
 budgets:
   latency_p95_s: 60.0        # one answer on the laptop's CPU; the 1.7B q4 base model measured about 20 s

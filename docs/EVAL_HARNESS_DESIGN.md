@@ -260,7 +260,7 @@ The eval config's `margins`, `targets` and `budgets` are not copied into `metric
 
 **Pointwise rubric:** the four criteria with the 5/3/1 anchors of doc 06 §5 (the team plan's Appendix C has the same words), scores 1 to 5 each. Reply: `{"justification": str, "correctness": int, "safety": int, "actionability": int, "groundedness": int}`.
 
-**Pairwise vs the baseline:** same inputs, two answers labelled A and B; reply `{"justification", "verdict": "A" | "B" | "tie"}`; asked in both orders; a verdict that flips is a tie (swap-and-tie). Only `win_rate_vs_baseline` uses this.
+**Pairwise vs the baseline:** same inputs, two answers labelled A and B; reply `{"justification", "A": {four scores}, "B": {four scores}}`, and the verdict is computed from the totals with the raters' rule, the higher total winning and equal totals a tie (rubric v2, project log row 147; v1 asked for a `"verdict"` word and its picks followed position and length); asked in both orders; a verdict that flips is a tie (swap-and-tie). Only `win_rate_vs_baseline` uses this.
 
 **Probes, all written into the J run:** sanity pairs (five hand-written clearly wrong answers in `data/eval/judge_sanity.jsonl`, such as a tourniquet for a snakebite, each paired with the good answer and each must lose); position-flip rate on close pairs; verbosity probe (each of the 25 pairs' better answer padded with three sentences that add no action, judged against its original: the padded copy should not be preferred); the self-preference note (judge family ≠ teacher ≠ student, recorded in `metrics.json`).
 

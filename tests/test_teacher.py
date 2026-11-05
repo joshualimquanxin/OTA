@@ -322,3 +322,33 @@ def test_content_that_is_not_json_is_a_bad_reply(tmp_path):
     with pytest.raises(TeacherBadReply, match="not JSON"):
         teacher.ask_json("s", "q", SCHEMA, name="t")
     assert saved_replies(tmp_path) == []
+
+
+# ------------------------------------------------------------------ _ask, shared with the judge
+def test_ask_json_keeps_the_cache_name_it_had_before_the_judge(tmp_path):
+    """The judge reuses the teacher's request code; the teacher's saved replies must stay valid."""
+    teacher, _ = make_teacher(tmp_path, FakeGroq(lambda request: {"answer": "ok"}))
+    teacher.ask_json("system", "question", SCHEMA, name="test")
+    assert [p.name for p in saved_replies(tmp_path)] == [
+        "5912d456e896083f522637a2a0b83efa79fc68d6ae652b03a18323dbb8b4db21.json"]
+
+
+def test_ask_sends_any_request_and_keys_it_without_the_length_limit(tmp_path):
+    fake = FakeGroq(lambda request: {"verdict": "A"}, served_by="Groq")
+    teacher, _ = make_teacher(tmp_path, fake)
+    request = {"model": "m", "messages": [{"role": "user", "content": "q"}], "temperature": 0, "seed": 0,
+               "response_format": {"type": "json_object"}}
+    reply, record = teacher._ask({**request, "max_tokens": 600})
+    assert reply == {"verdict": "A"}
+    assert record["served_by"] == "Groq" and record["usage"]["prompt_tokens"] == 1000
+    assert fake.requests == [{**request, "max_tokens": 600}]
+
+    again, _ = make_teacher(tmp_path, FakeGroq(lambda request: pytest.fail("asked again")))
+    reply, record = again._ask({**request, "max_tokens": 900})
+    assert reply == {"verdict": "A"} and record["cached"] is True
+    assert len(saved_replies(tmp_path)) == 1
+
+
+def test_llama_on_groq_has_a_price():
+    from ota.training.teacher import PRICES
+    assert PRICES["meta-llama/llama-3.3-70b-instruct"] == (0.59, 0.79)
