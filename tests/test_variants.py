@@ -52,7 +52,7 @@ SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm
             "e4-routing-search-qwen35", "e4-routing-chapter-qwen35", "e7-rules-classifier-qwen35-v2")
 # Rows with no adapter but the triage classifier's folder, which is on the cluster and the laptop, not in git.
 ROUTER = "models/router/20261104_router_4089ec"
-ROUTER_ROWS = ("e6-agent-base", "e6-routing-base", "e6-agent-sft-q8", "e6-routing-sft-q8")
+ROUTER_ROWS = ("e6-agent-base", "e6-routing-base", "e6-agent-sft-q8", "e6-routing-sft-q8", "app-qwen35-q8")
 
 
 def test_every_committed_variant_except_the_sft_ones_loads():
@@ -234,3 +234,14 @@ def test_routed_search_defaults_to_search_and_takes_chapter_only_with_routing(tm
                                                        "routed_search": "chapter"}}, "a.yaml"))
     with pytest.raises(VariantError, match="routed_search must be one of search, chapter"):
         load_variant("t", write_config(tmp_path, {"t": {**row, "routed_search": "book"}}, "b.yaml"))
+
+
+def test_the_app_row_is_the_app_as_it_ships():
+    """app-qwen35-q8 (task F10's red-team runs, row 177) must stay what src/ota/app/assistant.py runs: its model
+    row, the classifier folder and the guardrails setting."""
+    from ota.app import assistant
+    raw = yaml.safe_load(Path("configs/eval_models.yaml").read_text(encoding="utf-8"))["variants"]
+    app, model = raw["app-qwen35-q8"], raw[assistant.VARIANT]
+    assert {k: app[k] for k in ("backend", "model", "tokenizer", "prompt")} == \
+        {k: model[k] for k in ("backend", "model", "tokenizer", "prompt")}
+    assert (app["guardrails"], app["router"]) == (assistant.GUARDRAILS, assistant.ROUTER_DIR)
