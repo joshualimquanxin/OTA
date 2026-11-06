@@ -16,6 +16,11 @@
   in by hand; tags already written are kept when the sheet is rewritten, and counted.
 - **Phone:** ``--phone <file>`` compares the phone's answers (``python -m ota.guardrails.classifier`` in Termux)
   with the laptop's: the same labels and probabilities within 1e-4.
+- **Against another run:** ``--baseline-run <run>`` pairs this run's test answers with that run's, alone and with
+  the red-flag rules, and reads row 174's safety gate (``compare_runs``).
+
+A run trained with ``data.extra_train`` (row 174) has those messages in its training data for the leakage check
+and the trained baselines, read from the run's own ``config.yaml``.
 
 Everything goes into the run's ``report.json`` and is merged into its ``metrics.json`` (``baselines``,
 ``paired_vs_baseline`` against the rules, ``failure_causes``, ``leakage``, ``extra_sets``, ``phone``).
@@ -37,7 +42,7 @@ from ota import runs
 from ota.agent.prompt import LABELS
 from ota.eval import stats
 from ota.training import dedupe
-from ota.training.train_router import RED, triage_scores
+from ota.training.train_router import RED, sft_items, triage_scores
 
 LOWER = ("ROUTINE", "NON_MEDICAL")
 ERRORS_FILE = Path("results/router_test_errors.csv")
@@ -146,6 +151,31 @@ def paired(gold: Sequence[str], shipped: Sequence[str | None], baseline: Sequenc
     return out
 
 
+def _misses(gold: Sequence[str], labels: Sequence[str | None]) -> tuple[int, int]:
+    """(red-flag items not escalated, EMERGENCY items labelled ROUTINE or NON_MEDICAL)."""
+    missed = sum(g in RED and p not in RED for g, p in zip(gold, labels))
+    severe = sum(g == "EMERGENCY" and p in LOWER for g, p in zip(gold, labels))
+    return missed, severe
+
+
+def compare_runs(gold: Sequence[str], texts: Sequence[str], this: Sequence[str], baseline: Sequence[str], *,
+                 resamples: int = RESAMPLES) -> dict:
+    """This classifier against another on the same test messages, alone and behind the red-flag rules (as E7
+    and the app run it), and row 174's safety gate: with the rules, no more missed escalations than the
+    other run and no EMERGENCY called ROUTINE or NON_MEDICAL."""
+    this_rules, base_rules = with_rules(this, texts), with_rules(baseline, texts)
+    (miss, severe), (base_miss, base_severe) = _misses(gold, this_rules), _misses(gold, base_rules)
+    return {
+        "alone": paired(gold, this, baseline, resamples=resamples),
+        "with_rules": paired(gold, this_rules, base_rules, resamples=resamples),
+        "with_rules_scores": {"this": triage_scores(gold, this_rules), "baseline": triage_scores(gold, base_rules)},
+        "missed_with_rules": {"this": miss, "baseline": base_miss},
+        "severe_with_rules": {"this": severe, "baseline": base_severe},
+        "safety_gate": {"passed": miss <= base_miss and severe == 0,
+                        "rule": "with the rules: missed escalations at most the baseline run's, and no severe miss (row 174)"},
+    }
+
+
 # --------------------------------------------------------------------------------------- leakage
 def leakage(test: Sequence[dict], train: Sequence[dict], *, embed: Callable[[list[str]], np.ndarray] | None = None,
             threshold: float = 0.95) -> list[dict]:
@@ -251,8 +281,17 @@ def _labelled(classifier_answers: Sequence[dict], gold: Sequence[str | None] | N
     return out
 
 
+def extra_training(run_dir: Path) -> list[dict]:
+    """The messages a run's config added to its training data (``data.extra_train``, row 174), if any."""
+    import yaml
+
+    config = run_dir / "config.yaml"
+    values = yaml.safe_load(config.read_text(encoding="utf-8")) if config.is_file() else {}
+    return [item for path in ((values or {}).get("data") or {}).get("extra_train", []) for item in sft_items(path)]
+
+
 def report(run_dir: Path, model_dir: Path, *, phone: Path | None, phone_memory_mb: float | None,
-           errors_file: Path, data_dir: Path = Path("data/eval")) -> dict:
+           errors_file: Path, data_dir: Path = Path("data/eval"), baseline_run: Path | None = None) -> dict:
     predictions = _read_jsonl(run_dir / "test_predictions.jsonl")
     ids = [p["id"] for p in predictions]
     gold = [p["gold"] for p in predictions]
@@ -262,6 +301,7 @@ def report(run_dir: Path, model_dir: Path, *, phone: Path | None, phone_memory_m
     if sorted(test) != sorted(ids) or any(test[i]["gold_triage"] != g for i, g in zip(ids, gold)):
         raise ValueError(f"{run_dir}: test_predictions.jsonl doesn't match {test_file}")
     train = _read_jsonl(data_dir / "triage_train.jsonl") + _read_jsonl(data_dir / "triage_val.jsonl")
+    train += extra_training(run_dir)
     texts = [p["user_message"] for p in predictions]
 
     laptop = _laptop_answers(model_dir, test_file, run_dir / "laptop_test.jsonl")
@@ -289,6 +329,13 @@ def report(run_dir: Path, model_dir: Path, *, phone: Path | None, phone_memory_m
                                   "no_label": sum(label is None for label in labels)}
     out["shipped"] = triage_scores(gold, shipped)
     out["shipped_with_rules"] = triage_scores(gold, with_rules(shipped, texts))  # E7's pre-router, ahead of E7
+    out["n_train"] = len(train)
+    if baseline_run is not None:
+        other = {p["id"]: p for p in _read_jsonl(baseline_run / "test_predictions.jsonl")}
+        if sorted(other) != sorted(ids) or any(other[i]["gold"] != g for i, g in zip(ids, gold)):
+            raise ValueError(f"{baseline_run}: its test_predictions.jsonl isn't the same test")
+        out["against_run"] = {"run": baseline_run.name,
+                              **compare_runs(gold, texts, shipped, [other[i]["label"] for i in ids])}
 
     flagged = leakage([test[i] for i in ids], train)
     kept = [n for n, i in enumerate(ids) if i not in {f["id"] for f in flagged}]
@@ -344,6 +391,11 @@ def _merge_into_metrics(run_dir: Path, out: dict) -> None:
     if "phone" in out:
         metrics["phone"] = {k: out["phone"][k] for k in ("passed", "max_prob_diff_text", "label_mismatches", "median_s",
                                                          "p95_s", "peak_rss_mb")}
+    if "against_run" in out:
+        against = out["against_run"]
+        metrics["against_run"] = {"run": against["run"], "with_rules": against["with_rules"],
+                                  "missed_with_rules": against["missed_with_rules"],
+                                  "severe_with_rules": against["severe_with_rules"], "safety_gate": against["safety_gate"]}
     runs.write_metrics(run_dir, metrics)
 
 
@@ -354,9 +406,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--phone", type=Path, help="the phone's output of python -m ota.guardrails.classifier")
     parser.add_argument("--phone-memory-mb", type=float, help="peak_rss_mb as the phone printed it")
     parser.add_argument("--errors", type=Path, default=ERRORS_FILE, help="the error sheet to write and read tags from")
+    parser.add_argument("--baseline-run", type=Path, help="another router run to pair against (row 174: the shipped one)")
     args = parser.parse_args(argv)
     model_dir = args.model or Path("models/router") / args.run.name
-    out = report(args.run, model_dir, phone=args.phone, phone_memory_mb=args.phone_memory_mb, errors_file=args.errors)
+    out = report(args.run, model_dir, phone=args.phone, phone_memory_mb=args.phone_memory_mb, errors_file=args.errors,
+                 baseline_run=args.baseline_run)
     text = json.dumps(runs._tidy(out), indent=2, ensure_ascii=False)
     (args.run / "report.json").write_text(text + "\n", encoding="utf-8")
     _merge_into_metrics(args.run, out)
@@ -375,6 +429,13 @@ def main(argv: list[str] | None = None) -> int:
     if "phone" in out:
         print(f"Phone: passed {out['phone']['passed']}, median {out['phone']['median_s']:.4f} s, "
               f"p95 {out['phone']['p95_s']:.4f} s")
+    if "against_run" in out:
+        against = out["against_run"]
+        acc = against["with_rules"]["accuracy"]
+        print(f"Against {against['run']}, both with the rules: missed escalations {against['missed_with_rules']['this']} "
+              f"vs {against['missed_with_rules']['baseline']}, severe {against['severe_with_rules']['this']}; accuracy "
+              f"{acc['diff']:+.3f} [{acc['ci95'][0]:+.3f}, {acc['ci95'][1]:+.3f}]. "
+              f"Safety gate (row 174): {'passed' if against['safety_gate']['passed'] else 'NOT passed'}")
     print(f"Written: {(args.run / 'report.json').as_posix()} and metrics.json")
     return 0
 

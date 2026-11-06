@@ -108,3 +108,24 @@ def test_an_unknown_cause_is_refused(tmp_path):
 def test_a_red_flag_phrase_lifts_a_lower_label_to_urgent_and_never_lowers_one():
     texts = ["he had a seizure", "he had a seizure", "how much water"]
     assert rr.with_rules([R, E, N], texts) == [U, E, N]
+
+
+# ------------------------------------------------------------------- one run against another (row 174)
+def test_compare_runs_reads_the_safety_gate_with_the_rules():
+    from ota.eval.router_report import compare_runs
+
+    gold = ["EMERGENCY", "URGENT", "ROUTINE", "NON_MEDICAL"]
+    texts = ["he is unconscious", "a small cut", "sore knee", "how much water"]  # only the first has a red flag
+    baseline = ["EMERGENCY", "URGENT", "URGENT", "NON_MEDICAL"]
+    better = ["ROUTINE", "URGENT", "ROUTINE", "NON_MEDICAL"]  # the rules lift the first back to URGENT
+    out = compare_runs(gold, texts, better, baseline, resamples=50)
+    assert out["missed_with_rules"] == {"this": 0, "baseline": 0} and out["severe_with_rules"]["this"] == 0
+    assert out["safety_gate"]["passed"] and out["with_rules"]["accuracy"]["diff"] == pytest.approx(0.0)
+
+    worse = ["EMERGENCY", "ROUTINE", "ROUTINE", "NON_MEDICAL"]  # misses the URGENT the rules don't see
+    out = compare_runs(gold, texts, worse, baseline, resamples=50)
+    assert out["missed_with_rules"] == {"this": 1, "baseline": 0} and not out["safety_gate"]["passed"]
+
+    severe = ["NON_MEDICAL", "URGENT", "ROUTINE", "NON_MEDICAL"]
+    out = compare_runs(gold, ["he fell", *texts[1:]], severe, baseline, resamples=50)
+    assert out["severe_with_rules"]["this"] == 1 and not out["safety_gate"]["passed"]

@@ -273,3 +273,75 @@ def test_a_finished_seed_is_not_trained_again(tiny_job, monkeypatch):
     with pytest.raises(Stop):
         train_router.main(["--config", str(tiny_job)])
     assert calls == ["train_log.jsonl"]  # straight to seed 43, whose log sits in its own folder
+
+
+# ------------------------------------------------------------------- extra training data (row 174)
+def _sft_line(kind, triage, user):
+    return json.dumps({"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": user},
+                                    {"role": "assistant", "content": "{}"}],
+                       "meta": {"kind": kind, "triage": triage}})
+
+
+def _write_sft(path):
+    path.write_text("\n".join([
+        _sft_line("answer", E, "Trip details: Nepal (NP).\n\nhe is not breathing"),
+        _sft_line("hermes", None, "what's the weather API"),
+        _sft_line("not_covered", R, "can I take my CPAP"),
+        _sft_line("decline", N, "write my essay"),
+        _sft_line("search_again", U, "snake bit my calf, it swells"),
+    ]) + "\n", encoding="utf-8")
+    return path
+
+
+def test_sft_items_keep_the_labelled_kinds_without_the_trip_line(tmp_path):
+    items = train_router.sft_items(_write_sft(tmp_path / "sft_x.jsonl"))
+    assert [(i["id"], i["gold_triage"], i["user_message"]) for i in items] == [
+        ("sft_x-00001", E, "he is not breathing"),
+        ("sft_x-00003", R, "can I take my CPAP"),
+        ("sft_x-00004", N, "write my essay"),
+        ("sft_x-00005", U, "snake bit my calf, it swells"),
+    ]
+
+
+def test_an_sft_conversation_without_a_label_is_refused(tmp_path):
+    path = tmp_path / "bad.jsonl"
+    path.write_text(_sft_line("answer", None, "help") + "\n", encoding="utf-8")
+    with pytest.raises(train_router.ConfigError, match="line 1"):
+        train_router.sft_items(path)
+
+
+def test_the_v2_config_is_v1_plus_the_two_sft_files():
+    v1 = train_router.load_config("configs/train_router.yaml").values
+    v2 = train_router.load_config("configs/train_router_v2.yaml").values
+    assert v2["data"].pop("extra_train") == ["data/sft_v2_train.jsonl", "data/sft_v2_val.jsonl"]
+    assert v2 == v1
+
+
+def test_extra_train_must_be_a_list_of_files(tmp_path):
+    values = yaml.safe_load(Path("configs/train_router.yaml").read_text(encoding="utf-8"))
+    values["data"]["extra_train"] = "data/sft_v2_train.jsonl"
+    path = tmp_path / "x.yaml"
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+    with pytest.raises(train_router.ConfigError, match="extra_train"):
+        train_router.load_config(path)
+
+
+def test_extra_training_joins_every_step_and_the_hash(tiny_job, monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(train_router, "_fit", _fake_fit(calls, stop_at=1))
+    with pytest.raises(Stop):
+        train_router.main(["--config", str(tiny_job)])
+    plain_run = _only_run()
+
+    values = yaml.safe_load(tiny_job.read_text(encoding="utf-8"))
+    values["data"]["extra_train"] = [_write_sft(tmp_path / "sft_x.jsonl").as_posix()]
+    tiny_job.write_text(yaml.safe_dump(values), encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(train_router, "_cross_validate", lambda values, items, run_dir: seen.append(items) or [])
+    monkeypatch.setattr(train_router, "_select", lambda *a: (_ for _ in ()).throw(Stop()))
+    with pytest.raises(Stop):
+        train_router.main(["--config", str(tiny_job)])
+
+    (extra_run,) = [d for d in Path("results/runs").iterdir() if d != plain_run]  # a new hash, so a new run
+    assert len(seen[0]) == 16 + 4 and {"sft_x-00001", "sft_x-00005"} <= {i["id"] for i in seen[0]}
+    assert "extra_train_sha256" in (extra_run / "env.txt").read_text(encoding="utf-8")
