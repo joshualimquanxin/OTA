@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="280" viewBox="0 0 720 280" font-family="sans-serif" font-size="12" fill="#222">
+<rect width="100%" height="100%" fill="#fff"/>
+<text x="8" y="140" transform="rotate(-90 8 140)" text-anchor="middle" dominant-baseline="hanging">must-include coverage (95% CI)</text>
+<text x="180" y="18" text-anchor="middle" font-weight="600">Coverage vs file size</text>
+<line x1="52" y1="240.0" x2="344" y2="240.0" stroke="#888"/>
+<line x1="52" y1="240.0" x2="52" y2="40.0" stroke="#888"/>
+<text x="180" y="272" text-anchor="middle">GGUF size (GB)</text>
+<text x="46" y="244.0" text-anchor="end">30%</text>
+<text x="46" y="144.0" text-anchor="end">43%</text>
+<text x="46" y="44.0" text-anchor="end">56%</text>
+<text x="52.0" y="256.0" text-anchor="middle">0.0</text>
+<text x="198.0" y="256.0" text-anchor="middle">2.0</text>
+<text x="344.0" y="256.0" text-anchor="middle">4.0</text>
+<line x1="305.9" y1="147.9" x2="305.9" y2="78.4" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="305.9" cy="113.4" r="5" fill="#3b6ea5"/>
+<text x="313.9" y="107.4">f16</text>
+<line x1="187.1" y1="152.9" x2="187.1" y2="83.4" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="187.1" cy="118.4" r="5" fill="#3b6ea5"/>
+<text x="195.1" y="112.4">q8_0</text>
+<line x1="133.6" y1="201.6" x2="133.6" y2="133.5" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="133.6" cy="168.2" r="5" fill="#3b6ea5"/>
+<text x="141.6" y="162.2">q4_k_m</text>
+<text x="540" y="18" text-anchor="middle" font-weight="600">Coverage vs p95 latency</text>
+<line x1="412" y1="240.0" x2="704" y2="240.0" stroke="#888"/>
+<line x1="412" y1="240.0" x2="412" y2="40.0" stroke="#888"/>
+<text x="540" y="272" text-anchor="middle">p95 latency on the laptop (s)</text>
+<text x="406" y="244.0" text-anchor="end">30%</text>
+<text x="406" y="144.0" text-anchor="end">43%</text>
+<text x="406" y="44.0" text-anchor="end">56%</text>
+<text x="412.0" y="256.0" text-anchor="middle">0.0</text>
+<text x="558.0" y="256.0" text-anchor="middle">21.8</text>
+<text x="704.0" y="256.0" text-anchor="middle">43.5</text>
+<line x1="665.9" y1="147.9" x2="665.9" y2="78.4" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="665.9" cy="113.4" r="5" fill="#3b6ea5"/>
+<text x="673.9" y="107.4">f16</text>
+<line x1="645.8" y1="152.9" x2="645.8" y2="83.4" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="645.8" cy="118.4" r="5" fill="#3b6ea5"/>
+<text x="653.8" y="112.4">q8_0</text>
+<line x1="540.1" y1="201.6" x2="540.1" y2="133.5" stroke="#3b6ea5" stroke-width="1.5"/>
+<circle cx="540.1" cy="168.2" r="5" fill="#3b6ea5"/>
+<text x="548.1" y="162.2">q4_k_m</text>
+</svg>
