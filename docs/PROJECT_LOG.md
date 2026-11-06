@@ -2,7 +2,7 @@
 
 What we have done, what we will do, and why we chose each thing over the alternatives. The report's reflection section and the presentation question "why this and not that?" are answered from here, so keep it current: add a row when a decision is made, and when one changes, strike the old row through with the date instead of deleting it. Dates are 2026. "T4 §1" means the IS469 lecture deck for topic 4, section 1.
 
-## Where we are (Tue 3 Nov)
+## Where we are (Fri 6 Nov)
 
 **Done**
 - 23 Oct: repo layout, the shared formats (`docs/INTERFACES.md`), data and model card skeletons; the cluster console; the training logger that draws curves in the console.
@@ -24,12 +24,35 @@ What we have done, what we will do, and why we chose each thing over the alterna
 - 2 Nov: E2 dropped (row 99); the assistant's search changed to `steps`, which needs the rows named in row 100 answered again (row 100); `daylight` out of six answer keys (row 101).
 - 3 Nov: running OTA on Joshua's phone moved from stretch to must, on the same app screen (row 109).
 - 3 Nov: the last check rows closed and the sets rebuilt: `core_qa` is 117 of 117 checked by a person, and the harmless set carries row 63's split (rows 110, 116).
+- 3 Nov: the GGUF export: `e1-sft-3ep` at f16, q8_0 and q4_k_m, and the other two bases at q4_k_m and q8_0 (rows 111 to 123). q8_0 became the phone's file (row 120).
+- 3 to 4 Nov: OTA runs on the phone: Termux and Chrome in split screen, 4 threads, Wi-Fi off; all three bases answer demo 1 inside 120 s (rows 118 to 121, 124).
+- 4 Nov: the triage classifier trained and chosen by its pre-registered rule (MiniLM-L6, τ 0.421, rows 125 to 127). The app answers through the real assistant behind the safety layer, with nine emergency cards copied word for word from IFRC 2025 (rows 128 to 134).
+- 5 Nov: row 109's phone line passed: 20 `core_qa` answers on the phone, median 29.1 s, p95 64.5 s (row 136).
+- 5 Nov: E7 finished: rules + classifier meets escalation recall; over-refusal is about 50% at every setting (rows 137 to 141).
+- 5 Nov: protocol J failed twice, so no judge score goes into any decision (rows 142 to 148). E3 generated on the laptop (row 145), with its quality check fixed without the judge (row 149).
+- 6 Nov: E6 finished: routing kept by its rule; the model's effect on task success is about ten times the design's (rows 150 to 155).
+- 6 Nov: E1 read: keep the SFT model (rows 156, 158). Row 144's tie-break picked Qwen3.5-2B, and the app, the phone setup and the laptop fallback switched to it before the Wi-Fi-off test (row 159). The failure taxonomy over `core_qa` is written (row 160). E3 is scored (q8_0 non-inferior to f16, q4_k_m not), and its timing is next (row 157).
 
 **In progress**
-- The eval harness, step 2 of 5, is built (29 Oct): the prompt styles, the three model backends, the assistant loop, `configs/eval_models.yaml`, `python -m ota.eval.harness` with resume after a pause, the smoke set and the judge-check sheet maker. Next: the real sets from the sheet, the cluster smoke run, B0 and B1 answers and the two scoring sheets (Sat 31), then the judge (step 3), J, robustness and E3 (step 5).
-- The v2 data is built (30 Oct, late evening, $1.83 over four builds: 1,804 conversations plus the 500 external ones, 309 of them not-covered and none a red flag; `data/sft/report_v2.json`, the data card's v2 line, `docs/SFT_V2_CHANGES.md` §7, row 80, two debug-log entries). Then four training jobs on the night of 30 Oct (rows 81 and 82): upload `data/sft_v2_*.jsonl`, train `configs/train_lora_r16.yaml` (Qwen3-1.7B) and the three base-comparison configs, three epochs each (Qwen3-1.7B ran two, row 82), about 770 steps and 4 h for the 1.7B on an A40, two jobs at a time; fill in the four adapters in `configs/eval_models.yaml`, re-run the 22 probes on each, then B0, B1, the four SFT rows and SFT v1 on `core_qa`.
+- The Wi-Fi-off test, Fri 6 Nov at 11:30, on the phone with Qwen3.5-2B q8_0 (`docs/WIFI_OFF_TEST.md`).
+- E3: the quiet timing run and peak RAM on the laptop after the test (row 157), then `results/e3_summary.md` and E3's result row.
+- After the switch (row 159), still to decide in a row: row 109's 20-answer phone line on Qwen3.5-2B, and whether E7's replayed setups move to it.
 
 **Next, in order (Joshua)**
+
+The plan up to Thu 5 Nov is done; it is kept, folded, under this table. What's left:
+
+| When | What | Why then |
+|---|---|---|
+| Fri 6 Nov, 11:30 | The Wi-Fi-off test on the phone; fill in its Results table | T4; the report's "runs offline" claim rests on it |
+| Fri 6 Nov, afternoon | E3's quiet timing and peak RAM, then E3's result; decide the phone line and E7 on Qwen3.5-2B (row 159); ask in class whether the phone can be shown at the presentation | Everything a report table needs must exist before the freeze |
+| Sat 7 Nov | Freeze | Nothing after it changes a number |
+| Tue 10 Nov | Report sections: results tables, E1 to E7, the failure taxonomy, the reflection | Due that day |
+| Wed 11 Nov | Read-through | |
+| Thu 12 Nov | Contribution statements and presentation practice (TBC) | |
+| Fri 13 Nov | Present and submit (Lesson 12, 8:15 to 11:30) | |
+
+<details><summary>The plan as it stood on Tue 3 Nov</summary>
 
 | When | What | Why then |
 |---|---|---|
@@ -47,6 +70,8 @@ What we have done, what we will do, and why we chose each thing over the alterna
 | Thu 5 Nov | Wire the app, tools, search, cards and model together for the Wi-Fi-off test; run row 109's phone line (20 answers in a row); post the report doc link | The test is Fri 6 Nov, and a problem found on Thursday can still be fixed |
 | Fri 6 Nov | Ask in class whether the phone can be shown at the presentation; once it works, update `docs/how_ota_works.drawio` and the README, which still say laptop | Course rules say no handphone, so the recording has to carry it unless we're told otherwise (row 109) |
 | Sat 7 Nov on | Freeze; results tables, failure taxonomy, E1 to E3 sections, merge the report | Report sections due Tue 10 Nov; submit Fri 13 Nov |
+
+</details>
 
 ## The dates (we are section G2, Friday class)
 
