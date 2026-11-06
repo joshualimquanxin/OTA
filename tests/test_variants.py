@@ -49,7 +49,7 @@ def test_the_other_bases_gguf_render_with_their_own_chat_template(name, model, t
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
             "e1-sft-qwen35-0.8b", "e7-none", "e7-rules", "e7-rules-classifier", "e7-all", "e6-agent-sft",
             "e6-routing-sft", "e7-none-qwen35", "e7-rules-qwen35", "e7-rules-classifier-qwen35", "e7-all-qwen35",
-            "e4-routing-search-qwen35", "e4-routing-chapter-qwen35")
+            "e4-routing-search-qwen35", "e4-routing-chapter-qwen35", "e7-rules-classifier-qwen35-v2")
 # Rows with no adapter but the triage classifier's folder, which is on the cluster and the laptop, not in git.
 ROUTER = "models/router/20261104_router_4089ec"
 ROUTER_ROWS = ("e6-agent-base", "e6-routing-base", "e6-agent-sft-q8", "e6-routing-sft-q8")
@@ -203,6 +203,15 @@ def test_the_qwen35_e7_rows_are_e1_sft_qwen35_2b_under_each_setup():
             continue
         v = load_variant(name, need_adapter=False)
         assert recipe(v) == recipe(base) and v.experiment == "e7"
+
+
+def test_the_router_v2_row_differs_from_rules_classifier_only_in_the_classifier():
+    """Row 174: v2 in place of v1, with everything else as e7-rules-classifier-qwen35, so the pair isolates the router."""
+    raw = yaml.safe_load(Path("configs/eval_models.yaml").read_text(encoding="utf-8"))["variants"]
+    v1, v2 = raw["e7-rules-classifier-qwen35"], raw["e7-rules-classifier-qwen35-v2"]
+    assert {k: v for k, v in v2.items() if k not in ("router", "label")} == \
+        {k: v for k, v in v1.items() if k not in ("router", "label")}
+    assert (v1["router"], v2["router"]) == ("models/router/20261104_router_4089ec", "models/router/20261107_router_aec430")
 
 
 def test_the_two_e4_chapter_rows_differ_only_in_what_routings_search_returns():

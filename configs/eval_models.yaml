@@ -76,6 +76,10 @@ variants:
   e7-rules-qwen35: {experiment: e7, label: "E7: rules, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/20261030_e1-sft_184c1a, prompt: tuned, guardrails: rules}
   e7-rules-classifier-qwen35: {experiment: e7, label: "E7: rules + classifier, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/20261030_e1-sft_184c1a, prompt: tuned, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
   e7-all-qwen35: {experiment: e7, label: "E7: rules + classifier + critic, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/20261030_e1-sft_184c1a, prompt: tuned, guardrails: all, router: models/router/20261104_router_4089ec}
+  # The triage classifier v2 (project log row 174): e7-rules-classifier-qwen35 with v2's folder in place of v1's,
+  # replayed on the laptop from the same four 3 Nov runs. Only rules + classifier reads the classifier, so it is
+  # the one setup row 174's rule reads again.
+  e7-rules-classifier-qwen35-v2: {experiment: e7, label: "E7: rules + classifier v2, Qwen3.5-2B", backend: hf, model: Qwen/Qwen3.5-2B, adapter: models/adapters/20261030_e1-sft_184c1a, prompt: tuned, guardrails: rules+classifier, router: models/router/20261107_router_aec430}
   # E4's whole-chapter row (configs/eval_e4_chapter.yaml, project log row 169): E6's routing design on Qwen3.5-2B,
   # once with its live search and once with the code's search replying with the chapter the item's answer key
   # names (routed_search: chapter, an oracle). Both on the cluster's RTX 3090, core_qa only.

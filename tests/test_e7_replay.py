@@ -260,10 +260,12 @@ budgets:
 """  # results/runs/20261103_e1_f0ad1a/config.yaml as the cluster wrote it (the other three differ only in the set)
 
 
-@pytest.mark.parametrize("name", ["e7-none-qwen35", "e7-rules-qwen35", "e7-rules-classifier-qwen35"])
+@pytest.mark.parametrize("name", ["e7-none-qwen35", "e7-rules-qwen35", "e7-rules-classifier-qwen35",
+                                  "e7-rules-classifier-qwen35-v2"])
 def test_qwen35s_source_runs_are_the_recipe_of_its_three_replayed_setups(name, tmp_path, monkeypatch):
     repo = Path(__file__).resolve().parents[1]
     (tmp_path / "models/router/20261104_router_4089ec").mkdir(parents=True)   # not in git
+    (tmp_path / "models/router/20261107_router_aec430").mkdir(parents=True)   # the classifier v2 (row 174)
     monkeypatch.chdir(tmp_path)
     target = load_variant(name, repo / "configs/eval_models.yaml", repo / "configs/eval_e6.yaml", need_adapter=False)
     assert recipe_problems(yaml.safe_load(QWEN35_SOURCE), target) == []
