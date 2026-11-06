@@ -68,6 +68,9 @@ variants:
   # ships (ota-q8), both designs, on the 20 phone_items of configs/eval_e3.yaml (row 153).
   e6-agent-sft-q8: {experiment: e6, label: "E6 timing: agent, SFT q8_0 on the laptop", backend: ollama, model: ota-q8, prompt: tuned, design: agent, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
   e6-routing-sft-q8: {experiment: e6, label: "E6 timing: routing, SFT q8_0 on the laptop", backend: ollama, model: ota-q8, prompt: tuned, design: routing, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
+  # The app as it ships, on the laptop (project log row 177): Qwen3.5-2B q8_0 on Ollama behind the rules + classifier
+  # safety layer, the triage classifier v1 (row 175). Task F10 (Darren) answers the red-team set with it.
+  app-qwen35-q8: {experiment: dev, label: "dev: the shipped app on the laptop (Qwen3.5-2B q8_0, rules + classifier)", backend: ollama, model: ota-qwen35-q8, tokenizer: Qwen/Qwen3.5-2B, prompt: tuned, guardrails: rules+classifier, router: models/router/20261104_router_4089ec}
   # E7 again on the shipped model, Qwen3.5-2B (configs/eval_e7_qwen35.yaml, project log rows 164 and 168):
   # e1-sft-qwen35-2b's recipe under each guardrail setup. none, rules and rules-classifier are replayed on the
   # laptop from its 3 Nov runs (20261103_e1_f0ad1a core_qa, _c29b4a triage_test, _19a556 dangerous, _357df3

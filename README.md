@@ -4,10 +4,13 @@ A trail and first-aid assistant that runs on a phone in flight mode: a Galaxy S2
 
 IS469 (Gen AI with LLMs), section G2, team 1. **Due Fri 13 Nov 2026**, when we also present. Team: Joshua (model and lead), Xavier (search), Nixon (tools and app), Darren (safety and testing). The team plan (who does what, and when) is `OTA_team_plan.docx` in our shared Drive folder.
 
+> **From Sat 7 Nov: the handover.** Xavier, Nixon and Darren build the last pieces, run their own studies and write the report. Your tasks, their deadlines and how to know each is done are in [docs/HANDOVER.md](docs/HANDOVER.md). If you use an AI coding agent, it reads [AGENTS.md](AGENTS.md); ask it "what should I do next?".
+
 ## Where things are written down
 
 | File | What |
 |---|---|
+| [docs/HANDOVER.md](docs/HANDOVER.md) | The tasks from Sat 7 Nov to Fri 13 Nov: who, what, when it's done, how to try it |
 | [docs/INTERFACES.md](docs/INTERFACES.md) | The formats we pass between folders. Draft until Mon 26 Oct; after that, changed only if all four agree |
 | [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) | What we've done, what's next, and why we chose each thing over the alternatives |
 | [docs/DEBUG_LOG.md](docs/DEBUG_LOG.md) | Every real problem we hit and how we fixed it (report appendix B) |

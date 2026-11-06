@@ -15,6 +15,7 @@ python -m ota.tools heat_index temp_c=33 rh=80
 |---|---|---|
 | `emergency.py` | `emergency_contacts` | Done: the worked example. T2 asks you to re-check the numbers (below) |
 | `manuals.py` | `search_manuals` | Done (Joshua) |
+| `mcp_server.py`, `mcp_client.py` | all seven, over MCP | **To build (S6, Xavier; docs/HANDOVER.md section 5):** the tool table served over MCP and its client; `tests/test_mcp.py` says when it's done. The app uses it only with `OTA_TOOLS=mcp` |
 | `weather.py` | `heat_index`, `wind_chill` | Yours (T2) |
 | `daylight.py` | `daylight` | Yours (T2) |
 | `water.py` | `water_plan` | Yours (T2) |
