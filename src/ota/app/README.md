@@ -2,7 +2,7 @@
 
 A phone-width chat that runs on a laptop with Wi-Fi off. Your task is T3 in the team plan, due Mon 2 Nov; T4 is the Wi-Fi-off test on Fri 6 Nov.
 
-From the repo folder, with Ollama running and the model created (`ollama create ota-q8 -f models/Modelfile.q8_0`):
+From the repo folder, with Ollama running and the model created (`ollama create ota-qwen35-q8 -f models/Modelfile.qwen35.q8_0`; Qwen3.5-2B ships since 6 Nov, project log row 159):
 
 ```powershell
 streamlit run src/ota/app/ui.py
@@ -15,7 +15,7 @@ The first load takes about a minute (the model, the triage classifier, the searc
 | File | What it does |
 |---|---|
 | `ui.py` | The screen: offline badge, Emergency button and cards, trip details form, the chat |
-| `assistant.py` | The assistant behind the chat (Joshua): the safety layer, then the model with its tools. Settings: `OTA_ASSISTANT` (`model` or `demo`), `OTA_VARIANT` (default `e1-sft-3ep-q8`, a row of `configs/eval_models.yaml`), `OTA_ROUTER` (default `models/router/20261104_router_4089ec`) |
+| `assistant.py` | The assistant behind the chat (Joshua): the safety layer, then the model with its tools. Settings: `OTA_ASSISTANT` (`model` or `demo`), `OTA_VARIANT` (default `e1-sft-qwen35-2b-q8`, a row of `configs/eval_models.yaml`; `e1-sft-3ep-q8` is the Qwen3-1.7B model that shipped until 6 Nov), `OTA_ROUTER` (default `models/router/20261104_router_4089ec`) |
 | `render.py` | Turns an answer into Markdown (numbered steps, warnings, casualty report, sources), the instant line and the no-answer message, and an emergency card into the Appendix B3 layout |
 | `card_finder.py` | Which emergency card fits a message (phrases per card), so the pop-up opens it first (row 130) |
 | `trip.py` | The trip profile from the form (`from_form`), with the laptop's date and time added when a message is sent (`with_clock`). Not `profile.py`: Streamlit puts this folder first on the import path, and a file named like one of Python's own modules replaces it (DEBUG_LOG, 4 Nov) |
@@ -58,5 +58,5 @@ Set the phone up this way first, or answers take too long (project log row 121):
 - **Termux and Chrome side by side in split screen** (Recents, tap the Termux icon, "Open in split screen view", then pick Chrome). With Chrome alone on screen, Android moves the hidden Termux onto slower cores and demo 1 took 150 s; side by side it took 64 s.
 - **In Termux, run `export HF_HUB_OFFLINE=1` before starting Ollama and the app.** Without it, the search spends about 20 s trying to reach Hugging Face before it uses its saved copy. A new Termux session needs the rest of the settings too, in one line: `export PYTHONPATH=~/OTA/src OTA_EMBEDDER=plain HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 LD_PRELOAD="$PREFIX/lib/libpython3.14.so:$LD_PRELOAD"`.
 - **Start Ollama with `OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=-1 ollama serve > ~/ollama.log 2>&1 &`.** Without the limit, Ollama keeps each model loaded beside the last, and Termux closed while loading a third (DEBUG_LOG, 4 Nov). `OLLAMA_KEEP_ALIVE=-1` keeps the model loaded between messages; Ollama's default unloads it after 5 minutes, and the next answer then waits for it to load again.
-- **The model the app asks for is `ota-q8`:** create it once from the phone Modelfile, with the GGUF in the same folder (`ollama create ota-q8 -f Modelfile.q8_0.phone`). The triage classifier must be at `models/router/20261104_router_4089ec` in the repo folder, or set `OTA_ROUTER` to where it is.
+- **The model the app asks for is `ota-qwen35-q8`** (Qwen3.5-2B, project log row 159): create it once from the phone Modelfile, with the GGUF in the same folder (`ollama create ota-qwen35-q8 -f Modelfile.qwen35.q8_0.phone`). Its tokenizer, `Qwen/Qwen3.5-2B`, must be in the phone's Hugging Face cache. The triage classifier must be at `models/router/20261104_router_4089ec` in the repo folder, or set `OTA_ROUTER` to where it is.
 - **Start the app from the repo folder with `streamlit run src/ota/app/ui.py --server.headless true`**, then open `http://localhost:8501` in Chrome on the other half of the screen. Wait for the first load (the model, the classifier and the index) before the recording starts.

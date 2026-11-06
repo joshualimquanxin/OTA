@@ -1,6 +1,6 @@
 # Wi-Fi-off test: run sheet
 
-**Fri 6 Nov 2026, 11:30 am to 1:30 pm, right after class, all four of us.** OTA runs on Joshua's phone (Galaxy S24 Ultra) in flight mode, with the laptop as the fallback (project log row 109). This is T4 in the team plan, and the report's "runs offline" claim rests on it.
+**Fri 6 Nov 2026, 11:30 am to 1:30 pm, right after class, all four of us.** OTA runs on Joshua's phone (Galaxy S24 Ultra) in flight mode, with the laptop as the fallback (project log row 109). The model is Qwen3.5-2B at q8_0 (`ota-qwen35-q8`), which replaced Qwen3-1.7B on the morning of the test (row 159). This is T4 in the team plan, and the report's "runs offline" claim rests on it.
 
 ## What counts as a pass (fixed before the test)
 
@@ -76,17 +76,18 @@ Before class: phone charged, Do Not Disturb on (no notifications in the recordin
    ```
    Then, one line at a time:
    ```
-   export PYTHONPATH=~/OTA/src OTA_EMBEDDER=plain HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 LD_PRELOAD="$PREFIX/lib/libpython3.14.so:$LD_PRELOAD"
+   export PYTHONPATH=~/OTA/src OTA_EMBEDDER=plain HF_HUB_DISABLE_XET=1 HF_HUB_OFFLINE=1 OTA_VARIANT=e1-sft-qwen35-2b-q8 LD_PRELOAD="$PREFIX/lib/libpython3.14.so:$LD_PRELOAD"
    OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=-1 ollama serve > ~/ollama.log 2>&1 &
    sleep 3; grep -i -E "listening|address already" ~/ollama.log
+   ollama list | grep ota-qwen35-q8
    cd ~/OTA && streamlit run src/ota/app/ui.py --server.headless true
    ```
-   The `grep` must show "Listening on 127.0.0.1:11434"; "address already in use" means something is still running, so run the stop line again.
+   The first `grep` must show "Listening on 127.0.0.1:11434"; "address already in use" means something is still running, so run the stop line again. The second must show `ota-qwen35-q8`; if it prints nothing, build it once from the folder that holds `ota-qwen35-q8_0.gguf` and its Modelfile (row 124's files): `ollama create ota-qwen35-q8 -f Modelfile.qwen35.q8_0.phone`. `OTA_VARIANT` makes the app use Qwen3.5-2B even if `~/OTA` hasn't pulled the 6 Nov change.
 4. In Chrome open `http://localhost:8501` and send one warm-up message ("hi") so the model, classifier and index are loaded before the recording.
 
 If Termux dies: reopen it, run all of step 3 again, starting with the stop line (Ollama can outlive Termux), and reload the Chrome tab. Nixon notes the time lost.
 
-**Laptop fallback:** Wi-Fi off; in the repo folder, `$env:HF_HUB_OFFLINE = "1"; .venv\Scripts\streamlit run src/ota/app/ui.py` (Ollama must have `ota-q8`).
+**Laptop fallback:** Wi-Fi off; in the repo folder, `$env:HF_HUB_OFFLINE = "1"; .venv\Scripts\streamlit run src/ota/app/ui.py` (Ollama must have `ota-qwen35-q8`; it does on Joshua's laptop).
 
 ## Results (filled in after the test)
 
