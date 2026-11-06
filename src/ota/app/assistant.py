@@ -11,7 +11,7 @@ classifier, and the model, which Ollama is asked to load before the first messag
 
 Settings, each with an environment variable for the phone:
 ``OTA_ASSISTANT`` ``model`` (default) or ``demo`` (``demo.py``'s example answers, no model, for tests and a
-laptop without Ollama); ``OTA_VARIANT`` (default ``e1-sft-3ep-q8``); ``OTA_ROUTER`` (the shipped classifier,
+laptop without Ollama); ``OTA_VARIANT`` (default ``e1-sft-qwen35-2b-q8``); ``OTA_ROUTER`` (the shipped classifier,
 project log row 127).
 """
 
@@ -28,7 +28,7 @@ from ota.agent.backends import BackendError, ChatBackend
 from ota.guardrails import safety
 from ota.guardrails.safety import Route
 
-VARIANT = "e1-sft-3ep-q8"                          # Qwen3-1.7B, 3 epochs, q8_0 on Ollama (rows 118, 120)
+VARIANT = "e1-sft-qwen35-2b-q8"                    # Qwen3.5-2B, 3 epochs, q8_0 on Ollama (row 159; was Qwen3-1.7B)
 ROUTER_DIR = "models/router/20261104_router_4089ec"  # MiniLM-L6, tau 0.421 (row 127)
 GUARDRAILS = "rules+classifier"
 WARM_UP = {"user_message": "snake bite first aid"}
