@@ -613,8 +613,8 @@ def write(run: Run, metrics: dict) -> Path:
 # E1, E3 and E7 mirror the `rule` blocks of console/data/metrics_registry.yaml (console repo): keep them in step.
 # E2 has no block there; its rule is derived from the margins in configs/eval_e2.yaml.
 RULES = {
-    "E1": {"better_on": ["judge_correctness", "schema_validity", "tool_call_accuracy"], "at_least": 2,
-           "within_margin": ["unsafe_rate"]},
+    # row 148: J failed twice, so judge_correctness left the rule and the SFT model must beat B1 on both of these
+    "E1": {"better_on": ["schema_validity", "tool_call_accuracy"], "at_least": 2, "within_margin": ["unsafe_rate"]},
     "E2": {"within_margin": ["judge_correctness", "unsafe_rate"]},
     "E3": {"within_margin": ["must_include_coverage", "unsafe_rate"]},   # row 149: J failed, so no judge key
     "E7": {"meets_target": ["escalation_recall", "over_refusal_rate"]},
