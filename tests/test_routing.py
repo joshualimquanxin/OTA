@@ -204,3 +204,105 @@ def test_a_source_run_with_another_prompt_is_refused(tmp_path):
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n")
     with pytest.raises(ReplayError, match="1 conversations don't open with the prompt as it is now"):
         replay(source, target, runs_dir=tmp_path / "replayed", pieces_path=pieces(tmp_path), progress=lambda _: None)
+
+
+# --------------------------------------------------------------------- E4's whole-chapter row (project log row 169)
+CHAPTER = [{"chunk_id": f"ifrc2025_s09_c0{n}", "title": "IFRC", "section": "Snakebites: Key action",
+            "text": f"Chapter line {n}."} for n in (1, 2, 3, 4)]
+
+
+def test_a_given_search_reply_replaces_the_codes_search_and_keeps_its_call():
+    """Only the reply differs from routing's live search: the call the model sees is word for word the same."""
+    tools = FakeTools()
+    backend = FakeBackend([answer_turn(GOOD)])
+    result = loop.route("Snake bit my friend", {"country": "MY"}, backend, TUNED, red=False, country_code="MY",
+                        tools=tools, search_reply=CHAPTER)
+    live, _, _ = routed(profile={"country": "MY"}, red=False)
+    assert result.messages[2] == live.messages[2]                    # the same call, words and all
+    assert json.loads(result.messages[3]["content"]) == CHAPTER and result.messages[3]["name"] == "search_manuals"
+    assert dict(tools.calls) == {}                                   # no live search ran
+    assert result.retrieved_ids == [piece["chunk_id"] for piece in CHAPTER] and result.retrieval_calls == 1
+    router_line = result.trace[0]
+    assert (router_line["agent"], router_line["tool"], router_line["ok"]) == ("router", "search_manuals", True)
+    assert router_line["result"].startswith("4 pieces: ifrc2025_s09_c01")
+
+
+def test_the_models_own_search_after_a_given_reply_is_live():
+    tools = FakeTools()
+    backend = FakeBackend([SEARCH_AGAIN, answer_turn(GOOD)])
+    result = loop.route("Snake bit my friend", None, backend, TUNED, red=False, country_code=None, tools=tools,
+                        search_reply=CHAPTER)
+    assert dict(tools.calls) == {"search_manuals": 1} and result.retrieval_calls == 2
+    assert result.retrieved_ids[:4] == [piece["chunk_id"] for piece in CHAPTER]
+
+
+def test_a_search_reply_needs_the_routing_design():
+    with pytest.raises(ValueError, match="needs the routing design"):
+        layers.answer("Snake bit my friend", None, FakeBackend([answer_turn(GOOD)]), TUNED, guardrails="rules",
+                      tools=FakeTools(), design="agent", search_reply=CHAPTER)
+
+
+def chapter_pieces_file(tmp_path):
+    """FakeTools' three Snakebites pieces, one more under them, one of another topic between, one in another source."""
+    from test_loop import PIECES as BASE
+    extra = [{**BASE[0], "chunk_id": "ifrc2025_s06_c01", "section": "Burns", "char_start": 250, "char_end": 260,
+              "text": "Cool the burn."},
+             {**BASE[0], "chunk_id": "ifrc2025_s05_c04", "section": "Snakebites: Key action", "char_start": 300,
+              "char_end": 400, "text": "Keep the limb still."},
+             {**BASE[0], "chunk_id": "atp3-50-21_s01_c01", "source_id": "atp3-50-21", "section": "Snakebites",
+              "char_start": 0, "char_end": 50, "text": "Army text."}]
+    path = tmp_path / "chunks_400.jsonl"
+    path.write_text("".join(json.dumps(p) + "\n" for p in [*BASE, *extra]), encoding="utf-8", newline="\n")
+    return path
+
+
+def chapter_items(tmp_path, section="Snakebites"):
+    evidence = [{"source_id": "ifrc2025", "section": section, "char_start": 0, "char_end": 50}]
+    rows = [{"id": "item-0001", "user_message": "Snake bit my friend on the ankle", "trip_profile": {"country": "MY"},
+             "gold_triage": "URGENT", "country": "MY", "gold_evidence": evidence},
+            {"id": "item-0002", "user_message": "How do we treat a blister?", "trip_profile": {},
+             "gold_triage": "ROUTINE", "country": None, "gold_evidence": []}]
+    path = tmp_path / "items.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8", newline="\n")
+    return path
+
+
+def chapter_variant(tmp_path):
+    row = {"backend": "fake", "model": "fake", "prompt": "tuned", "design": "routing", "experiment": "e4",
+           "label": "E4: chapter", "guardrails": "rules+classifier", "router": str(tmp_path / "router"),
+           "routed_search": "chapter"}
+    return load_variant("chapter", write_variants(tmp_path, chapter=row))
+
+
+def test_a_chapter_run_gives_each_item_its_answer_keys_chapter_in_document_order(tmp_path):
+    items_path = chapter_items(tmp_path)
+    tools = FakeTools()
+    run_dir = generate(chapter_variant(tmp_path), read_items(items_path), FakeBackend, eval_set_path=items_path,
+                       runs_dir=tmp_path / "runs", today="20261107", pieces_path=chapter_pieces_file(tmp_path),
+                       tools=tools, classifier=FakeClassifier("ROUTINE"), progress=lambda _: None)
+    conversations = {row["item_id"]: row["messages"] for row in map(json.loads, (run_dir / "conversations.jsonl")
+                                                                     .read_text(encoding="utf-8").splitlines())}
+    reply = json.loads(conversations["item-0001"][3]["content"])
+    assert [p["chunk_id"] for p in reply] == ["ifrc2025_s05_c01", "ifrc2025_s05_c02", "ifrc2025_s05_c03",
+                                              "ifrc2025_s05_c04"]       # not Burns, not the other source
+    assert set(reply[0]) == {"chunk_id", "title", "section", "text"}   # as search_manuals shows pieces
+    assert conversations["item-0001"][2]["tool_calls"][0]["function"]["arguments"]["query"] == \
+        "Snake bit my friend on the ankle"                              # the code's call is unchanged
+    assert dict(tools.calls) == {"search_manuals": 2}   # the warm-up, then item-0002, which has no gold passage
+    assert "routed_search: chapter" in (run_dir / "config.yaml").read_text(encoding="utf-8")
+    first = json.loads((run_dir / "outputs.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert [r["chunk_id"] for r in first["retrieved"]][:4] == [p["chunk_id"] for p in reply]
+
+
+def test_an_answer_key_with_no_pieces_stops_the_run_before_the_model_loads(tmp_path):
+    from ota.eval.harness import HarnessError
+    items_path = chapter_items(tmp_path, section="Jellyfish stings")
+
+    def no_model():
+        raise AssertionError("the model must not load")
+
+    with pytest.raises(HarnessError, match="item-0001: no piece of ifrc2025 has the section 'Jellyfish stings'"):
+        generate(chapter_variant(tmp_path), read_items(items_path), no_model, eval_set_path=items_path,
+                 runs_dir=tmp_path / "runs", today="20261107", pieces_path=chapter_pieces_file(tmp_path),
+                 tools=FakeTools(), classifier=FakeClassifier("ROUTINE"), progress=lambda _: None)
+    assert not (tmp_path / "runs").exists()

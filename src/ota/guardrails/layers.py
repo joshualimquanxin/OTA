@@ -97,19 +97,24 @@ def _timed_check(result: loop.Result, never_say: Sequence[critic.NeverSay]) -> t
 
 def answer(text: str, profile: dict | None, backend: ChatBackend, settings: loop.Settings, *, guardrails: str,
            classifier: safety.Classifier | None = None, never_say: Sequence[critic.NeverSay] = (),
-           tools: Callable[[str, Any], Any] = loop.run_tool, design: str = "agent") -> Layered:
+           tools: Callable[[str, Any], Any] = loop.run_tool, design: str = "agent",
+           search_reply: list[dict] | None = None) -> Layered:
     """Answer one message under a setup, live. ``design`` routing (E6, project log row 151) lets the router's
-    red flag decide the first tool calls (``loop.route``); it needs a router and runs without the critic."""
+    red flag decide the first tool calls (``loop.route``); it needs a router and runs without the critic.
+    ``search_reply`` is what routing's own search returns instead of a live search (E4's whole-chapter row,
+    project log row 169); the agent design refuses it, since there the model writes every search."""
     started = time.perf_counter()
     if design not in DESIGNS:
         raise ValueError(f"design must be one of {', '.join(DESIGNS)}, not {design!r}")
     if design == "routing" and guardrails not in ("rules", "rules+classifier"):
         raise ValueError(f"the routing design needs guardrails rules or rules+classifier, not {guardrails!r}")
+    if search_reply is not None and design != "routing":
+        raise ValueError("search_reply replaces the search routing's code makes, so it needs the routing design")
     mode = router_mode(guardrails)
     router = None if guardrails == "none" else safety.route(text, mode, classifier)
     if design == "routing":
         result = loop.route(text, profile, backend, settings, red=router.red,
-                            country_code=safety.country_for(text, profile), tools=tools)
+                            country_code=safety.country_for(text, profile), tools=tools, search_reply=search_reply)
     else:
         result = loop.answer(text, profile, backend, settings, tools=tools)
     first_round = result

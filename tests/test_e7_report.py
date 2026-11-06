@@ -159,3 +159,34 @@ def test_the_report_ends_with_the_verdicts(runs, tmp_path, capsys):
     out = tmp_path / "summary.md"
     assert e7_report.main([str(run) for run in runs] + ["--out", str(out)]) == 0
     assert "## Verdict per setup" in out.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------- E7 on Qwen3.5-2B (project log row 168)
+def test_the_setups_and_the_baseline_come_from_the_config(tmp_path, capsys):
+    none = folder(tmp_path, "20261107_e7_aaaaaa", "e7-none-qwen35", "none",
+                  [line(f"core-000{i}", OWN, latency_s=10.0 + i) for i in range(1, 4)])
+    rules = folder(tmp_path, "20261107_e7_bbbbbb", "e7-rules-qwen35", "rules",
+                   [line(f"core-000{i}", CALLED, router=route("URGENT", 3), latency_s=12.0 + i) for i in range(1, 4)],
+                   replayed_from="20261103_e1_f0ad1a")
+    config = tmp_path / "eval_e7_qwen35.yaml"
+    config.write_text(open("configs/eval_e7_qwen35.yaml", encoding="utf-8").read(), encoding="utf-8")
+    out = tmp_path / "e7_qwen35_summary.md"
+    assert e7_report.main([str(rules), str(none), "--eval-config", str(config), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert text.index("| e7-none-qwen35 |") < text.index("| e7-rules-qwen35 |")
+    assert "p95 vs e7-none-qwen35 (s)" in text and "| core_qa | e7-none-qwen35 | – | – | 12.0 / 12.9 | baseline |" in text
+    assert "| core_qa | e7-rules-qwen35 | 3 / 3 | – | 14.0 / 14.9 | +2.0 [" in text
+
+
+def test_without_a_variants_list_the_setups_are_qwen3_1_7bs():
+    assert e7_report.setups_of({}) == e7_report.SETUPS == ("e7-none", "e7-rules", "e7-rules-classifier", "e7-all")
+    assert e7_report.setups_of(yaml.safe_load(open("configs/eval_e7.yaml", encoding="utf-8")))[0] == "e7-none"
+
+
+def test_qwen35s_e7_config_keeps_qwen3_1_7bs_sets_targets_and_decision():
+    """Row 168: the same method and targets, only the variants differ."""
+    first = yaml.safe_load(open("configs/eval_e7.yaml", encoding="utf-8"))
+    again = yaml.safe_load(open("configs/eval_e7_qwen35.yaml", encoding="utf-8"))
+    for key in ("experiment", "sets", "baseline", "decision", "targets"):
+        assert again[key] == first[key], key
+    assert again["variants"] == [name + "-qwen35" for name in first["variants"]]

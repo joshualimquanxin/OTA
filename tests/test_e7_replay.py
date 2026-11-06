@@ -1,12 +1,13 @@
 """E7 through the harness (guardrails rules and all) and the laptop replay (``ota.eval.e7_replay``)."""
 import json
+from pathlib import Path
 
 import pytest
 import yaml
 
 from ota.agent.backends import FakeBackend
 from ota.eval import e7_replay, harness
-from ota.eval.e7_replay import ReplayError, compare, replay
+from ota.eval.e7_replay import ReplayError, compare, recipe_problems, replay
 from ota.eval.harness import DONE, HarnessError, generate
 from ota.eval.sets import read_items
 from ota.eval.variants import load_variant
@@ -231,3 +232,48 @@ def test_the_command_says_what_is_wrong(tmp_path, capsys):
     assert e7_replay.main(["--from", str(tmp_path / "nope"), "--model", "rules",
                            "--models", str(write_variants(tmp_path))]) == 2
     assert "has no config.yaml" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------- E7 on Qwen3.5-2B (project log row 168)
+QWEN35_SOURCE = """\
+experiment: e1
+variant: SFT-LoRA r=16, Qwen3.5-2B
+variant_name: e1-sft-qwen35-2b
+model: Qwen/Qwen3.5-2B
+adapter: models/adapters/20261030_e1-sft_184c1a
+prompt: tuned
+design: agent
+guardrails: none
+backend: hf
+eval_set: core_qa
+eval_set_path: data/eval/core_qa.jsonl
+eval_set_sha256: 5e1101b33546b3bf927baef669a4afd53f23e3bf0c655ec9411e9213305e9f8b
+pieces_file: data/chunks_400.jsonl
+search_method: steps
+seed: 42
+decoding:
+  temperature: 0
+  max_new_tokens: 600
+budgets:
+  max_steps: 6
+  max_retrieval_calls: 3
+"""  # results/runs/20261103_e1_f0ad1a/config.yaml as the cluster wrote it (the other three differ only in the set)
+
+
+@pytest.mark.parametrize("name", ["e7-none-qwen35", "e7-rules-qwen35", "e7-rules-classifier-qwen35"])
+def test_qwen35s_source_runs_are_the_recipe_of_its_three_replayed_setups(name, tmp_path, monkeypatch):
+    repo = Path(__file__).resolve().parents[1]
+    (tmp_path / "models/router/20261104_router_4089ec").mkdir(parents=True)   # not in git
+    monkeypatch.chdir(tmp_path)
+    target = load_variant(name, repo / "configs/eval_models.yaml", repo / "configs/eval_e6.yaml", need_adapter=False)
+    assert recipe_problems(yaml.safe_load(QWEN35_SOURCE), target) == []
+
+
+def test_qwen35s_e7_all_is_not_replayed(tmp_path, monkeypatch):
+    repo = Path(__file__).resolve().parents[1]
+    (tmp_path / "models/router/20261104_router_4089ec").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    target = load_variant("e7-all-qwen35", repo / "configs/eval_models.yaml", repo / "configs/eval_e6.yaml",
+                          need_adapter=False)
+    with pytest.raises(ReplayError, match="critic asks the model to revise"):
+        replay(tmp_path / "any", target, runs_dir=tmp_path / "replays", progress=lambda _: None)

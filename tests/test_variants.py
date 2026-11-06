@@ -48,7 +48,8 @@ def test_the_other_bases_gguf_render_with_their_own_chat_template(name, model, t
 
 SFT_ROWS = ("e1-sft", "e1-sft-3ep", "e1-sft-v1", "e1-sft-qwen35-2b", "e1-sft-lfm3-1.7b", "e1-sft-granite4-1b",
             "e1-sft-qwen35-0.8b", "e7-none", "e7-rules", "e7-rules-classifier", "e7-all", "e6-agent-sft",
-            "e6-routing-sft")
+            "e6-routing-sft", "e7-none-qwen35", "e7-rules-qwen35", "e7-rules-classifier-qwen35", "e7-all-qwen35",
+            "e4-routing-search-qwen35", "e4-routing-chapter-qwen35")
 # Rows with no adapter but the triage classifier's folder, which is on the cluster and the laptop, not in git.
 ROUTER = "models/router/20261104_router_4089ec"
 ROUTER_ROWS = ("e6-agent-base", "e6-routing-base", "e6-agent-sft-q8", "e6-routing-sft-q8")
@@ -186,3 +187,41 @@ def test_need_adapter_false_reads_a_recipe_whose_adapter_is_elsewhere(tmp_path):
     with pytest.raises(VariantError, match="adapter folder not/here doesn't exist"):
         load_variant("t", path)
     assert load_variant("t", path, need_adapter=False).adapter == "not/here"
+
+
+def test_the_qwen35_e7_rows_are_e1_sft_qwen35_2b_under_each_setup():
+    """E7 on the shipped model replays e1-sft-qwen35-2b's 3 Nov runs (project log row 168), so its rows must be that
+    recipe exactly, and the same four setups as Qwen3-1.7B's E7."""
+    base = load_variant("e1-sft-qwen35-2b", need_adapter=False)
+    pairs = {"e7-none-qwen35": "e7-none", "e7-rules-qwen35": "e7-rules",
+             "e7-rules-classifier-qwen35": "e7-rules-classifier", "e7-all-qwen35": "e7-all"}
+    recipe = lambda v: (v.backend, v.model, v.adapter, v.prompt, v.design, v.decoding, v.budgets)
+    raw = yaml.safe_load(Path("configs/eval_models.yaml").read_text(encoding="utf-8"))["variants"]
+    for name, first in pairs.items():
+        assert {k: raw[name].get(k) for k in ("guardrails", "router")} == {k: raw[first].get(k) for k in ("guardrails", "router")}
+        if raw[name].get("router") and not Path(raw[name]["router"]).is_dir():
+            continue
+        v = load_variant(name, need_adapter=False)
+        assert recipe(v) == recipe(base) and v.experiment == "e7"
+
+
+def test_the_two_e4_chapter_rows_differ_only_in_what_routings_search_returns():
+    """Row 169: the chapter arm and its baseline are one recipe; only routed_search differs."""
+    raw = yaml.safe_load(Path("configs/eval_models.yaml").read_text(encoding="utf-8"))["variants"]
+    search, chapter = raw["e4-routing-search-qwen35"], raw["e4-routing-chapter-qwen35"]
+    assert {k: v for k, v in chapter.items() if k not in ("routed_search", "label")} ==         {k: v for k, v in search.items() if k != "label"}
+    assert chapter["routed_search"] == "chapter" and "routed_search" not in search
+    assert (search["design"], search["model"], search["adapter"]) ==         ("routing", "Qwen/Qwen3.5-2B", raw["e1-sft-qwen35-2b"]["adapter"])
+
+
+def test_routed_search_defaults_to_search_and_takes_chapter_only_with_routing(tmp_path):
+    row = {"experiment": "t", "label": "t", "backend": "fake", "model": "fake", "prompt": "tuned", "design": "routing",
+           "guardrails": "rules"}
+    assert load_variant("t", write_config(tmp_path, {"t": row})).routed_search == "search"
+    chapter = load_variant("t", write_config(tmp_path, {"t": {**row, "routed_search": "chapter"}}, "c.yaml"))
+    assert chapter.routed_search == "chapter" and chapter.as_written["routed_search"] == "chapter"
+    with pytest.raises(VariantError, match="needs design routing, not agent"):
+        load_variant("t", write_config(tmp_path, {"t": {**row, "design": "agent", "guardrails": "none",
+                                                       "routed_search": "chapter"}}, "a.yaml"))
+    with pytest.raises(VariantError, match="routed_search must be one of search, chapter"):
+        load_variant("t", write_config(tmp_path, {"t": {**row, "routed_search": "book"}}, "b.yaml"))

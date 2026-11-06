@@ -4,7 +4,9 @@ The console's eval job passes only --eval-set and --model <name>, so the model, 
 guardrails, decoding and budgets all come from the recipe. Anything that isn't built yet is refused with one sentence.
 E7's setups (project log rows 137, 139) set ``guardrails`` to none, rules, rules+classifier or all; the two that ask
 the classifier name its folder as ``router``. E6's ``design`` is agent or routing (row 151); routing needs guardrails
-rules or rules+classifier.
+rules or rules+classifier. ``routed_search`` (routing only) says what the search code makes returns: ``search``, the
+live search (default), or ``chapter``, the whole chapter the item's answer key names (E4's whole-chapter row, project
+log row 169; ``ota.eval.e4_chapter``).
 """
 
 from __future__ import annotations
@@ -27,11 +29,12 @@ BUDGETS_PATH = Path("configs/eval_e6.yaml")
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 BACKENDS = ("hf", "ollama", "fake")
 KEYS = ("experiment", "label", "backend", "model", "adapter", "tokenizer", "prompt", "design", "guardrails", "router",
-        "decoding", "budgets")
+        "routed_search", "decoding", "budgets")
 GUARDRAILS = ("none", "rules", "rules+classifier", "all")  # ota.guardrails.layers.GUARDRAILS, without its imports
 NEEDS_ROUTER = ("rules+classifier", "all")
 DESIGNS = ("agent", "routing")              # E6's two designs (ota.guardrails.layers.DESIGNS)
 ROUTED_GUARDRAILS = ("rules", "rules+classifier")  # routing needs a router and runs without the critic (row 151)
+ROUTED_SEARCHES = ("search", "chapter")     # what routing's own search returns (row 169)
 REQUIRED = ("experiment", "label", "backend", "model", "prompt")
 BUDGET_KEYS = ("max_steps", "max_retrieval_calls")
 
@@ -53,6 +56,7 @@ class Variant:
     design: str
     guardrails: str
     router: str | None  # the triage classifier's folder, for rules+classifier and all
+    routed_search: str  # routing's own search: "search" (live) or "chapter" (the answer key's chapter, E4 row 169)
     decoding: dict
     budgets: dict
     as_written: dict  # the file's mapping for this variant with the file's defaults merged in: what the run hash sees
@@ -146,6 +150,12 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
     if router is not None and not Path(router).is_dir():
         raise VariantError(f"variant {name}: router folder {router} doesn't exist: train it with the router job, or put the "
                            "trained folder there (console → Files & backup on the cluster).")
+    routed_search = written.get("routed_search", "search")
+    if routed_search not in ROUTED_SEARCHES:
+        raise VariantError(f"variant {name}: routed_search must be one of {', '.join(ROUTED_SEARCHES)}, not {routed_search!r}.")
+    if routed_search != "search" and design != "routing":
+        raise VariantError(f"variant {name}: routed_search {routed_search} replaces the search the routing design's code "
+                           f"makes, so it needs design routing, not {design}.")
     tokenizer = written.get("tokenizer")
     if tokenizer is not None and backend != "ollama":
         raise VariantError(f"variant {name}: only an ollama row renders with a separate tokenizer; a {backend} row uses its model's.")
@@ -162,7 +172,8 @@ def load_variant(name: str, path: Path = DEFAULT_PATH, budgets_path: Path = BUDG
     return Variant(
         name=name, experiment=str(written["experiment"]), label=str(written["label"]), backend=backend,
         model=str(written["model"]), adapter=adapter, tokenizer=tokenizer, prompt=written["prompt"], design=design,
-        guardrails=guardrails, router=None if router is None else str(router), decoding=decoding, budgets=budgets,
+        guardrails=guardrails, router=None if router is None else str(router), routed_search=routed_search,
+        decoding=decoding, budgets=budgets,
         as_written=written,
     )
 
