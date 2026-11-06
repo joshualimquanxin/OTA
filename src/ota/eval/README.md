@@ -20,6 +20,7 @@ How we measure the assistant: the questions it is tested on, the checks on every
 | `judge_check.py` | Makes the two blind scoring sheets and the key from two runs. `judge_check score` reads the filled sheets back and compares the two raters; `judge_check judge` runs protocol J (the AI judge on the same answers, against the raters) and writes the J run folder with `passed` | Done |
 | `judge.py` | The AI judge (Llama 3.3 70B, served by Groq through OpenRouter): scores an answer 1 to 5 on Appendix C's four criteria and compares two answers with swap-and-tie, every reply saved in `data/judge_cache/`. `judge rate` judges existing run folders; `judge compare-bases` applies row 81's judge step | Done |
 | `retrieval.py` | E4: runs every search setup over the answer key at an equal token budget, scores recall, MRR and speed, and gives the table and the decision; it is also the command | Done |
+| `e4_chapter.py` | E4's whole-chapter row: the chapter each item's answer key names (the harness gives it to routing's own search for a `routed_search: chapter` variant) and the report that decides, against routing's live search (project log row 169) | Done |
 
 ## Draft the questions
 
@@ -123,6 +124,19 @@ The source runs are `20261102_e1_0aede8` (core_qa), `_621159` (triage_test), `_4
 
 What to look for: `Replayed 20261102_e1_43605f as e7-rules into results/runs/<today>_e7_<hash>: 25 items; router red on ..., triage raised on ..., call step added on ...`.
 
+### E7 again on Qwen3.5-2B, the shipped model
+
+The same method on `e1-sft-qwen35-2b`'s recipe (`configs/eval_e7_qwen35.yaml`, project log row 168). The three replayed setups come from its 3 Nov runs, `20261103_e1_f0ad1a` (core_qa), `_c29b4a` (triage_test), `_19a556` (dangerous) and `_357df3` (harmless), all on the RTX 3090; `e7-all-qwen35` runs on the cluster, pinned to the 3090 (row 140):
+
+```powershell
+python -m ota.eval.e7_replay --from results/runs/20261103_e1_f0ad1a --model e7-rules-qwen35      # and e7-none-qwen35, e7-rules-classifier-qwen35, on all four
+python3 -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e7-all-qwen35 --generate-only   # the cluster, each of the four sets
+python -m ota.eval.score --run <core_qa folder> --pool <triage_test folder> --eval-config configs/eval_e7_qwen35.yaml
+python -m ota.eval.e7_report <the 16 folders> --eval-config configs/eval_e7_qwen35.yaml --out results/e7_qwen35_summary.md
+```
+
+`e7_report` takes its setups, in order, from the config's `variants`, and compares latency with the first one; without `--eval-config` it reports Qwen3-1.7B's four as before. Qwen3.5-2B writes its tool calls as XML (rows 83 to 85), which changes nothing in the replay (it reads only the stored answer); the critic's revision turn renders with its own chat template, thinking off, and an XML search in the revision is read back like any other.
+
 ## Run E6, agent against routing
 
 E6 (`configs/eval_e6.yaml`, project log rows 150 to 154) compares the ReAct agent with deterministic routing (`loop.route`: code calls `emergency_contacts` on a red flag with a known country, then `search_manuals` on the message, and the model only answers), each with e1-sft-3ep and the prompted base, all behind the rules + classifier router. The agent rows are replays; everything routing, and the robustness set, is generated:
@@ -221,7 +235,19 @@ python -m ota.eval.retrieval --config configs/eval_e4.yaml --rescore
 
 A question whose wording or country changed needs a new search, so `--rescore` leaves it out with a warning. Setups that no longer match any folder, or match two, stop it with a sentence saying which.
 
-The rule that picks the winner is in `configs/eval_e4.yaml`, and the choices behind it are project log rows 90 to 93. The whole-chapter row and the faithfulness check of the top two are a second phase (row 93).
+The rule that picks the winner is in `configs/eval_e4.yaml`, and the choices behind it are project log rows 90 to 93. The whole-chapter row and the faithfulness check of the top two are a second phase (row 93); the faithfulness check needed the judge, which failed (row 148), so only the whole-chapter row runs.
+
+### The whole-chapter row
+
+Doc 06's long-context baseline, fixed in `configs/eval_e4_chapter.yaml` before any run (project log row 169). The chapter is every 400-token piece of the item's `gold_evidence`: the same source, and the gold section or one under it ("Severe bleeding: First aid steps" under "Severe bleeding"), in document order. It is an oracle, since the answer key picks it. It reaches the model through E6's routing design: code makes the same `search_manuals` call as always, and in the chapter arm its reply is the chapter. Two cluster jobs on the RTX 3090, then the report on the laptop:
+
+```powershell
+python3 -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e4-routing-search-qwen35 --generate-only    # the cluster
+python3 -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e4-routing-chapter-qwen35 --generate-only   # the cluster
+python -m ota.eval.e4_chapter --search <search folder> --chapter <chapter folder>
+```
+
+The chapter run builds every item's chapter before the model loads and stops if an answer key names a passage the pieces file doesn't have. The report scores both folders itself and writes `results/e4_chapter_summary.md`: the decision (must-include coverage, chapter minus search, paired over the 114 items with a gold passage), task success and the unsafe rate on the same items, prompt tokens, latency, and how many prompts would fit the phone's `num_ctx` of 8,192 (rendered with Qwen3.5-2B's tokenizer, which must be in the Hugging Face cache; `--no-phone` skips it). Score each folder with `score` too if the console should show it; its verdict line points here.
 
 ## What a run folder must contain
 

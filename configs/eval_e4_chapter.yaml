@@ -1,0 +1,49 @@
+# E4's whole-chapter row: doc 06's long-context baseline ("the relevant chapter in the prompt"), which row 93 left
+# for a second phase. Fixed 6 Nov 2026, before either run (project log row 169). J failed (row 148), so the row is
+# scored by the programmatic checks only, not by the judge's faithfulness.
+#
+# The chapter: every piece of the pinned 400-token pieces file whose source_id is a gold_evidence entry's and whose
+# section is that entry's section or starts with it followed by ": " ("Severe bleeding" takes "Severe bleeding:
+# First aid steps", "Severe bleeding: Key action", ...), in document order. Checked before any run on core_qa: 114
+# items have one gold_evidence entry and 3 have none (core-0063, -0067, -0085); every gold passage lies inside its
+# chapter, and every chapter is one unbroken stretch of its document. IFRC's answer key names a whole topic (83
+# items, 7 to 16 pieces), ATP's and Nepal's a section inside a chapter (31 items, 1 to 5 pieces), so for those the
+# "chapter" is that section. Chapters hold 1 to 16 pieces (median 9), 138 to 3,342 Qwen3.5-2B tokens as the tool
+# reply. The chapter is picked with the answer key, so this row is an oracle: it shows what the model does with
+# the right passage in front of it, not a setup the app could ship.
+#
+# How it reaches the model: E6's routing design (row 151, loop.route) on Qwen3.5-2B, the shipped model (row 159),
+# as the HF adapter on the cluster's RTX 3090. Code makes the same search_manuals call (the message as typed, k = 3,
+# the country when known); in the chapter arm its reply is the chapter instead of the live search's pieces. Both
+# arms run behind the rules + classifier router (4089ec), so emergency_contacts is called the same way in both.
+# The 3 items with no gold passage get the live search in both arms: they are answered and shown, but left out of
+# the decision.
+experiment: E4
+eval_set: data/eval/core_qa.jsonl
+variants:
+  search: e4-routing-search-qwen35     # the baseline: routing with its live search (configs/eval_models.yaml)
+  chapter: e4-routing-chapter-qwen35   # the same recipe with routed_search: chapter
+pieces_sha256: eaf46e6179e3f9d312505174bc05e120e4b033dbc567ab7fe015542270acfe4a   # chunks_400, as eval_e4.yaml pins it
+gpu: NVIDIA GeForce RTX 3090           # both arms on the same GPU type (row 140); another GPU is named in the report
+decision:
+  metric: must_include_coverage        # per item: the share of its must-include actions the system's answer has
+  items: gold_evidence                 # the items whose answer key names a gold passage (114 of core_qa's 117)
+  difference: chapter minus search, per item, on the items both arms answered
+  resamples: 1000                      # paired bootstrap 95% CI, as everywhere else (ota.eval.stats)
+  seed: 42
+  reading: >
+    CI entirely above 0: with the whole right chapter the model covers more of the required actions, so search
+    limits the answers. CI entirely below 0: the model covers more with the three pieces search finds than with
+    the whole chapter. CI across 0: no difference shown. Whatever the reading, the app keeps search: the chapter
+    is picked with the answer key, which a person's message doesn't come with.
+report:                                # shown with no rule attached
+  paired: [task_success, unsafe_rate]  # chapter minus search, same items and bootstrap as the decision
+  per_answer: [prompt_tokens, completion_tokens, latency_s, steps, retrieval_calls]
+phone:                                 # would each prompt fit the phone's context (models/Modelfile.*, row 121)?
+  tokenizer: Qwen/Qwen3.5-2B
+  num_ctx: 8192
+  max_new_tokens: 600
+  rule: >
+    An item fits when its last model turn's prompt (the conversation up to the final answer, rendered with
+    Qwen3.5-2B's chat template and tool table, thinking off) plus the 600 new tokens allowed is at most 8,192
+    tokens. Counted for both arms from conversations.jsonl.

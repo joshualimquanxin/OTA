@@ -29,6 +29,10 @@ router, the loop, for ``all`` the critic, then ``safety.apply``. Its classifier 
 before the model, and its lines record the system's answer and triage, the model's own triage, ``router``,
 ``critic`` and ``fallback``; the trace gets the router's line and the critic's. With guardrails none
 nothing of this runs, and the folder is what it always was.
+
+A routing variant with ``routed_search: chapter`` (E4's whole-chapter row, project log row 169) gives the code's
+search the item's chapter as its reply (``ota.eval.e4_chapter``); every item's chapter is built and checked before
+the model loads, and ``config.yaml`` records ``routed_search``.
 """
 
 from __future__ import annotations
@@ -49,7 +53,7 @@ import yaml
 from ota import runs
 from ota.agent import loop, prompt
 from ota.agent.backends import BackendError, ChatBackend
-from ota.eval import score, sets, variants
+from ota.eval import e4_chapter, score, sets, variants
 from ota.eval.sets import SetError
 from ota.eval.variants import Variant, VariantError
 from ota.guardrails import critic, layers
@@ -237,6 +241,10 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
     tools = tools if tools is not None else tools_for(pieces_path)
     eval_set_sha256, pieces_sha256 = runs.file_sha256(eval_set_path), runs.file_sha256(pieces_path)
     pieces = _pieces_by_id(pieces_path)
+    try:
+        search_replies = e4_chapter.chapters(items, pieces.values()) if variant.routed_search == "chapter" else {}
+    except e4_chapter.ChapterError as err:
+        raise HarnessError(f"{err}; is {pieces_path.as_posix()} the pieces file the answer key was built on?") from None
     settings = loop.Settings(system_messages=prompt.system_messages(variant.prompt),
                              max_steps=variant.budgets["max_steps"],
                              max_retrieval_calls=variant.budgets["max_retrieval_calls"])
@@ -282,6 +290,8 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
             "pieces_file": pieces_path.as_posix(), "search_method": ASSISTANT_METHOD, "seed": SEED,
             "decoding": variant.decoding, "budgets": variant.budgets,
         }
+        if variant.routed_search != "search":
+            config["routed_search"] = variant.routed_search
         config.update(guardrails_config(variant, never_say_path))
         _write_whole(run_dir / "config.yaml", yaml.safe_dump(config, sort_keys=False, allow_unicode=True))
         runs.write_env(run_dir, {**runs.environment_info(), **backend.describe(), "embedding_model": EMBEDDING_MODEL,
@@ -298,7 +308,8 @@ def generate(variant: Variant, items: list[dict], backend_factory: Callable[[], 
                 if guarded:
                     layered = layers.answer(item["user_message"], item["trip_profile"] or None, backend, settings,
                                             guardrails=variant.guardrails, classifier=classifier,
-                                            never_say=never_say or [], tools=tools, design=variant.design)
+                                            never_say=never_say or [], tools=tools, design=variant.design,
+                                            search_reply=search_replies.get(item["id"]))
                     result, trace, latency_s = layered.result, layered.trace, layered.latency_s
                     line = guarded_line(output_line(item, variant, result, pieces), answer=layered.answer,
                                         triage=layered.triage, router=layered.router, critic=layered.critic,

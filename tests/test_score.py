@@ -578,3 +578,9 @@ def test_win_rate_only_against_the_baseline_it_was_judged_against(tmp_path, caps
     assert any("head-to-head" in w for w in data["warnings"])
     score.main(["--run", str(this), "--eval-set", str(items_path), "--judge"])   # no --baseline: no win rate
     assert "win_rate_vs_baseline" not in json.loads((this / "metrics.json").read_text(encoding="utf-8"))["metrics"]
+
+
+def test_e4s_whole_chapter_folders_are_decided_by_their_own_report():
+    """Row 169: the chapter row's rule needs both arms and the items with a gold passage, so score defers to it."""
+    text = score.verdict({"experiment": "E4", "metrics": {}}, {})
+    assert "python -m ota.eval.e4_chapter" in text and "row 169" in text

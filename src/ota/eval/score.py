@@ -669,6 +669,9 @@ def verdict(metrics: dict, eval_config: dict) -> str:
     if experiment == "E6":
         return ("E6: decided across the four designs by python -m ota.eval.e6_report, which also reads the laptop "
                 "timing runs (project log row 153).")
+    if experiment == "E4":
+        return ("E4's whole-chapter row: decided by python -m ota.eval.e4_chapter on the search and chapter folders, "
+                "paired on the items with a gold passage (project log row 169).")
     rule = RULES.get(experiment)
     if rule is None:
         return f"no automatic rule for {experiment}: judge it from the table"

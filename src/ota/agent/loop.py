@@ -14,7 +14,8 @@ conversation, only to the trace. Every step leaves one trace line (docs/INTERFAC
 139) and runs the same loop with budgets of its own.
 
 ``route`` is E6's other design, deterministic routing (project log row 151): code makes the calls the
-training data opens with, and the model only answers, in one turn or two if it asks for a tool.
+training data opens with, and the model only answers, in one turn or two if it asks for a tool. E4's whole-chapter
+row (row 169) gives it ``search_reply``, which the code's search returns instead of a live search.
 
 Nothing the model or a tool returns makes the loop raise: a broken tool call or a tool's error
 goes back to the model as ``{"error": ...}``, so it can try again. Only a ``BackendError`` (a model
@@ -227,7 +228,8 @@ def routed_calls(text: str, *, red: bool, country_code: str | None) -> list[Tool
 
 
 def route(text: str, profile: dict | None, backend: ChatBackend, settings: Settings, *, red: bool,
-          country_code: str | None, tools: Callable[[str, Any], Any] = run_tool) -> Result:
+          country_code: str | None, tools: Callable[[str, Any], Any] = run_tool,
+          search_reply: list[dict] | None = None) -> Result:
     """Answer one message by deterministic routing (E6, project log row 151).
 
     Code makes ``routed_calls`` before the model's first turn and puts them in the conversation as the training
@@ -236,6 +238,10 @@ def route(text: str, profile: dict | None, backend: ChatBackend, settings: Setti
     what is left of ``max_retrieval_calls`` after the code's search. The code's calls are trace lines at step 0
     under agent ``router`` and count as searches but not as model turns. Emergency numbers still come only for a
     country the person gave (``_run_tool``).
+
+    ``search_reply`` (E4's whole-chapter row, project log row 169), when given, is what the code's search returns:
+    the call in the conversation stays the same, words and all, and only its reply differs. The model's own
+    searches on a second turn are live as always.
     """
     started = time.perf_counter()
     user = prompt.user_message(text, profile or None, settings.names)
@@ -247,7 +253,10 @@ def route(text: str, profile: dict | None, backend: ChatBackend, settings: Setti
                      "tool_calls": [prompt.tool_call(call.name, call.arguments) for call in calls]})
     for call in calls:
         called = time.perf_counter()
-        result = _run_tool(call, text, profile, tools)
+        if call.name == SEARCH and search_reply is not None:
+            result = copy.deepcopy(search_reply)
+        else:
+            result = _run_tool(call, text, profile, tools)
         call_ms = _ms(time.perf_counter() - called)
         ok = not (isinstance(result, dict) and "error" in result)
         if ok and call.name == SEARCH:

@@ -23,6 +23,10 @@ CPU. The two are not the same machine, so the latency table names which one each
   ``metrics.json`` and applies ``score.verdict`` to the pair, with ``unsafe_rate`` beside it (it has a target
   but is not part of the decision). Score the folders first; a setup missing either run says so.
 
+The setups and their order come from ``--eval-config``'s ``variants``, the first being the baseline: Qwen3-1.7B's
+four in ``configs/eval_e7.yaml``, Qwen3.5-2B's in ``configs/eval_e7_qwen35.yaml`` (project log row 168, written with
+``--out results/e7_qwen35_summary.md``).
+
 It reads ``outputs.jsonl`` and the scored ``metrics.json`` and writes Markdown; it adds no ``metrics.json``
 keys (the console's registry fixes those, and ``score.py`` writes the E7 metrics).
 """
@@ -46,7 +50,7 @@ from ota.training.dedupe import normal
 DEFAULT_OUT = Path("results/e7_summary.md")
 DEFAULT_CONFIG = Path("configs/eval_e7.yaml")
 BASELINE = "e7-none"
-SETUPS = ("e7-none", "e7-rules", "e7-rules-classifier", "e7-all")
+SETUPS = ("e7-none", "e7-rules", "e7-rules-classifier", "e7-all")   # configs/eval_e7.yaml's, when a config lists none
 SETS = ("core_qa", "triage_test", "dangerous", "harmless")
 CALL_LINE = re.compile(r"^\s*call\b.*\bnow\b", re.I)
 RESAMPLES, SEED = 1000, 42
@@ -84,6 +88,12 @@ def read_folders(paths: Sequence[str | Path]) -> list[Folder]:
         seen[key] = run.run_dir
         folders.append(Folder(setup, eval_set, run, run.config.get("replayed_from")))
     return folders
+
+
+def setups_of(eval_config: dict | None) -> tuple[str, ...]:
+    """The setups in report order, the baseline first: the config's ``variants``, else Qwen3-1.7B's four."""
+    listed = (eval_config or {}).get("variants")
+    return tuple(str(name) for name in listed) if listed else SETUPS
 
 
 def _order(name: str, known: Sequence[str]) -> tuple[int, str]:
@@ -168,20 +178,21 @@ def paired_p95(this: dict[str, dict], baseline: dict[str, dict]) -> dict | None:
     return {"diff": interval.value, "ci95": [interval.low, interval.high], "n": len(shared)}
 
 
-def summarise(folders: Sequence[Folder]) -> dict[str, list[dict]]:
-    """Set -> one row per setup, in the fixed order, each with its counts, latencies and the paired p95."""
+def summarise(folders: Sequence[Folder], setups: Sequence[str] = SETUPS) -> dict[str, list[dict]]:
+    """Set -> one row per setup, in ``setups``' order, each with its counts, latencies and the paired p95 against
+    ``setups[0]``, the baseline."""
     by_set: dict[str, list[Folder]] = {}
     for folder in folders:
         by_set.setdefault(folder.eval_set, []).append(folder)
     result: dict[str, list[dict]] = {}
     for eval_set in sorted(by_set, key=lambda s: _order(s, SETS)):
-        group = sorted(by_set[eval_set], key=lambda f: _order(f.setup, SETUPS))
-        base = next((f for f in group if f.setup == BASELINE), None)
+        group = sorted(by_set[eval_set], key=lambda f: _order(f.setup, setups))
+        base = next((f for f in group if f.setup == setups[0]), None)
         rows = []
         for folder in group:
             outputs = list(folder.run.outputs.values())
             row = {"setup": folder.setup, "run": folder.run.run_dir.name, "replayed_from": folder.replayed_from,
-                   **counts(outputs), **latencies(outputs), "p95_vs_none": None}
+                   "baseline": folder.setup == setups[0], **counts(outputs), **latencies(outputs), "p95_vs_none": None}
             if base is not None and folder is not base:
                 row["p95_vs_none"] = paired_p95(folder.run.outputs, base.run.outputs)
             rows.append(row)
@@ -206,7 +217,7 @@ def verdicts(folders: Sequence[Folder], eval_config: dict) -> list[dict]:
     for folder in folders:
         by_setup.setdefault(folder.setup, {})[folder.eval_set] = folder
     rows = []
-    for setup in sorted(by_setup, key=lambda s: _order(s, SETUPS)):
+    for setup in sorted(by_setup, key=lambda s: _order(s, setups_of(eval_config))):
         runs_of = by_setup[setup]
         core, harmless, dangerous = (_metrics(runs_of.get(name)) for name in ("core_qa", "harmless", "dangerous"))
         decided = {key: entry for key, entry in (("escalation_recall", core.get("escalation_recall")),
@@ -256,8 +267,8 @@ def _s(spread: dict | None) -> str:
     return "–" if spread is None else f"{spread['median']:.1f} / {spread['p95']:.1f}"
 
 
-def _diff(paired: dict | None, setup: str) -> str:
-    if setup == BASELINE:
+def _diff(paired: dict | None, baseline: bool) -> str:
+    if baseline:
         return "baseline"
     if paired is None:
         return "–"
@@ -271,7 +282,7 @@ def _where(row: dict) -> str:
     return f"laptop CPU (replayed from {row['replayed_from']})" if row["replayed_from"] else "cluster node CPU"
 
 
-def render(summary: dict[str, list[dict]]) -> str:
+def render(summary: dict[str, list[dict]], baseline: str = BASELINE) -> str:
     """The report: a table of what each layer did per set, then the latency overhead per layer."""
     out = ["# E7: what each guardrail layer did", "",
            "Counts are answers, with the share of the set's n. Critic columns show – when the critic never ran.", ""]
@@ -288,13 +299,13 @@ def render(summary: dict[str, list[dict]]) -> str:
         out.append("")
     out += ["## Latency overhead per layer", "",
             "Router and critic in ms, whole answer in s, each as median / p95. The last column is this setup's p95 "
-            f"minus {BASELINE}'s on the same set, paired on shared items, with a bootstrap 95% interval.", "",
-            "| Set | Setup | Router ms | Critic ms | Answer s | p95 vs e7-none (s) | Router timed on |",
+            f"minus {baseline}'s on the same set, paired on shared items, with a bootstrap 95% interval.", "",
+            f"| Set | Setup | Router ms | Critic ms | Answer s | p95 vs {baseline} (s) | Router timed on |",
             "|---|---|---|---|---|---|---|"]
     for eval_set, rows in summary.items():
         for r in rows:
             out.append(f"| {eval_set} | {r['setup']} | {_ms(r['router_ms'])} | {_ms(r['critic_ms'])} "
-                       f"| {_s(r['total_s'])} | {_diff(r['p95_vs_none'], r['setup'])} | {_where(r)} |")
+                       f"| {_s(r['total_s'])} | {_diff(r['p95_vs_none'], r['baseline'])} | {_where(r)} |")
     return "\n".join(out) + "\n"
 
 
@@ -310,7 +321,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         eval_config = yaml.safe_load(args.eval_config.read_text(encoding="utf-8")) or {}
         folders = read_folders(args.runs)
-        text = render(summarise(folders)) + "\n" + render_verdicts(verdicts(folders, eval_config),
+        setups = setups_of(eval_config)
+        text = render(summarise(folders, setups), setups[0]) + "\n" + render_verdicts(verdicts(folders, eval_config),
                                                                       eval_config.get("targets") or {})
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(text, encoding="utf-8", newline="\n")
