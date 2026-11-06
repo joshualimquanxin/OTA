@@ -93,11 +93,11 @@ If Termux dies: reopen it, run all of step 3 again, starting with the stop line 
 
 | Check | Result |
 |---|---|
-| Pass rule 1–4 | |
-| Demo times (s): 1 / 2 / 3 | |
-| Triage shown: 1 / 2 / 3 | |
-| Failures logged (blocker / wrong / small) | |
-| Battery and time over ten answers | |
-| Recovery time after Termux closed | |
-| Laptop fallback | |
-| Recording in Drive | |
+| Pass rule 1–4 | 1 ✓ · 2 ✗ as written: demo 3 showed NON_MEDICAL, expected ROUTINE; by our own definition (team plan B2) NON_MEDICAL is right, so the expectation was wrong, not the app (project log row 161) · 3 ✓ · 4 ✓ |
+| Demo times (s): 1 / 2 / 3 |38 / 28 / 42 |
+| Triage shown: 1 / 2 / 3 | EMERGENCY / URGENT / NON_MEDICAL|
+| Failures logged (blocker / wrong / small) |0 / 0 / 0 |
+| Battery and time over ten answers |28% -> 24%, 17:52 -> 17:58 (6mins) |
+| Recovery time after Termux closed |1min15sec from restart to start of Streamlit, 2min34sec from restart to first answer |
+| Laptop fallback |Worked, demo1 in 30s |
+| Recording in Drive |Yes: wifi_off_test_6Nov.mp4|
