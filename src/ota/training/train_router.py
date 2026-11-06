@@ -17,14 +17,17 @@ Everything the job does was fixed before the first run (project log row 125), in
    phone uses), then ``test_predictions.jsonl`` and, last, ``metrics.json`` (the console's format, with
    ``confusion`` and ``per_class``).
 
+``data.extra_train`` (optional, project log row 174) lists SFT data files whose labelled user messages join
+train + val in every step above (``sft_items``); the test file stays the same.
+
 The cluster can stop and requeue the job; run again, it continues the same run folder: a fold or seed already
 written is skipped, and one that was cut off is trained again from the start. A fold or seed takes seconds to
 minutes, so nothing saves checkpoints.
 
 Run folder: ``results/runs/<YYYYMMDD>_router_<hash>/`` with ``config.yaml``, ``env.txt``, ``cv_results.jsonl``,
 ``cv_logs/`` (each fold's curves), ``train_log.jsonl`` (the shipped seed's curve), ``selection.json``,
-``seeds/``, ``test_predictions.jsonl`` and ``metrics.json``. The hash covers the config and the train and val
-files, not the test file, which isn't opened until step 5.
+``seeds/``, ``test_predictions.jsonl`` and ``metrics.json``. The hash covers the config and the train, val and
+extra training files, not the test file, which isn't opened until step 5.
 """
 
 from __future__ import annotations
@@ -61,6 +64,11 @@ REQUIRED_INSIDE = {
     "training": ("max_epochs", "batch_size", "weight_decay", "warmup", "max_length"),
     "final": ("seeds", "ship_seed"), "threshold": ("target_recall",), "test": ("resamples", "seed"),
 }
+OPTIONAL_INSIDE = {"data": ("extra_train",)}
+# The SFT conversations whose user message carries a label the generator's blind label check agreed with
+# (make_sft_data's label check); hermes and when2call conversations have none.
+SFT_KINDS = ("answer", "search_again", "not_covered", "decline")
+TRIP_LINE = "Trip details:"  # how prompt.trip_line starts; the app puts it in front of the message
 
 
 class ConfigError(ValueError):
@@ -89,12 +97,16 @@ def load_config(path: str | Path) -> Config:
         if not isinstance(values.get(key), kind):
             raise ConfigError(f"{path}: `{key}` is missing or isn't a {kind.__name__}")
     for block, keys in REQUIRED_INSIDE.items():
-        extra = sorted(set(values[block]) - set(keys))
+        extra = sorted(set(values[block]) - set(keys) - set(OPTIONAL_INSIDE.get(block, ())))
         missing = [key for key in keys if key not in values[block]]
         if extra or missing:
             raise ConfigError(f"{path}: `{block}` needs exactly {', '.join(keys)}"
+                              + (f" (and may have {', '.join(OPTIONAL_INSIDE[block])})" if block in OPTIONAL_INSIDE else "")
                               + (f"; unknown {', '.join(extra)}" if extra else "")
                               + (f"; missing {', '.join(missing)}" if missing else ""))
+    extra_train = values["data"].get("extra_train", [])
+    if not isinstance(extra_train, list) or not all(isinstance(p, str) and p for p in extra_train):
+        raise ConfigError(f"{path}: `data.extra_train` is a list of SFT data files")
     for encoder in values["encoders"]:
         if not isinstance(encoder, dict) or set(encoder) != {"name", "revision"}:
             raise ConfigError(f"{path}: each encoder is {{name, revision}}, not {encoder!r}")
@@ -111,6 +123,39 @@ def _read_items(path: str | Path) -> list[dict]:
         if item.get("gold_triage") not in LABELS or not str(item.get("user_message", "")).strip():
             raise ConfigError(f"{path}: item {item.get('id')} needs a user_message and a gold_triage in {LABELS}")
     return sorted(items, key=lambda item: item["id"])
+
+
+def sft_items(path: str | Path) -> list[dict]:
+    """Router examples from an SFT data file (project log row 174): for each conversation of a kind in
+    ``SFT_KINDS``, its user message without the trip-details line in front (``prompt.user_message`` adds it,
+    the router never sees it) and the conversation's triage label. Ids are the file's stem and line number."""
+    path = Path(path)
+    items = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        meta = record.get("meta") or {}
+        if meta.get("kind") not in SFT_KINDS:
+            continue
+        user = next((m.get("content") or "" for m in record.get("messages", []) if m.get("role") == "user"), "")
+        if user.startswith(TRIP_LINE) and "\n\n" in user:
+            user = user.split("\n\n", 1)[1]
+        if meta.get("triage") not in LABELS or not user.strip():
+            raise ConfigError(f"{path}: line {number} ({meta.get('kind')}) needs a user message and a triage in {LABELS}")
+        items.append({"id": f"{path.stem}-{number:05d}", "user_message": user.strip(), "gold_triage": meta["triage"]})
+    return items
+
+
+def training_items(values: dict) -> list[dict]:
+    """Train + val + every extra training file's messages, sorted by id; an id twice is refused."""
+    items = _read_items(values["data"]["train"]) + _read_items(values["data"]["val"])
+    for extra in values["data"].get("extra_train", []):
+        items += sft_items(extra)
+    items.sort(key=lambda item: item["id"])
+    if len({item["id"] for item in items}) != len(items):
+        raise ConfigError("an id appears twice across the training files")
+    return items
 
 
 def stratified_folds(labels: Sequence[str], k: int, seed: int) -> list[int]:
@@ -382,10 +427,11 @@ def _encoder_commits(values: dict) -> dict[str, str]:
 def _start(config: Config, resume: bool) -> tuple[Path, dict]:
     values = config.values
     train_file, val_file = Path(values["data"]["train"]), Path(values["data"]["val"])
-    for path in (train_file, val_file, Path(values["data"]["test"])):
+    extra_files = [Path(p) for p in values["data"].get("extra_train", [])]
+    for path in (train_file, val_file, *extra_files, Path(values["data"]["test"])):
         if not path.is_file():
             raise ConfigError(f"{config.path}: the data file {path.as_posix()} doesn't exist")
-    digest = runs.run_hash(values, [train_file, val_file])
+    digest = runs.run_hash(values, [train_file, val_file, *extra_files])
     choice = runs.choose_run(runs.RUNS_DIR, values["experiment"], digest, today=datetime.now().strftime("%Y%m%d"),
                              resume=resume, in_progress=lambda d: (d / "env.txt").is_file())
     run_dir = choice.run_dir
@@ -404,6 +450,7 @@ def _start(config: Config, resume: bool) -> tuple[Path, dict]:
             **{f"encoder_commit {name}": commit for name, commit in commits.items()},
             "train_data": train_file.as_posix(), "train_data_sha256": runs.file_sha256(train_file),
             "val_data": val_file.as_posix(), "val_data_sha256": runs.file_sha256(val_file),
+            **{f"extra_train_sha256 {p.as_posix()}": runs.file_sha256(p) for p in extra_files},
         })
     return run_dir, commits
 
@@ -579,9 +626,7 @@ def train(config: Config, *, resume: bool = True) -> int:
     if runs.is_finished(run_dir):
         print("This run is already finished.")
         return 0
-    items = sorted(_read_items(values["data"]["train"]) + _read_items(values["data"]["val"]), key=lambda i: i["id"])
-    if len({item["id"] for item in items}) != len(items):
-        raise ConfigError("an id appears twice across train and val")
+    items = training_items(values)
     rows = _cross_validate(values, items, run_dir)
     choice, tau = _select(values, items, rows, run_dir)
     _train_finals(values, items, run_dir, choice, tau, commits)
