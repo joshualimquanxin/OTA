@@ -368,7 +368,7 @@ def test_when_the_model_cant_answer_the_number_stays(monkeypatch):
     app = _app()
     app.chat_input[0].set_value("Snake bite on my ankle in Malaysia").run()
     assert not app.exception
-    shown = "\n".join(element.value for element in app.markdown)
+    shown = "\n".join(element.value for element in (*app.markdown, *app.error, *app.warning))  # the label line is in a box
     assert "Call 999 (police, ambulance and fire) now." in shown
     assert "couldn't answer this time (Ollama isn't running on this machine)" in shown
     assert "button below" in shown
