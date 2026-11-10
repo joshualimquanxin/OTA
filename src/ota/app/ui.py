@@ -92,6 +92,7 @@ def trip_profile() -> dict:
                     if fvals.get("lon") is not None:
                         st.session_state["lon"] = fvals["lon"]
                     st.caption(f"📍 GPS fix applied: lat {plat:.4f}, lon {plon:.4f}")
+                    st.toast("📍 Location locked — trip details filled automatically!", icon="✅")
                 except (ValueError, TypeError):
                     pass
         # Fallback: query-param path kept for the automated tests (test_gps.py).

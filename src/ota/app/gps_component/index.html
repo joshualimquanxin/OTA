@@ -17,10 +17,20 @@
     cursor: pointer;
     color: #31333F;
     text-align: center;
+    transition: background 0.4s ease, color 0.4s ease, border-color 0.4s ease, transform 0.15s ease;
   }
   #btn:hover:not(:disabled) { background: #e0e3ea; }
   #btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  #btn.locked {
+    background: #d4edda;
+    border-color: #28a745;
+    color: #155724;
+    font-weight: 700;
+    cursor: default;
+  }
   #msg { font-size: 0.8rem; color: #555; margin-top: 6px; min-height: 18px; }
+  #msg.success { color: #155724; font-weight: 600; }
+  #msg.error   { color: #842029; }
 </style>
 </head>
 <body>
@@ -60,29 +70,39 @@
     var msg = document.getElementById("msg");
 
     if (!navigator.geolocation) {
+      msg.className = "error";
       msg.innerText = "Location not supported by this browser. Choose a place below.";
       updateHeight();
       return;
     }
 
     btn.disabled = true;
-    msg.innerText = "Finding position (up to 15 s)…";
+    msg.className = "";
+    msg.innerText = "📡 Finding position (up to 15 s)…";
     updateHeight();
 
     navigator.geolocation.getCurrentPosition(
       function(pos) {
-        btn.disabled = false;
         var lat = pos.coords.latitude;
         var lon = pos.coords.longitude;
-        msg.innerText = "Fix acquired (" + lat.toFixed(4) + ", " + lon.toFixed(4) + "). Filling form…";
+
+        // Instant visual feedback — button goes green before Python reruns.
+        btn.disabled = false;
+        btn.onclick = null;              // prevent double-tap
+        btn.classList.add("locked");
+        btn.innerText = "✅ Location locked!";
+        msg.className = "success";
+        msg.innerText = lat.toFixed(4) + "°, " + lon.toFixed(4) + "° — filling form…";
         updateHeight();
-        // Send the coordinates to Python — this triggers a Streamlit rerun
-        // and the component() call in trip_profile() returns {lat, lon}.
+
+        // Send coords to Python — triggers a Streamlit rerun;
+        // the component() call in trip_profile() returns {lat, lon}.
         send("streamlit:setComponentValue", { value: { lat: lat, lon: lon } });
       },
       function(err) {
         btn.disabled = false;
-        msg.innerText = "Location permission refused or no fix in 15 s. Choose a place below.";
+        msg.className = "error";
+        msg.innerText = "⚠️ Location permission refused or no fix in 15 s. Choose a place below.";
         updateHeight();
       },
       { timeout: 15000, enableHighAccuracy: true }
