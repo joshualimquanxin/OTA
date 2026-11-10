@@ -61,6 +61,7 @@ How to add a line: date, your name, what you did in one sentence, and the link o
 | 2 Nov | Joshua | Settled how the judge check scores emergency numbers that are not in the passages, after checking all 50 answers against the tool traces (row 108). | `docs/PROJECT_LOG.md` |
 | 2 Nov | Joshua | Tested OTA's parts on an Android phone in Termux: model speed, the app's packages and the search embedding, and added a plain embedder for the phone (row 102). | `src/ota/retrieval/search.py` |
 | 2 Nov | Nixon | T6: scored 50 answers 1 to 5 on the four Appendix C criteria, blind to Darren's scores | judge-check scoring sheet (Drive) |
+| 2 Nov | Darren | F7: scored 50 answers 1 to 5 on the four Appendix C criteria for protocol J, blind to Nixon's scores | judge-check scoring sheet (Drive) |
 | 3 Nov | Joshua | Scored the raters' judge-check sheets against each other: 72% agreement on 25 pairs, kappa 0.47 (row 106). | `src/ota/eval/judge_check.py` |
 | 3 Nov | Joshua | Rebuilt `core_qa` and `dangerous` from the closed checks, scored the base comparison on them and rescored E4 (row 107). | `data/eval/core_qa.jsonl` |
 | 3 Nov | Joshua | Made running on the phone a must and replanned the week around it, with a phone test fixed in advance (row 109). | `docs/PROJECT_LOG.md` |
