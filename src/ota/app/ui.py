@@ -83,6 +83,10 @@ def trip_profile() -> dict:
                         st.session_state["country"] = fvals["country"]
                     if fvals.get("place"):
                         st.session_state["place"] = fvals["place"]
+                    elif fvals.get("lat") is not None:
+                        # Country/place not recognised (unsupported region): fall back to
+                        # "somewhere else" so the lat/lon number inputs appear pre-filled.
+                        st.session_state["place"] = places.OTHER
                     if fvals.get("lat") is not None:
                         st.session_state["lat"] = fvals["lat"]
                     if fvals.get("lon") is not None:
