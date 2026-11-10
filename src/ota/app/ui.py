@@ -30,7 +30,12 @@ from ota.tools.emergency import CONTACTS, emergency_contacts
 # Phone width; a big red Emergency button; code blocks (the casualty report) wrap instead of scrolling
 # sideways, and their copy button shows all the time (a phone has no hover) in a row of its own above the text.
 CSS = """<style>
-.block-container {max-width: 430px; padding-top: 1.5rem;}
+.block-container {max-width: 430px; padding-top: 1rem;}
+h1 {font-size: 2rem !important; padding: 0 0 0.25rem 0 !important;}
+[data-testid="stChatMessage"] ol {padding-left: 1.3rem;}
+[data-testid="stChatMessage"] li {margin: 0.45rem 0; line-height: 1.5;}
+[data-testid="stChatMessage"] ol li::marker {font-weight: 700; color: #c62828;}
+[data-testid="stDialog"] h3 {font-size: 1.7rem; line-height: 1.25;}
 button[data-testid="stBaseButton-primary"] {background-color: #c62828; border-color: #c62828; min-height: 3.5rem;}
 button[data-testid="stBaseButton-primary"]:hover {background-color: #b71c1c; border-color: #b71c1c;}
 button[data-testid="stBaseButton-primary"] p {font-size: 1.4rem; font-weight: 700;}
@@ -170,6 +175,26 @@ def instant(router: safety.Route, code: str | None) -> None:
     emergency_panel(code, router.label, router.carried, tuple(st.session_state.get("cards", [])))
 
 
+BOXES = {"🔴": st.error, "🟠": st.warning, "🟢": st.success, "🔵": st.info}  # one coloured box per label (render.BADGES)
+
+
+def show(markdown: str) -> None:
+    """An answer, or what stays when there is none, as it is kept in the chat (the Markdown is unchanged).
+    Its first line, the label and the evacuation reason, goes in a box coloured by the label, the steps and warnings
+    follow as text, and the sources, which come last, in small type. A text without a label is shown as it is."""
+    first, _, rest = markdown.partition("\n")
+    box = next((draw for badge, draw in BOXES.items() if first.startswith(f"**{badge}")), None)
+    if box is None:
+        st.markdown(markdown)
+        return
+    box(first)
+    body, marker, sources_text = rest.partition("\n**Sources**")
+    if body.strip():
+        st.markdown(body)
+    if marker:
+        st.caption("**Sources**" + sources_text)
+
+
 def answer_message(helper, text: str, profile: dict) -> tuple[str, list[str] | None]:
     """Show the assistant's reply as it comes, and return the Markdown kept in the chat history with the cards
     its button opens: None for an answer that isn't serious, which gets no button."""
@@ -228,7 +253,7 @@ def main() -> None:
     code = profile.get("country")
     for index, message in enumerate(st.session_state.messages):
         with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+            show(message["content"]) if message["role"] == "assistant" else st.markdown(message["content"])
             cards_button(index, message.get("cards"), code)
 
     text = st.chat_input("What's happening?")
@@ -245,9 +270,13 @@ def main() -> None:
                 cards = chat_cards() if router.red else None
             else:
                 shown, cards = answer_message(helper, text, profile)
-            st.markdown(shown)
+            show(shown)
             cards_button(len(st.session_state.messages), cards, code)
         st.session_state.messages.append({"role": "assistant", "content": shown, "cards": cards})
+
+    if not st.session_state.messages:
+        st.caption("Describe what is happening: who is hurt, what happened, and where you are. "
+                   "For example: “Snake bit my ankle, Malaysia, 2 hours from the trailhead.”")
 
     if st.session_state.messages:
         serious = st.session_state.get("serious")
