@@ -582,3 +582,25 @@ def test_engine_is_the_loop_unless_langgraph_is_asked_for(monkeypatch):
     monkeypatch.setenv("OTA_ENGINE", "nope")
     with pytest.raises(ValueError):
         assistant.engine()
+
+
+# --------------------------------------------------------------------- GPS button (Darren, F9)
+def test_gps_coordinates_appear_in_emergency_panel():
+    app = _app()
+    app.session_state["lat"] = 27.8000
+    app.session_state["lon"] = 86.7100
+    app.button[0].click().run()
+    assert any("GPS position for rescuers" in c.value and "27.8000, 86.7100" in c.value for c in app.caption)
+
+
+def test_gps_fix_from_query_params_updates_form():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(REPO / "src" / "ota" / "app" / "ui.py"), default_timeout=30)
+    app.query_params["gps_lat"] = "27.8100"
+    app.query_params["gps_lon"] = "86.7000"
+    app.run()
+    assert not app.exception
+    assert app.session_state.get("country") == "NP"
+    assert app.session_state.get("place") == "Namche Bazaar"
+

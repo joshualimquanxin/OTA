@@ -19,9 +19,10 @@ import os
 from datetime import datetime
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from ota.app import assistant as assistant_module
-from ota.app import card_finder, places, render, sources
+from ota.app import card_finder, gps, places, render, sources
 from ota.app.trip import from_form, typed_time, with_clock
 from ota.guardrails import safety
 from ota.guardrails.cards import CARDS as _REAL_CARDS
@@ -56,6 +57,72 @@ def trip_profile() -> dict:
     gives the region and its coordinates; "somewhere else" lets the person type them."""
     values = {}
     with st.expander("Trip details", expanded=False):
+        # Read browser position via HTML5 Geolocation component (F9, GPS button).
+        # streamlit.components.v1.html() renders in an iframe with allow-top-navigation,
+        # so window.parent.location.href navigation works (unlike st.html() which is sandboxed).
+        components.html("""
+            <div style="margin-bottom: 0.5rem;">
+                <button id="ota-gps-btn" onclick="getLocation()" style="
+                    width: 100%;
+                    padding: 0.45rem 0.75rem;
+                    background-color: #f0f2f6;
+                    border: 1px solid #d0d4dc;
+                    border-radius: 0.5rem;
+                    font-size: 0.85rem;
+                    font-weight: 500;
+                    cursor: pointer;
+                    color: #31333F;
+                ">📍 Use my location</button>
+                <div id="ota-gps-msg" style="font-size: 0.75rem; color: #666; margin-top: 0.25rem;"></div>
+            </div>
+            <script>
+            function getLocation() {
+                const btn = document.getElementById('ota-gps-btn');
+                const msg = document.getElementById('ota-gps-msg');
+                if (!navigator.geolocation) {
+                    msg.innerText = "Location not supported by this browser. Choose a place below.";
+                    return;
+                }
+                btn.disabled = true;
+                msg.innerText = "Finding position (up to 15s)...";
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                        btn.disabled = false;
+                        msg.innerText = "Fix acquired (" + pos.coords.latitude.toFixed(4) + ", " + pos.coords.longitude.toFixed(4) + "). Applying...";
+                        const url = new URL(window.parent.location.href);
+                        url.searchParams.set("gps_lat", pos.coords.latitude.toFixed(4));
+                        url.searchParams.set("gps_lon", pos.coords.longitude.toFixed(4));
+                        window.parent.location.href = url.toString();
+                    },
+                    (err) => {
+                        btn.disabled = false;
+                        msg.innerText = "Location permission refused or no fix in 15 seconds. Choose a place below.";
+                    },
+                    {timeout: 15000, enableHighAccuracy: true}
+                );
+            }
+            </script>
+        """, height=70)
+        # If query parameters carry a GPS fix from the button, update session state
+        query_lat = st.query_params.get("gps_lat")
+        query_lon = st.query_params.get("gps_lon")
+        if query_lat and query_lon:
+            try:
+                plat, plon = float(query_lat), float(query_lon)
+                fvals = gps.form_values(plat, plon)
+                if fvals.get("country"):
+                    st.session_state["country"] = fvals["country"]
+                if fvals.get("place"):
+                    st.session_state["place"] = fvals["place"]
+                if fvals.get("lat") is not None:
+                    st.session_state["lat"] = fvals["lat"]
+                if fvals.get("lon") is not None:
+                    st.session_state["lon"] = fvals["lon"]
+                st.caption(f"📍 GPS fix applied: lat {plat:.4f}, lon {plon:.4f}")
+            except (ValueError, TypeError):
+                pass
+            st.query_params.clear()
+
         values["country"] = st.selectbox("Country", list(COUNTRIES), format_func=COUNTRIES.get, key="country",
                                          on_change=lambda: st.session_state.update(place=None))
         if not values["country"]:
@@ -106,6 +173,9 @@ def emergency_panel(code: str | None, label: str | None = None, carried: bool = 
         if carried:
             st.caption(CARRIED_NOTE)
     st.error(render.numbers_markdown(contacts))
+    lat, lon = st.session_state.get("lat"), st.session_state.get("lon")
+    if lat is not None and lon is not None:
+        st.caption(f"📍 GPS position for rescuers: **{lat:.4f}, {lon:.4f}**")
     st.caption("Tap a card to open it")
     first = [card for card in CARDS if card["title"] in open_titles]
     for card in first + [card for card in CARDS if card not in first]:
