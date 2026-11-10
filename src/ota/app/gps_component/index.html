@@ -34,7 +34,12 @@
    */
 
   function send(type, payload) {
-    window.parent.postMessage(Object.assign({ type: type, apiVersion: 1 }, payload), "*");
+    // isStreamlitMessage: true is required — Streamlit's frontend drops any
+    // postMessage that doesn't have this field (ComponentInstance.tsx check).
+    window.parent.postMessage(
+      Object.assign({ isStreamlitMessage: true, type: type, apiVersion: 1 }, payload),
+      "*"
+    );
   }
 
   function updateHeight() {
@@ -81,3 +86,4 @@
 </script>
 </body>
 </html>
+
