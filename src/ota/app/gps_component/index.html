@@ -5,21 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: "Source Sans Pro", sans-serif; padding: 4px 0; }
+  body { font-family: "Source Sans Pro", sans-serif; }
   #btn {
     width: 100%;
-    padding: 0.45rem 0.75rem;
+    padding: 0.6rem 1rem;
     background: #f0f2f6;
     border: 1px solid #d0d4dc;
     border-radius: 0.5rem;
-    font-size: 0.85rem;
+    font-size: 1rem;
     font-weight: 500;
     cursor: pointer;
     color: #31333F;
-    text-align: left;
+    text-align: center;
   }
+  #btn:hover:not(:disabled) { background: #e0e3ea; }
   #btn:disabled { opacity: 0.6; cursor: not-allowed; }
-  #msg { font-size: 0.75rem; color: #555; margin-top: 4px; min-height: 16px; }
+  #msg { font-size: 0.8rem; color: #555; margin-top: 6px; min-height: 18px; }
 </style>
 </head>
 <body>
@@ -43,12 +44,16 @@
   }
 
   function updateHeight() {
-    send("streamlit:setFrameHeight", { height: document.body.scrollHeight + 8 });
+    // 80px floor so the button is never clipped while the browser
+    // is still doing its first layout pass.
+    var h = Math.max(document.body.scrollHeight + 8, 80);
+    send("streamlit:setFrameHeight", { height: h });
   }
 
   // Tell Streamlit the component is ready; it will then render it.
   send("streamlit:componentReady", {});
-  updateHeight();
+  // Wait for full layout before measuring height.
+  window.addEventListener("load", updateHeight);
 
   function getLocation() {
     var btn = document.getElementById("btn");
@@ -86,4 +91,3 @@
 </script>
 </body>
 </html>
-
