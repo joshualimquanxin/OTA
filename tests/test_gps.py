@@ -11,10 +11,7 @@ import pytest
 
 from ota.app import gps, places
 
-TODO = pytest.mark.xfail(strict=True, raises=NotImplementedError, reason="F9: ota.app.gps not built yet")
 
-
-@TODO
 @pytest.mark.parametrize("lat,lon,code", [
     (27.7172, 85.3240, "NP"),    # Kathmandu
     (28.0026, 86.8528, "NP"),    # Everest Base Camp, Nepal side
@@ -31,20 +28,17 @@ def test_country_for_point(lat, lon, code):
     assert gps.country_for_point(lat, lon) == code
 
 
-@TODO
 @pytest.mark.parametrize("code,place", [(c, p) for c, named in places.PLACES.items() for p in named])
 def test_a_picker_place_is_found_from_its_own_coordinates(code, place):
     lat, lon = places.PLACES[code][place]
     assert gps.nearest_place(lat, lon) == (code, place)
 
 
-@TODO
 def test_no_picker_place_far_from_every_one():
     assert gps.nearest_place(27.0, 87.9) is None          # eastern Nepal, far from every picker place
     assert gps.nearest_place(0.0, 160.0) is None          # the Pacific
 
 
-@TODO
 def test_form_values_near_a_place_pick_it():
     lat, lon = places.PLACES["NP"]["Namche Bazaar"]
     values = gps.form_values(lat + 0.01, lon - 0.01)
@@ -52,14 +46,12 @@ def test_form_values_near_a_place_pick_it():
     assert values["lat"] == pytest.approx(lat + 0.01) and values["lon"] == pytest.approx(lon - 0.01)
 
 
-@TODO
 def test_form_values_elsewhere_keep_the_coordinates():
     values = gps.form_values(27.0, 87.9)
     assert values["country"] == "NP" and values["place"] == places.OTHER
     assert (values["lat"], values["lon"]) == (27.0, 87.9)
 
 
-@TODO
 def test_form_values_outside_our_countries_set_no_country():
     values = gps.form_values(1.3521, 103.8198)
     assert values["country"] is None and (values["lat"], values["lon"]) == (1.3521, 103.8198)
