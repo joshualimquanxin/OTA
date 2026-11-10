@@ -12,7 +12,7 @@ classifier, and the model, which Ollama is asked to load before the first messag
 Settings, each with an environment variable for the phone:
 ``OTA_ASSISTANT`` ``model`` (default) or ``demo`` (``demo.py``'s example answers, no model, for tests and a
 laptop without Ollama); ``OTA_VARIANT`` (default ``e1-sft-qwen35-2b-q8``); ``OTA_ROUTER`` (the shipped classifier,
-project log row 127).
+project log row 127); ``OTA_ENGINE`` ``loop`` (default) or ``langgraph`` (``ota.agent.graph``, same results).
 """
 
 from __future__ import annotations
@@ -55,6 +55,19 @@ def problem_with(result: loop.Result, max_steps: int) -> str | None:
     return "the model's answer wasn't in the answer format"
 
 
+def engine():
+    """The module whose ``answer`` runs the tool loop: ``ota.agent.loop`` (default), or ``ota.agent.graph`` (LangGraph)
+    when ``OTA_ENGINE=langgraph``. Both give the same results (tests/test_graph.py); the default stays the loop."""
+    name = os.environ.get("OTA_ENGINE", "loop")
+    if name == "langgraph":
+        from ota.agent import graph
+
+        return graph
+    if name != "loop":
+        raise ValueError(f"OTA_ENGINE must be loop or langgraph, not {name!r}")
+    return loop
+
+
 class Assistant:
     def __init__(self, backend: ChatBackend, settings: loop.Settings, tools: Callable[[str, Any], Any], *,
                  classifier: safety.Classifier | None, pieces_path: Path, label: str, guardrails: str = GUARDRAILS):
@@ -93,7 +106,7 @@ class Assistant:
                 on_step(name, arguments if isinstance(arguments, dict) else {})
                 return self.tools(name, arguments)
         try:
-            result = loop.answer(text, profile, self.backend, self.settings, tools=tools)
+            result = engine().answer(text, profile, self.backend, self.settings, tools=tools)
             answer, problem = result.answer, problem_with(result, self.settings.max_steps)
         except BackendError as error:
             answer, problem = None, str(error)

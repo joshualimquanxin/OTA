@@ -568,3 +568,17 @@ def test_a_new_problem_replaces_the_cards_and_a_vague_follow_up_keeps_them():
     app.chat_input[0].set_value("what do i do now?").run()  # names no problem: still the bleeding
     assert _open_cards(app) == ["Severe Bleeding"]
     assert app.session_state.messages[-1]["cards"] == ["Severe Bleeding"]
+
+
+# --------------------------------------------------------------------- OTA_ENGINE (Nixon, T7)
+def test_engine_is_the_loop_unless_langgraph_is_asked_for(monkeypatch):
+    from ota.agent import graph, loop
+    from ota.app import assistant
+
+    monkeypatch.delenv("OTA_ENGINE", raising=False)
+    assert assistant.engine() is loop
+    monkeypatch.setenv("OTA_ENGINE", "langgraph")
+    assert assistant.engine() is graph
+    monkeypatch.setenv("OTA_ENGINE", "nope")
+    with pytest.raises(ValueError):
+        assistant.engine()
