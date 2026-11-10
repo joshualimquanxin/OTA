@@ -1,7 +1,6 @@
 """S6 (Search): the MCP tool server serves the trained tool table and answers as ``run_tool`` (project log row 177).
 
-These tests define "done" for ``ota.tools.mcp_server`` and ``ota.tools.mcp_client``. They fail with
-NotImplementedError until both are built (``xfail(strict=True)``); when they pass, delete the markers.
+These tests define "done" for ``ota.tools.mcp_server`` and ``ota.tools.mcp_client``.
 Each test starts the server as a subprocess over stdio, offline. The search test runs only when the
 pieces file is on your laptop (Drive folder: sources/processed, see the handover README).
 """
@@ -18,7 +17,6 @@ from ota.eval import harness
 from ota.tools import registry
 from ota.tools.mcp_client import McpTools
 
-TODO = pytest.mark.xfail(strict=True, raises=NotImplementedError, reason="S6: the MCP server isn't built yet")
 PIECES = Path("data/processed/chunks_400.jsonl")
 CALLS = [
     ("emergency_contacts", {"country_code": "NP"}),
@@ -40,7 +38,6 @@ def as_json(value):
     return json.loads(json.dumps(value))
 
 
-@TODO
 def test_the_server_serves_the_trained_tool_table_unchanged():
     with McpTools() as tools:
         served = tools.specs()
@@ -50,14 +47,12 @@ def test_the_server_serves_the_trained_tool_table_unchanged():
         assert spec["function"]["parameters"] == trained["function"]["parameters"]
 
 
-@TODO
 @pytest.mark.parametrize("name,arguments", CALLS, ids=[f"{n}-{i}" for i, (n, _) in enumerate(CALLS)])
 def test_each_tool_answers_as_run_tool(name, arguments):
     with McpTools() as tools:
         assert as_json(tools(name, arguments)) == as_json(registry.run_tool(name, arguments))
 
 
-@TODO
 def test_search_answers_as_the_harness_search():
     if not PIECES.is_file():
         pytest.skip(f"{PIECES} isn't here: copy it from the Drive folder's sources/processed")

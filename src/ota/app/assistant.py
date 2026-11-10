@@ -83,8 +83,13 @@ class Assistant:
 
         variant = load_variant(variant_name or os.environ.get("OTA_VARIANT") or VARIANT)
         pieces_path = harness.pieces_file()
-        tools = harness.tools_for(pieces_path)
-        harness.warm_up(tools, WARM_UP)  # loads the embedder and the index; stops here if search can't work
+        if os.environ.get("OTA_TOOLS") == "mcp":
+            from ota.tools.mcp_client import McpTools
+
+            tools = McpTools(pieces_path).__enter__()  # the server warms up the embedder and the index itself
+        else:
+            tools = harness.tools_for(pieces_path)
+            harness.warm_up(tools, WARM_UP)  # loads the embedder and the index; stops here if search can't work
         classifier = TriageClassifier.load(router_dir or os.environ.get("OTA_ROUTER") or ROUTER_DIR, threads=1)
         backend = make_backend(variant)
         settings = loop.Settings(system_messages=prompt.system_messages(variant.prompt),
