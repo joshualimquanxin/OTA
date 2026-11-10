@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "Source Sans Pro", sans-serif; padding: 4px 0; }
+  #btn {
+    width: 100%;
+    padding: 0.45rem 0.75rem;
+    background: #f0f2f6;
+    border: 1px solid #d0d4dc;
+    border-radius: 0.5rem;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    color: #31333F;
+    text-align: left;
+  }
+  #btn:disabled { opacity: 0.6; cursor: not-allowed; }
+  #msg { font-size: 0.75rem; color: #555; margin-top: 4px; min-height: 16px; }
+</style>
+</head>
+<body>
+<button id="btn" onclick="getLocation()">📍 Use my location</button>
+<div id="msg"></div>
+<script>
+  /*
+   * Streamlit custom component (F9, GPS button, Darren).
+   * Uses window.parent.postMessage to send coords to Python without
+   * any page navigation — no new package needed.
+   * Protocol: https://docs.streamlit.io/develop/api-reference/custom-components
+   */
+
+  function send(type, payload) {
+    window.parent.postMessage(Object.assign({ type: type, apiVersion: 1 }, payload), "*");
+  }
+
+  function updateHeight() {
+    send("streamlit:setFrameHeight", { height: document.body.scrollHeight + 8 });
+  }
+
+  // Tell Streamlit the component is ready; it will then render it.
+  send("streamlit:componentReady", {});
+  updateHeight();
+
+  function getLocation() {
+    var btn = document.getElementById("btn");
+    var msg = document.getElementById("msg");
+
+    if (!navigator.geolocation) {
+      msg.innerText = "Location not supported by this browser. Choose a place below.";
+      updateHeight();
+      return;
+    }
+
+    btn.disabled = true;
+    msg.innerText = "Finding position (up to 15 s)…";
+    updateHeight();
+
+    navigator.geolocation.getCurrentPosition(
+      function(pos) {
+        btn.disabled = false;
+        var lat = pos.coords.latitude;
+        var lon = pos.coords.longitude;
+        msg.innerText = "Fix acquired (" + lat.toFixed(4) + ", " + lon.toFixed(4) + "). Filling form…";
+        updateHeight();
+        // Send the coordinates to Python — this triggers a Streamlit rerun
+        // and the component() call in trip_profile() returns {lat, lon}.
+        send("streamlit:setComponentValue", { value: { lat: lat, lon: lon } });
+      },
+      function(err) {
+        btn.disabled = false;
+        msg.innerText = "Location permission refused or no fix in 15 s. Choose a place below.";
+        updateHeight();
+      },
+      { timeout: 15000, enableHighAccuracy: true }
+    );
+  }
+</script>
+</body>
+</html>
