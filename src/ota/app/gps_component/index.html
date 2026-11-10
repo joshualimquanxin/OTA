@@ -17,7 +17,7 @@
     cursor: pointer;
     color: #31333F;
     text-align: center;
-    transition: background 0.4s ease, color 0.4s ease, border-color 0.4s ease, transform 0.15s ease;
+    transition: background 0.4s ease, color 0.4s ease, border-color 0.4s ease;
   }
   #btn:hover:not(:disabled) { background: #e0e3ea; }
   #btn:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -42,11 +42,13 @@
    * Uses window.parent.postMessage to send coords to Python without
    * any page navigation — no new package needed.
    * Protocol: https://docs.streamlit.io/develop/api-reference/custom-components
+   *
+   * Same-origin note: declare_component serves this file through Streamlit's
+   * own server (localhost:8501), so window.parent.document is accessible and
+   * we can inject a full-screen overlay directly into the parent page.
    */
 
   function send(type, payload) {
-    // isStreamlitMessage: true is required — Streamlit's frontend drops any
-    // postMessage that doesn't have this field (ComponentInstance.tsx check).
     window.parent.postMessage(
       Object.assign({ isStreamlitMessage: true, type: type, apiVersion: 1 }, payload),
       "*"
@@ -54,16 +56,80 @@
   }
 
   function updateHeight() {
-    // 80px floor so the button is never clipped while the browser
-    // is still doing its first layout pass.
     var h = Math.max(document.body.scrollHeight + 8, 80);
     send("streamlit:setFrameHeight", { height: h });
   }
 
-  // Tell Streamlit the component is ready; it will then render it.
   send("streamlit:componentReady", {});
-  // Wait for full layout before measuring height.
   window.addEventListener("load", updateHeight);
+
+  function showSpotlight(lat, lon) {
+    try {
+      var pdoc = window.parent.document;
+
+      // Inject keyframe animation once
+      if (!pdoc.getElementById("ota-gps-style")) {
+        var style = pdoc.createElement("style");
+        style.id = "ota-gps-style";
+        style.textContent = [
+          "@keyframes otaFadeIn  { from { opacity:0; transform:scale(0.85); } to { opacity:1; transform:scale(1); } }",
+          "@keyframes otaPulse   { 0%,100% { box-shadow: 0 0 0 0 rgba(40,167,69,0.5); } 50% { box-shadow: 0 0 0 20px rgba(40,167,69,0); } }"
+        ].join("\n");
+        pdoc.head.appendChild(style);
+      }
+
+      // Dark backdrop
+      var overlay = pdoc.createElement("div");
+      overlay.id = "ota-gps-overlay";
+      overlay.style.cssText = [
+        "position:fixed; inset:0; z-index:99999;",
+        "background:rgba(0,0,0,0.82);",
+        "display:flex; align-items:center; justify-content:center;",
+        "transition:opacity 0.5s ease;"
+      ].join("");
+
+      // Bright centre card
+      overlay.innerHTML = [
+        "<div style='",
+          "text-align:center; color:#fff; padding:2.5rem 3rem;",
+          "background:rgba(255,255,255,0.07); border:2px solid #28a745;",
+          "border-radius:1.25rem; max-width:340px;",
+          "animation: otaFadeIn 0.35s ease;",
+        "'>",
+          "<div style='font-size:3.5rem; line-height:1; margin-bottom:0.75rem;'>📍</div>",
+          "<div style='font-size:1.9rem; font-weight:800; color:#4dba6a; margin-bottom:0.4rem;",
+                      "animation:otaPulse 1.2s ease infinite;'>",
+            "Location Locked!",
+          "</div>",
+          "<div style='font-size:1rem; color:#cce8d2; margin-bottom:0.75rem; letter-spacing:0.03em;'>",
+            lat.toFixed(4) + "°N,&nbsp;" + lon.toFixed(4) + "°E",
+          "</div>",
+          "<hr style='border:none; border-top:1px solid rgba(255,255,255,0.15); margin:0.75rem 0;'>",
+          "<div style='font-size:0.85rem; color:#adb5bd;'>",
+            "Trip details filled automatically.<br>Open 🚨 Emergency for the rescue number.",
+          "</div>",
+        "</div>"
+      ].join("");
+
+      pdoc.body.appendChild(overlay);
+
+      // Auto-dismiss after 2.8 s
+      setTimeout(function() {
+        overlay.style.opacity = "0";
+        setTimeout(function() { overlay.remove(); }, 500);
+      }, 2800);
+
+      // Click backdrop to dismiss early
+      overlay.addEventListener("click", function() {
+        overlay.style.opacity = "0";
+        setTimeout(function() { overlay.remove(); }, 300);
+      });
+
+    } catch(e) {
+      // Cross-origin fallback: overlay was blocked (shouldn't happen on localhost).
+      console.warn("OTA GPS overlay blocked:", e);
+    }
+  }
 
   function getLocation() {
     var btn = document.getElementById("btn");
@@ -86,23 +152,25 @@
         var lat = pos.coords.latitude;
         var lon = pos.coords.longitude;
 
-        // Instant visual feedback — button goes green before Python reruns.
+        // 1. Button turns green instantly
         btn.disabled = false;
-        btn.onclick = null;              // prevent double-tap
+        btn.onclick = null;
         btn.classList.add("locked");
         btn.innerText = "✅ Location locked!";
         msg.className = "success";
         msg.innerText = lat.toFixed(4) + "°, " + lon.toFixed(4) + "° — filling form…";
         updateHeight();
 
-        // Send coords to Python — triggers a Streamlit rerun;
-        // the component() call in trip_profile() returns {lat, lon}.
+        // 2. Full-screen spotlight overlay on the parent page
+        showSpotlight(lat, lon);
+
+        // 3. Send coords to Python (triggers Streamlit rerun)
         send("streamlit:setComponentValue", { value: { lat: lat, lon: lon } });
       },
       function(err) {
         btn.disabled = false;
         msg.className = "error";
-        msg.innerText = "⚠️ Location permission refused or no fix in 15 s. Choose a place below.";
+        msg.innerText = "⚠️ Permission refused or no fix in 15 s. Choose a place below.";
         updateHeight();
       },
       { timeout: 15000, enableHighAccuracy: true }
