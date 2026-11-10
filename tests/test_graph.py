@@ -1,7 +1,6 @@
 """T7 (Tools & app): the LangGraph assistant gives the same results as ``loop.answer`` (project log row 177).
 
-These tests define "done" for ``ota.agent.graph``. They fail with NotImplementedError until it is built
-(``xfail(strict=True)``); when they pass, delete the markers. No model or search index is needed: the
+These tests define "done" for ``ota.agent.graph`` (built for T7; the to-do markers are gone). No model or search index is needed: the
 backend plays a script of turns, and search returns made-up pieces, so both engines see the same inputs.
 The last test replays the shipped model's 117 core_qa conversations when that run folder is on your laptop
 (it is in the Drive folder's handover/results_runs_7Nov.zip).
@@ -20,7 +19,6 @@ from ota.agent import graph, loop, prompt
 from ota.agent.backends import FakeBackend, ToolCall, Turn
 from ota.tools import registry
 
-TODO = pytest.mark.xfail(strict=True, raises=NotImplementedError, reason="T7: ota.agent.graph not built yet")
 SHIPPED_CORE_QA = Path("results/runs/20261103_e1_f0ad1a")  # Qwen3.5-2B on core_qa, 3 Nov (project log row 164)
 TIMING = {"latency_s", "ttft_s", "gen_tokens_per_s"}
 ANSWER = json.dumps({"triage": "URGENT", "steps": ["Call 119.", "Press firmly on the wound."], "warnings": [],
@@ -79,14 +77,12 @@ def both(script: list[Turn], text: str = TEXT, profile: dict | None = PROFILE) -
     return comparable(expected), comparable(got)
 
 
-@TODO
 @pytest.mark.parametrize("name", list(SCENARIOS))
 def test_the_graph_gives_the_loops_result(name):
     expected, got = both(SCENARIOS[name])
     assert got == expected
 
 
-@TODO
 def test_no_trip_details_and_a_guessed_country():
     """Without a trip form the country is guessed, and the loop gives a guessed country no numbers (loop._run_tool)."""
     expected, got = both([turn(ToolCall("emergency_contacts", {"country_code": "NP"})), done()],
@@ -94,7 +90,6 @@ def test_no_trip_details_and_a_guessed_country():
     assert got == expected
 
 
-@TODO
 def test_build_returns_a_compiled_graph_with_a_picture():
     compiled = graph.build(FakeBackend([done()]), settings(), tools)
     assert hasattr(compiled, "invoke")
@@ -112,7 +107,6 @@ def stored_script(messages: list[dict]) -> list[Turn]:
     return script
 
 
-@TODO
 def test_the_shipped_models_core_qa_conversations_give_the_same_results():
     """All 117 core_qa conversations of the shipped model, replayed through both engines."""
     if not (SHIPPED_CORE_QA / "conversations.jsonl").is_file():
@@ -127,3 +121,84 @@ def test_the_shipped_models_core_qa_conversations_give_the_same_results():
         if got != expected:
             differ.append(row["item_id"])
     assert differ == [], f"{len(differ)} of {len(items)} differ, first: {differ[:5]}"
+
+
+# --------------------------------------------------------------------- beyond the to-do tests (Nixon, T7)
+import random
+
+from ota.agent.backends import BackendError
+
+RANDOM_CALLS = [
+    SEARCH,
+    ToolCall("search_manuals", {"query": "snake bite", "k": 2, "country": "MY"}),
+    CONTACTS_JP,
+    ToolCall("emergency_contacts", {"country_code": "NP"}),
+    ToolCall("emergency_contacts", {"country_code": "XX"}),
+    ToolCall("heat_index", {"temp_c": 33, "rh": 80}),
+    ToolCall("heat_index", {"temp_c": "hot"}),
+    ToolCall("wind_chill", {"temp_c": 20, "wind_kmh": 30}),
+    ToolCall("water_plan", {"hours": 6, "temp_c": 30, "exertion": "moderate", "people": 4}),
+    ToolCall("no_such_tool", {}),
+    ToolCall(None, None, error="couldn't read the tool call", raw="{bad json"),
+]
+RANDOM_TEXTS = [(TEXT, PROFILE), ("Snake bit my ankle, Malaysia, 2 hours from the trailhead.", {"country": "MY"}),
+                ("I think we're in Nepal, my friend is vomiting at 4,000 m", None), ("hello", {})]
+
+
+def random_case(rng: random.Random) -> tuple[list[Turn], str, dict | None, loop.Settings]:
+    """A made-up conversation: random tool turns with timings, ending in an answer, and random budgets."""
+    max_steps, max_searches = rng.randint(0, 7), rng.randint(0, 4)
+    script = []
+    for _ in range(max_steps + 1):
+        if rng.random() < 0.25:
+            text = rng.choice([ANSWER, "Press on the wound.", ""])
+            calls = []
+        else:
+            text = rng.choice(["", "Let me check.", "Searching the manuals."])
+            calls = [copy.deepcopy(rng.choice(RANDOM_CALLS)) for _ in range(rng.randint(1, 3))]
+        script.append(Turn(text=text, raw_text=text, tool_calls=calls, prompt_tokens=rng.randint(50, 900),
+                           completion_tokens=rng.randint(5, 200), ttft_s=rng.choice([None, 0.5, 1.25]),
+                           gen_s=rng.choice([None, 0.8, 2.0]), truncated=rng.random() < 0.1))
+    text, profile = rng.choice(RANDOM_TEXTS)
+    return script, text, copy.deepcopy(profile), loop.Settings(prompt.system_messages("tuned"), max_steps, max_searches)
+
+
+def strict(result: loop.Result) -> dict:
+    """``comparable`` plus the timings that come from the script, not the clock."""
+    out = comparable(result)
+    out["ttft_s"] = result.ttft_s
+    out["gen_tokens_per_s"] = result.gen_tokens_per_s
+    return out
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_the_graph_matches_the_loop_on_random_conversations(seed):
+    """Random scripts, budgets (including none), countries and tools: same result, and the model is shown the
+    same messages at every turn."""
+    script, text, profile, settings_ = random_case(random.Random(seed))
+    loop_backend, graph_backend = FakeBackend(copy.deepcopy(script)), FakeBackend(copy.deepcopy(script))
+    expected = loop.answer(text, profile, loop_backend, settings_, tools=tools)
+    got = graph.answer(text, profile, graph_backend, settings_, tools=tools)
+    assert strict(got) == strict(expected)
+    assert graph_backend.seen == loop_backend.seen
+
+
+def test_a_backend_that_fails_raises_as_the_loop_does():
+    with pytest.raises(BackendError):
+        loop.answer(TEXT, PROFILE, FakeBackend([]), settings(), tools=tools)
+    with pytest.raises(BackendError):
+        graph.answer(TEXT, PROFILE, FakeBackend([]), settings(), tools=tools)
+
+
+def test_a_full_step_budget_stays_inside_the_recursion_limit():
+    """Twelve tool turns in a row: LangGraph must not stop the graph before the step budget does."""
+    big = loop.Settings(prompt.system_messages("tuned"), max_steps=12, max_retrieval_calls=3)
+    script = [turn(CONTACTS_JP)] * 12
+    expected = loop.answer(TEXT, PROFILE, FakeBackend(list(script)), big, tools=tools)
+    got = graph.answer(TEXT, PROFILE, FakeBackend(list(script)), big, tools=tools)
+    assert comparable(got) == comparable(expected) and got.steps == 12 and got.budget_exhausted
+
+
+def test_the_graph_has_a_model_node_and_a_tools_node():
+    picture = graph.build(FakeBackend([done()]), settings(), tools).get_graph().draw_mermaid()
+    assert graph.MODEL in picture and graph.TOOLS in picture
