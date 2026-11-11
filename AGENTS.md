@@ -38,7 +38,7 @@ Set `HF_HUB_OFFLINE=1` once the tokenizer and the embedder are in the Hugging Fa
 
 They protect the numbers in the report (`docs/HANDOVER.md` section 4 says why).
 
-1. **Anything that changes how an answer is made goes behind a setting that is off by default** (`OTA_ENGINE=langgraph`, `OTA_TOOLS=mcp`), with a test that it gives the same results as today. Never switch one on by default yourself.
+1. **Anything that changes how an answer is made goes behind a setting that is off by default**, with a test that it gives the same results as today. Never switch one on by default yourself. (`OTA_ENGINE=langgraph` and `OTA_TOOLS=mcp` started that way; Joshua switched them on after the phone check, project log rows 185 and 186, so `OTA_ENGINE=loop` and `OTA_TOOLS=direct` now go back.)
 2. **Don't edit any of these:**
    - the tool table or the system prompt (`src/ota/agent/prompt.py`)
    - the shared formats (`docs/INTERFACES.md`)
