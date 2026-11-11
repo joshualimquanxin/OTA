@@ -6,8 +6,8 @@
 #   ota stop               stop Ollama, llama-server and the app; prints what is still running
 #   ota start [MODE]       stop everything, start Ollama, then the app
 #   ota app [MODE]         start only the app again, keeping Ollama and the loaded model (between runs)
-# MODE is loop (default, as shipped), langgraph (OTA_ENGINE=langgraph), mcp (OTA_TOOLS=mcp)
-# or both (OTA_ENGINE=langgraph and OTA_TOOLS=mcp together).
+# MODE is both (default, as shipped since 12 Nov: LangGraph with the MCP tool server), loop (the loop with
+# direct tools, as the evaluation runs used), langgraph (LangGraph, direct tools) or mcp (the loop, MCP tools).
 # The settings are the ones in src/ota/app/README.md, T4 section, and docs/WIFI_OFF_TEST.md.
 
 REPO=~/OTA
@@ -50,20 +50,20 @@ start_ollama() {
 }
 
 check_mode() {
-  case ${1:-loop} in
-    loop|langgraph|mcp|both) ;;
-    *) echo "MODE must be loop, langgraph, mcp or both, not '$1'"; return 1 ;;
+  case ${1:-both} in
+    both|loop|langgraph|mcp) ;;
+    *) echo "MODE must be both, loop, langgraph or mcp, not '$1'"; return 1 ;;
   esac
 }
 
 app() {
-  mode=${1:-loop}
+  mode=${1:-both}
   check_mode "$mode" || return 1
-  unset OTA_ENGINE OTA_TOOLS  # so an earlier run's switch can't carry over
-  case $mode in
-    langgraph) export OTA_ENGINE=langgraph ;;
-    mcp) export OTA_TOOLS=mcp ;;
+  case $mode in  # both settings every time, so an earlier run's can't carry over
     both) export OTA_ENGINE=langgraph OTA_TOOLS=mcp ;;
+    loop) export OTA_ENGINE=loop OTA_TOOLS=direct ;;
+    langgraph) export OTA_ENGINE=langgraph OTA_TOOLS=direct ;;
+    mcp) export OTA_ENGINE=loop OTA_TOOLS=mcp ;;
   esac
   pkill -f streamlit; sleep 1
   settings

@@ -571,17 +571,111 @@ def test_a_new_problem_replaces_the_cards_and_a_vague_follow_up_keeps_them():
 
 
 # --------------------------------------------------------------------- OTA_ENGINE (Nixon, T7)
-def test_engine_is_the_loop_unless_langgraph_is_asked_for(monkeypatch):
+def test_engine_is_langgraph_unless_the_loop_is_asked_for(monkeypatch):
+    """LangGraph is the default since project log row 185; ``OTA_ENGINE=loop`` goes back."""
     from ota.agent import graph, loop
     from ota.app import assistant
 
     monkeypatch.delenv("OTA_ENGINE", raising=False)
+    assert assistant.engine() is graph
+    monkeypatch.setenv("OTA_ENGINE", "loop")
     assert assistant.engine() is loop
     monkeypatch.setenv("OTA_ENGINE", "langgraph")
     assert assistant.engine() is graph
     monkeypatch.setenv("OTA_ENGINE", "nope")
     with pytest.raises(ValueError):
         assistant.engine()
+
+
+# --------------------------------------------------------------------- OTA_TOOLS (row 186)
+def test_tools_mode_is_mcp_unless_direct_is_asked_for(monkeypatch):
+    from ota.app import assistant
+
+    monkeypatch.delenv("OTA_TOOLS", raising=False)
+    assert assistant.tools_mode() == "mcp"
+    monkeypatch.setenv("OTA_TOOLS", "direct")
+    assert assistant.tools_mode() == "direct"
+    monkeypatch.setenv("OTA_TOOLS", "mcp")
+    assert assistant.tools_mode() == "mcp"
+    monkeypatch.setenv("OTA_TOOLS", "nope")
+    with pytest.raises(ValueError):
+        assistant.tools_mode()
+
+
+@pytest.mark.parametrize("setting, expected", [(None, "mcp"), ("mcp", "mcp"), ("direct", "direct")])
+def test_assistant_load_picks_the_tools_and_warms_them_up(monkeypatch, setting, expected):
+    """``Assistant.load`` uses the MCP tool server unless ``OTA_TOOLS=direct``, and runs the warm-up search through
+    whichever it picked, so a missing index stops the load in both cases instead of failing on the first message."""
+    from types import SimpleNamespace
+
+    from ota.agent import prompt
+    from ota.app import assistant
+    from ota.eval import harness, variants
+    from ota.guardrails import classifier
+    from ota.tools import mcp_client
+
+    class FakeMcpTools:
+        def __init__(self, pieces):
+            self.pieces = pieces
+
+        def __enter__(self):
+            return "mcp"
+
+    warmed = []
+    if setting is None:
+        monkeypatch.delenv("OTA_TOOLS", raising=False)
+    else:
+        monkeypatch.setenv("OTA_TOOLS", setting)
+    monkeypatch.setattr(mcp_client, "McpTools", FakeMcpTools)
+    monkeypatch.setattr(harness, "pieces_file", lambda: Path("pieces.jsonl"))
+    monkeypatch.setattr(harness, "tools_for", lambda pieces: "direct")
+    monkeypatch.setattr(harness, "warm_up", lambda tools, item: warmed.append(tools))
+    monkeypatch.setattr(variants, "load_variant", lambda name: SimpleNamespace(
+        prompt="default", budgets={"max_steps": 6, "max_retrieval_calls": 3}, label="fake"))
+    monkeypatch.setattr(variants, "make_backend", lambda variant: object())
+    monkeypatch.setattr(classifier.TriageClassifier, "load", classmethod(lambda cls, path, threads=1: None))
+    monkeypatch.setattr(prompt, "system_messages", lambda name: [])
+
+    helper = assistant.Assistant.load()
+    assert helper.tools == expected
+    assert warmed == [expected]
+
+
+def test_a_failed_load_stops_the_mcp_tool_server(monkeypatch):
+    """ui.py tries the load again on the next message, so a failure after the server started must not leave it running."""
+    from types import SimpleNamespace
+
+    from ota.app import assistant
+    from ota.eval import harness, variants
+    from ota.guardrails import classifier
+    from ota.tools import mcp_client
+
+    closed = []
+
+    class FakeMcpTools:
+        def __init__(self, pieces):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            closed.append(True)
+
+    def no_router(cls, path, threads=1):
+        raise FileNotFoundError(path)
+
+    monkeypatch.delenv("OTA_TOOLS", raising=False)
+    monkeypatch.setattr(mcp_client, "McpTools", FakeMcpTools)
+    monkeypatch.setattr(harness, "pieces_file", lambda: Path("pieces.jsonl"))
+    monkeypatch.setattr(harness, "warm_up", lambda tools, item: None)
+    monkeypatch.setattr(variants, "load_variant", lambda name: SimpleNamespace(
+        prompt="default", budgets={"max_steps": 6, "max_retrieval_calls": 3}, label="fake"))
+    monkeypatch.setattr(classifier.TriageClassifier, "load", classmethod(no_router))
+
+    with pytest.raises(FileNotFoundError):
+        assistant.Assistant.load()
+    assert closed == [True]
 
 
 # --------------------------------------------------------------------- GPS button (Darren, F9)
