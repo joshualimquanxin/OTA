@@ -5,10 +5,11 @@ from __future__ import annotations
 BADGES = {"EMERGENCY": "🔴 EMERGENCY", "URGENT": "🟠 URGENT", "ROUTINE": "🟢 ROUTINE", "NON_MEDICAL": "🔵 NON-MEDICAL"}
 
 
-def answer_markdown(answer: dict, sources: dict[str, dict] | None = None) -> str:
+def answer_markdown(answer: dict, sources: dict[str, dict] | None = None, note: str | None = None) -> str:
     """Triage and evacuation line, numbered steps, the warnings, the casualty report (in a
-    code block, which Streamlit gives a copy button), then the sources. ``sources`` maps a
-    chunk_id to its piece's title and section (``sources.lookup``); a citation not in it is shown as it is."""
+    code block, which Streamlit gives a copy button), the app's ``note`` (``hints.note``), then the sources.
+    ``sources`` maps a chunk_id to its piece's title and section (``sources.lookup``); a citation not in it
+    is shown as it is."""
     lines = [f"**{BADGES.get(answer['triage'], answer['triage'])}**"
              + (f" · Evacuate: {answer['evacuate']['reason']}" if answer["evacuate"]["recommended"] else "")]
     lines += [f"{n}. {step}" for n, step in enumerate(answer["steps"], 1)]
@@ -17,15 +18,20 @@ def answer_markdown(answer: dict, sources: dict[str, dict] | None = None) -> str
     if answer.get("casualty_report"):
         lines += ["", "**Casualty report** (the button at the box's top right copies it)",
                   "```", report_text(answer["casualty_report"]), "```"]
+    if note:
+        lines += ["", note]
     if answer["citations"]:
         lines += ["", "**Sources**"] + [f"- {source_name(cited, sources or {})}" for cited in dict.fromkeys(answer["citations"])]
     return "\n".join(lines)
 
 
 def source_name(chunk_id: str, sources: dict[str, dict]) -> str:
-    """"Title, Section" for a cited piece, or the citation itself when it isn't a known piece."""
+    """"Title, Section" for a cited piece, the title alone when the section is the title (the CDC pages: it was
+    shown twice, row 187), or the citation itself when it isn't a known piece."""
     piece = sources.get(chunk_id)
-    return f"{piece['title']}, {piece['section']}" if piece else chunk_id
+    if not piece:
+        return chunk_id
+    return piece["title"] if piece["section"] in ("", piece["title"]) else f"{piece['title']}, {piece['section']}"
 
 
 REPORT_LINES = [("time_of_incident", "Time"), ("mechanism", "What happened"), ("injuries_or_illness", "Injuries or illness"),
@@ -88,6 +94,12 @@ def no_country_line() -> str:
 def instant_markdown(label: str, call_line: str | None) -> str:
     """The line shown at once for a serious message, before the model answers: the label and the number to call."""
     return f"**{BADGES.get(label, label)}** · {call_line or no_country_line()}"
+
+
+def first_check_markdown(label: str, call_line: str | None) -> str:
+    """The instant line as the chat shows it: it is the safety layer's first check, made before the model answers,
+    so an answer that then says EMERGENCY under an URGENT box doesn't read as a contradiction (row 187)."""
+    return f"First check, before the answer: {instant_markdown(label, call_line)}"
 
 
 def failure_markdown(label: str | None, call_line: str | None, problem: str | None) -> str:

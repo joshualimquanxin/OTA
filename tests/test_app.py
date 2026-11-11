@@ -604,3 +604,125 @@ def test_gps_fix_from_query_params_updates_form():
     assert app.session_state.get("country") == "NP"
     assert app.session_state.get("place") == "Namche Bazaar"
 
+
+
+# --------------------------------------------------------------------- screen fixes after the 11 Nov phone check (row 187)
+FORECAST = ("We're doing a 3-day trek in Japan in July, about 7 hours a day at a moderate pace. The forecast says "
+            "32 degrees and 75% humidity. How much water should the 4 of us carry, and how bad is the heat risk?")
+
+
+def test_the_screen_code_has_no_bare_expression_streamlit_would_print():
+    """Streamlit "magic" st.writes any expression statement that isn't a plain call, so the one-line
+    ``show(...) if ... else st.markdown(...)`` printed st.markdown's help under every past message (11 Nov)."""
+    import ast
+
+    for path in (REPO / "src" / "ota" / "app").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr) and not isinstance(node.value, (ast.Call, ast.Constant, ast.Await,
+                                                                         ast.Yield, ast.YieldFrom)):
+                pytest.fail(f"{path.name}:{node.lineno} is an expression Streamlit would print")
+
+
+def test_a_past_message_shows_no_streamlit_help():
+    app = _app()
+    app.chat_input[0].set_value("How do I look after a blister on day 2?").run()
+    app.chat_input[0].set_value("And on day 3?").run()  # redraws the first exchange from the history
+    assert not app.exception
+    assert not [element for element in app if type(element).__name__ == "Help"]
+
+
+@pytest.mark.parametrize("text, tools", [
+    (PLANNING, ["water_plan", "heat_index"]),
+    ("How cold is it going to feel on the ridge tonight with this wind?", ["wind_chill"]),
+    ("How much water should we take for tomorrow's walk?", ["water_plan"]),
+    ("It's 33 °C, how hot will it feel on the trail?", ["heat_index"]),            # no humidity
+    ("-5 °C up there, how cold will it feel?", ["wind_chill"]),                     # no wind speed
+    ("How much water for a 6 hour hike? I carry 2 litres.", ["water_plan"]),       # no temperature
+])
+def test_a_question_without_the_figures_gets_told_what_to_add(text, tools):
+    from ota.app import hints
+
+    assert hints.missing_figures(text, ran=[]) == tools
+
+
+@pytest.mark.parametrize("text", [
+    FORECAST,
+    "Two of us are doing a six-hour walk tomorrow and the forecast says 30 °C. How many litres of water should we carry?",
+    "My friend fell into cold water and is shivering",       # not a question about the tool
+    "The water from the stove is too hot to drink",          # too hot, but not the weather
+    "How do I treat water from a stream?",                   # water, but not how much
+    "How many tablets should I use for a liter of water at this altitude?",                    # triage-0461
+    "I'm not sure about battery life, maintenance, and how many liters I can treat per day.",  # triage-0469
+])
+def test_no_hint_when_the_figures_are_there_or_the_tools_dont_fit(text):
+    from ota.app import hints
+
+    assert hints.missing_figures(text, ran=[]) == []
+
+
+def test_no_hint_for_a_tool_that_ran():
+    from ota.app import hints
+
+    assert hints.missing_figures(PLANNING, ran=["search_manuals", "water_plan"]) == ["heat_index"]
+
+
+def _answer(steps, triage="NON_MEDICAL", citations=()):
+    return {"triage": triage, "steps": steps, "warnings": [], "citations": list(citations),
+            "evacuate": {"recommended": False, "reason": ""}, "casualty_report": None}
+
+
+def test_the_note_names_the_missing_figures_and_never_shows_on_a_serious_answer():
+    from ota.app import hints
+
+    note = hints.note(PLANNING, _answer([prompt.NOT_COVERED]), ran=["search_manuals"], serious=False)
+    assert note.startswith("💡") and "hours of walking" in note and "humidity" in note
+    assert hints.note(PLANNING, _answer([prompt.NOT_COVERED]), ran=[], serious=True) is None
+
+
+def test_a_not_covered_answer_points_to_the_emergency_button():
+    from ota.app import hints
+
+    note = hints.note("Can I eat this mushroom?", _answer([prompt.NOT_COVERED, prompt.NOT_COVERED_FOLLOW_UP], "ROUTINE"),
+                      ran=["search_manuals"], serious=False)
+    assert "Emergency" in note
+    assert hints.note("Blister care?", _answer(["Cover it with a plaster."], "ROUTINE"), ran=[], serious=False) is None
+
+
+def test_the_hint_shows_under_the_answer_and_stays_in_the_chat(monkeypatch):
+    from ota.app import assistant
+
+    def not_covered(self, text, profile, router=None, on_step=None):
+        on_step("search_manuals", {"query": "water"})
+        return assistant.Reply(_answer([prompt.NOT_COVERED]), router, "JP", [], None, 1.0)
+
+    monkeypatch.setattr(assistant.DemoAdapter, "reply", not_covered)
+    app = _app()
+    app.chat_input[0].set_value(PLANNING).run()
+    assert not app.exception
+    shown = "\n".join(element.value for element in app.markdown)
+    assert "hours of walking" in shown and "humidity" in shown
+    assert "hours of walking" in app.session_state.messages[-1]["content"]
+
+
+def test_the_note_comes_before_the_sources():
+    text = render.answer_markdown(_answer(["x"], citations=["c1"]), {}, note="💡 note")
+    assert text.index("💡 note") < text.index("**Sources**")
+
+
+def test_a_source_whose_section_is_its_title_is_named_once():
+    title = "CDC Yellow Book 2026: High-Altitude Travel and Altitude Illness"
+    assert render.source_name("c", {"c": {"title": title, "section": title}}) == title
+    assert render.source_name("c", {"c": {"title": "IFRC", "section": "Hypothermia"}}) == "IFRC, Hypothermia"
+
+
+def test_the_instant_box_says_it_is_the_first_check():
+    app = _app()
+    app.selectbox(key="country").set_value("JP").run()
+    app.chat_input[0].set_value("Snake bite on my friend's leg, it's swelling").run()
+    assert any(e.value.startswith("First check, before the answer:") and "Call 119" in e.value for e in app.error)
+
+
+def test_the_form_says_device_not_laptop():
+    app = _app()
+    assert not any("laptop" in caption.value for caption in app.caption)
