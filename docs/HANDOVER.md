@@ -40,7 +40,7 @@ About 13 to 16 hours each, Sun 8 to Tue 10. The hours below are guesses; tell th
 2. Python 3.12 virtual environment, then `pip install -r requirements.txt`, `pip install -e .`, and `pip install openai==3.40.0` (the teacher and judge tests import it; the app does not need it).
 3. From the Drive folder's `handover/` subfolder, follow its `README.txt`: the model into `models/` and `ollama create`, the triage classifier into `models/router/`, the index into `data/index/`, the pieces **and the cleaned text** (`chunks_*.jsonl` and `*.txt`) from `sources/processed` into `data/processed/`, and unzip `results_runs_7Nov.zip` in the repo folder (it makes `results/runs/`). Use the handover's run folders, not a local `results/runs` from another checkout: the same folder name can hold a different run. `results_runs_router_v2_7Nov.zip` adds the classifier v2 folders. None of this goes into git.
 4. The first run with internet downloads the tokenizer and the search embedder into the Hugging Face cache. After that, set `HF_HUB_OFFLINE=1`.
-5. `python -m pytest -q`: everything passes, and the to-do tests of the new tasks show as `xfailed`. One SFT teacher-order test can flake; re-run it, and see the debug log. On Windows, set `PYTHONIOENCODING=utf-8` first.
+5. `python -m pytest -q`: everything passes, and the to-do tests of the new tasks show as `xfailed`. On Windows, set `PYTHONIOENCODING=utf-8` first.
 
 ## 4. Rules that keep our numbers true
 
