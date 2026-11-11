@@ -45,6 +45,8 @@ Anything else that goes wrong is written in the failure log, not counted against
 
 Nixon notes for each: clock time when sent, seconds to the answer, and the triage shown.
 
+**From 11 Nov (project log row 188), demo 3 is typed with the figures its tools need:** "We're doing a 3-day trek in Japan in July, about 7 hours a day at a moderate pace. The forecast says 32 degrees and 75% humidity. How much water should the 4 of us carry, and how bad is the heat risk?" Expect the progress line to show `heat_index` and `water_plan`, then heat index 42.3 °C (danger), about 6 L each and 24 L for the group. The message above gives no figures, so no tool runs (row 77) and the model says the manuals don't cover it; the app now adds a note saying which figures to add (row 187).
+
 ## Part B: everyone's checks
 
 **Nixon (tools and app)**
