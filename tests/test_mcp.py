@@ -15,7 +15,7 @@ import pytest
 from ota.agent import prompt
 from ota.eval import harness
 from ota.tools import registry
-from ota.tools.mcp_client import McpTools
+from ota.tools.mcp_client import McpTools, server_parameters
 
 PIECES = Path("data/processed/chunks_400.jsonl")
 CALLS = [
@@ -36,6 +36,16 @@ CALLS = [
 
 def as_json(value):
     return json.loads(json.dumps(value))
+
+
+@pytest.mark.parametrize("name,value", [("PYTHONPATH", "/phone/OTA/src"), ("OTA_EMBEDDER", "plain"),
+                                        ("HF_HUB_OFFLINE", "1"), ("LD_PRELOAD", "/phone/lib/libpython3.14.so")])
+def test_the_server_gets_the_apps_settings(monkeypatch, name, value):
+    """The phone needs these in the server too (project log row 186). The ``mcp`` library passes only HOME,
+    LOGNAME, PATH, SHELL, TERM and USER on Linux unless it's given an environment, so the server died with
+    ``No module named ota`` on the phone."""
+    monkeypatch.setenv(name, value)
+    assert server_parameters(None).env[name] == value
 
 
 def test_the_server_serves_the_trained_tool_table_unchanged():
