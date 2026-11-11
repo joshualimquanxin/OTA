@@ -5,7 +5,8 @@
 #   ota pull               get the latest code (Wi-Fi on)
 #   ota stop               stop Ollama, llama-server and the app; prints what is still running
 #   ota start [MODE]       stop everything, start Ollama, then the app
-#   ota app [MODE]         start only the app again, keeping Ollama and the loaded model (between runs)
+#   ota app [MODE]         start only the app again, keeping Ollama and the loaded model (between runs;
+#                          it says to use 'ota start' when Ollama isn't running)
 # MODE is both (default, as shipped since 12 Nov: LangGraph with the MCP tool server), loop (the loop with
 # direct tools, as the evaluation runs used), langgraph (LangGraph, direct tools) or mcp (the loop, MCP tools).
 # The settings are the ones in src/ota/app/README.md, T4 section, and docs/WIFI_OFF_TEST.md.
@@ -49,6 +50,13 @@ start_ollama() {
   echo "Ollama: $MODEL is there."
 }
 
+ollama_running() {
+  # 'ollama list' asks the server, so it fails when no 'ollama serve' is running.
+  if ! ollama list > /dev/null 2>&1; then
+    echo "Ollama isn't running. Use 'ota start' instead: it starts Ollama, then the app."; return 1
+  fi
+}
+
 check_mode() {
   case ${1:-both} in
     both|loop|langgraph|mcp) ;;
@@ -75,6 +83,6 @@ case $1 in
   pull) cd "$REPO" && git pull && git log -1 --oneline ;;
   stop) stop ;;
   start) check_mode "$2" && stop && start_ollama && app "$2" ;;
-  app) app "$2" ;;
-  *) sed -n 2,11p "$0" | sed 's/^# \{0,1\}//' ;;
+  app) check_mode "$2" && ollama_running && app "$2" ;;
+  *) sed -n 2,12p "$0" | sed 's/^# \{0,1\}//' ;;
 esac
