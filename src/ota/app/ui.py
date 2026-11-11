@@ -16,16 +16,26 @@ what it is doing. If the model can't answer, the number and the cards stay.
 from __future__ import annotations
 
 import os
+import pathlib
 from datetime import datetime
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from ota.app import assistant as assistant_module
-from ota.app import card_finder, places, render, sources
+from ota.app import card_finder, gps, places, render, sources
 from ota.app.trip import from_form, typed_time, with_clock
 from ota.guardrails import safety
 from ota.guardrails.cards import CARDS as _REAL_CARDS
 from ota.tools.emergency import CONTACTS, emergency_contacts
+
+# GPS button component (F9, Darren).  declare_component points to the index.html
+# in gps_component/.  Streamlit renders it in an iframe that can postMessage back
+# to Python, so no URL navigation or new package is needed.
+_GPS_COMPONENT = components.declare_component(
+    "gps_button",
+    path=str(pathlib.Path(__file__).parent / "gps_component"),
+)
 
 # Phone width; a big red Emergency button; code blocks (the casualty report) wrap instead of scrolling
 # sideways, and their copy button shows all the time (a phone has no hover) in a row of its own above the text.
@@ -56,6 +66,55 @@ def trip_profile() -> dict:
     gives the region and its coordinates; "somewhere else" lets the person type them."""
     values = {}
     with st.expander("Trip details", expanded=False):
+        # GPS button (F9, Darren).  _GPS_COMPONENT renders gps_component/index.html in
+        # an iframe; when the user grants location the JS calls
+        # Streamlit.setComponentValue({lat, lon}), which triggers a rerun and delivers
+        # the dict here as `gps_result` — no URL navigation needed.
+        gps_result = _GPS_COMPONENT(key="gps_btn")
+        if isinstance(gps_result, dict) and "lat" in gps_result:
+            _last = st.session_state.get("_gps_last")
+            _cur = (gps_result["lat"], gps_result["lon"])
+            if _last != _cur:  # only act when a genuinely new fix arrives
+                st.session_state["_gps_last"] = _cur
+                try:
+                    plat, plon = float(gps_result["lat"]), float(gps_result["lon"])
+                    fvals = gps.form_values(plat, plon)
+                    if fvals.get("country"):
+                        st.session_state["country"] = fvals["country"]
+                    if fvals.get("place"):
+                        st.session_state["place"] = fvals["place"]
+                    elif fvals.get("lat") is not None:
+                        # Country/place not recognised (unsupported region): fall back to
+                        # "somewhere else" so the lat/lon number inputs appear pre-filled.
+                        st.session_state["place"] = places.OTHER
+                    if fvals.get("lat") is not None:
+                        st.session_state["lat"] = fvals["lat"]
+                    if fvals.get("lon") is not None:
+                        st.session_state["lon"] = fvals["lon"]
+                    st.caption(f"📍 GPS fix applied: lat {plat:.4f}, lon {plon:.4f}")
+                    st.toast("📍 Location locked — trip details filled automatically!", icon="✅")
+                except (ValueError, TypeError):
+                    pass
+        # Fallback: query-param path kept for the automated tests (test_gps.py).
+        query_lat = st.query_params.get("gps_lat")
+        query_lon = st.query_params.get("gps_lon")
+        if query_lat and query_lon:
+            try:
+                plat, plon = float(query_lat), float(query_lon)
+                fvals = gps.form_values(plat, plon)
+                if fvals.get("country"):
+                    st.session_state["country"] = fvals["country"]
+                if fvals.get("place"):
+                    st.session_state["place"] = fvals["place"]
+                if fvals.get("lat") is not None:
+                    st.session_state["lat"] = fvals["lat"]
+                if fvals.get("lon") is not None:
+                    st.session_state["lon"] = fvals["lon"]
+                st.caption(f"📍 GPS fix applied: lat {plat:.4f}, lon {plon:.4f}")
+            except (ValueError, TypeError):
+                pass
+            st.query_params.clear()
+
         values["country"] = st.selectbox("Country", list(COUNTRIES), format_func=COUNTRIES.get, key="country",
                                          on_change=lambda: st.session_state.update(place=None))
         if not values["country"]:
@@ -106,6 +165,9 @@ def emergency_panel(code: str | None, label: str | None = None, carried: bool = 
         if carried:
             st.caption(CARRIED_NOTE)
     st.error(render.numbers_markdown(contacts))
+    lat, lon = st.session_state.get("lat"), st.session_state.get("lon")
+    if lat is not None and lon is not None:
+        st.caption(f"📍 GPS position for rescuers: **{lat:.4f}, {lon:.4f}**")
     st.caption("Tap a card to open it")
     first = [card for card in CARDS if card["title"] in open_titles]
     for card in first + [card for card in CARDS if card not in first]:
