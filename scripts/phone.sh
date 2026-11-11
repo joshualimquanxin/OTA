@@ -6,7 +6,8 @@
 #   ota stop               stop Ollama, llama-server and the app; prints what is still running
 #   ota start [MODE]       stop everything, start Ollama, then the app
 #   ota app [MODE]         start only the app again, keeping Ollama and the loaded model (between runs)
-# MODE is loop (default, as shipped), langgraph (OTA_ENGINE=langgraph) or mcp (OTA_TOOLS=mcp).
+# MODE is loop (default, as shipped), langgraph (OTA_ENGINE=langgraph), mcp (OTA_TOOLS=mcp)
+# or both (OTA_ENGINE=langgraph and OTA_TOOLS=mcp together).
 # The settings are the ones in src/ota/app/README.md, T4 section, and docs/WIFI_OFF_TEST.md.
 
 REPO=~/OTA
@@ -50,8 +51,8 @@ start_ollama() {
 
 check_mode() {
   case ${1:-loop} in
-    loop|langgraph|mcp) ;;
-    *) echo "MODE must be loop, langgraph or mcp, not '$1'"; return 1 ;;
+    loop|langgraph|mcp|both) ;;
+    *) echo "MODE must be loop, langgraph, mcp or both, not '$1'"; return 1 ;;
   esac
 }
 
@@ -62,6 +63,7 @@ app() {
   case $mode in
     langgraph) export OTA_ENGINE=langgraph ;;
     mcp) export OTA_TOOLS=mcp ;;
+    both) export OTA_ENGINE=langgraph OTA_TOOLS=mcp ;;
   esac
   pkill -f streamlit; sleep 1
   settings
@@ -74,5 +76,5 @@ case $1 in
   stop) stop ;;
   start) check_mode "$2" && stop && start_ollama && app "$2" ;;
   app) app "$2" ;;
-  *) sed -n 2,10p "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n 2,11p "$0" | sed 's/^# \{0,1\}//' ;;
 esac
