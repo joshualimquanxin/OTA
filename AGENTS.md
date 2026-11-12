@@ -67,7 +67,7 @@ Plain English, short sentences, no jargon where a plain word works. Every number
 |---|---|
 | `docs/HANDOVER.md` | The tasks from 7 Nov: who, what, when it is done, how to try it |
 | `README.md` | Set-up, the folders and who owns them, how to run things |
-| `docs/PROJECT_LOG.md` | Every decision and result, with the alternatives and the reason (rows 1 to 191 so far) |
+| `docs/PROJECT_LOG.md` | Every decision and result, with the alternatives and the reason (rows 1 to 192 so far) |
 | `docs/INTERFACES.md` | The shared formats: tool table, trip profile, run folders, tool-call log |
 | `src/ota/*/README.md` | Each package: what is in it and how to try it |
 | `results/*.md` | The results summaries the report quotes |
