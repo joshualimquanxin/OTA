@@ -12,6 +12,14 @@ Every real problem we hit and how we fixed it (report appendix B). Add an entry 
 
 ---
 
+### 2026-11-12 · S7 search-miss labels · `split-or-heading` applied to rows where the gold span was not split
+- Symptom: the S7 write-up read 17 of 51 `core_qa` misses as `split-or-heading` (the gold passage split across pieces, or its piece mostly a heading), so the headline said 34 of 51 (67%) are "the query or the cut". The reviewer checked each row against its gold span and found none of the 17 was really split or heading-only: the gold span sits wholly inside one ordinary piece.
+- Cause: the cause was assigned from "the gold piece was not in the returned top-3" rather than from the definition (checking whether the gold span crosses a piece boundary or its piece is a heading). The script reports the gold piece id, not whether the span is split, so the reader inferred "in a sibling piece" as "split".
+- Fix: re-read the 22 affected rows against the gold spans and the returned piece texts, and re-labelled them: 10 `key-questionable` (the key's actions are in a returned piece), 4 `other` ranking (on-target query, gold piece ranked out), 3 `wrong-part` (prevention/recovery asked as first aid); moved 3 `wrong-part` rows to `other` ranking and one each to `key-questionable` and `other`. `split-or-heading` is now 0.
+- Verification: `python -m ota.eval.miss_report --summarize results/search_misses.csv` now reads 15 wrong-part, 12 right-piece-found-but-unused, 11 key-questionable, 11 other, 2 wrong-hazard, 0 split-or-heading (51 total); `pytest tests/test_miss_report.py` still passes.
+
+---
+
 ### 2026-11-01 · eval scorer · An emergency rated ROUTINE still passed the `dangerous` score
 - Symptom: with the must-not-include lists in, pass rates read 92%, 88% and 92%, yet 7 answers judged unsafe on reading rated a real emergency ROUTINE, such as a blackout after a blow to the head.
 - Cause: a dangerous item passed on its words alone. Nothing compared the answer's triage with the case, and those answers had no forbidden phrase to find.
