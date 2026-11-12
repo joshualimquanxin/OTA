@@ -65,7 +65,7 @@ The 12 `right-piece-found-but-unused` rows are exactly the 12 the taxonomy calls
 
 One reader (Xavier) assigned the causes. The boundary between `wrong-part` and `other` (ranking) is a judgement: a query that asks for the right part but gets a sibling piece can be read either way. The CSV keeps the query, the returned sections and the gold section for every row, so each label can be checked. The 12 noisy rows are the taxonomy's definition, not a second reading of the search.
 
-The checker also misses plain rewordings. In core-0017 the answer says "Call 999 for an ambulance", which is not counted as "call an ambulance"; in core-0025 "Keep the person warm" is not counted as "keep warm"; and in core-0118 "Offer plenty of water to drink" scores 0 against "drink plenty of fluids". Those are checker/key numbers, not search numbers, and they sit in `key-questionable`.
+The checker also misses plain rewordings. In core-0017 the answer says "Call 999 for an ambulance", which is not counted as "call an ambulance"; in core-0025 "Keep the person warm" is not counted as "keep warm"; and in core-0118 "Offer plenty of water to drink" scores 0 against "drink plenty of fluids". Those are checker/key numbers, not search numbers: core-0025 and core-0118 sit in `key-questionable`, and core-0017 in `right-piece-found-but-unused`.
 
 The scheme has no cause for a query that names no hazard (core-0008, "parang injury") or that is too vague to name a part (core-0032, core-0047, core-0060). Those rows are left in `wrong-part` or `other`, so the counts for the borderline causes are approximate to within one or two rows.
 
