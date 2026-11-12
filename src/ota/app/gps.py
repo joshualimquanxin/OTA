@@ -1,11 +1,11 @@
 """The GPS button's offline logic (owner: Safety & testing, task F9; project log rows 109, 162, 177).
 
-To build: the app gets the phone's position from the browser (``navigator.geolocation``; Chrome allows
-it on localhost, and GPS works in flight mode with Location on). These functions turn that position into
-the trip form's fields, with no network call:
+Built by Darren and in the app since 11 Nov (row 182). The app gets the phone's position from the browser
+(``navigator.geolocation``; Chrome allows it on localhost, and GPS works in flight mode with Location on).
+These functions turn that position into the trip form's fields, with no network call:
 
 - ``country_for_point``: "MY", "NP" or "JP" for a point in one of our three countries, else None.
-  ``timezonefinder`` (already in requirements.txt, offline) is one way: Asia/Kuala_Lumpur and
+  It reads the point's time zone with ``timezonefinder`` (offline): Asia/Kuala_Lumpur and
   Asia/Kuching are Malaysia, Asia/Kathmandu is Nepal, Asia/Tokyo is Japan.
 - ``nearest_place``: the place picker's place (``ota.app.places.PLACES``) within ``max_km`` of the point,
   so the trip line names a place the model was trained on; None when none is that close.

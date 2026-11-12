@@ -15,7 +15,7 @@ The first load takes about a minute (the model, the triage classifier, the searc
 | File | What it does |
 |---|---|
 | `ui.py` | The screen: offline badge, Emergency button and cards, trip details form, the chat |
-| `gps.py` | **To build (F9, Darren; docs/HANDOVER.md section 7):** the GPS button's offline logic (country, nearest picker place, the form's fields); `tests/test_gps.py` says when it's done |
+| `gps.py` | **Built by Darren (F9; docs/HANDOVER.md section 7):** the GPS button's offline logic (country, nearest picker place, the form's fields), tested by `tests/test_gps.py`; checked on the phone on 11 Nov (project log row 182) |
 | `assistant.py` | The assistant behind the chat (Joshua): the safety layer, then the model with its tools. Settings: `OTA_ASSISTANT` (`model` or `demo`), `OTA_VARIANT` (default `e1-sft-qwen35-2b-q8`, a row of `configs/eval_models.yaml`; `e1-sft-3ep-q8` is the Qwen3-1.7B model that shipped until 6 Nov), `OTA_ROUTER` (default `models/router/20261104_router_4089ec`), `OTA_ENGINE` (`langgraph`, the default since 12 Nov, or `loop`), `OTA_TOOLS` (`mcp`, the default since 12 Nov, or `direct`). LangGraph with MCP gives the loop's answers word for word (project log rows 185, 186); `OTA_ENGINE=loop` with `OTA_TOOLS=direct` is the set-up the evaluation runs used |
 | `render.py` | Turns an answer into Markdown (numbered steps, warnings, casualty report, sources), the instant line and the no-answer message, and an emergency card into the Appendix B3 layout |
 | `card_finder.py` | Which emergency card fits a message (phrases per card), so the pop-up opens it first (row 130) |
