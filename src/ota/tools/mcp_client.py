@@ -21,6 +21,7 @@ import asyncio
 import concurrent.futures
 import copy
 import json
+import os
 import sys
 import threading
 from pathlib import Path
@@ -43,6 +44,18 @@ def _reply(result: Any) -> Any:
             except ValueError:
                 return {"error": text}
     return {"error": "the MCP tool server returned no text"}
+
+
+def server_parameters(pieces: Path | None) -> StdioServerParameters:
+    """How to start the server: this Python, with this process's settings. Without ``env`` the ``mcp`` library
+    passes only a few (on Linux HOME, LOGNAME, PATH, SHELL, TERM, USER), and the phone's server then lost
+    PYTHONPATH, OTA_EMBEDDER, HF_HUB_OFFLINE and LD_PRELOAD and died with ``No module named ota``
+    (project log row 186)."""
+    return StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "ota.tools.mcp_server"] + (["--pieces", str(pieces.resolve())] if pieces else []),
+        env=dict(os.environ),
+    )
 
 
 class McpTools:
@@ -72,12 +85,8 @@ class McpTools:
     async def _serve(self) -> None:
         """Open the subprocess and the session once, then answer queued calls until told to stop."""
         self._queue = asyncio.Queue()
-        params = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", "ota.tools.mcp_server"] + (["--pieces", str(self.pieces.resolve())] if self.pieces else []),
-        )
         try:
-            async with stdio_client(params) as (read, write):
+            async with stdio_client(server_parameters(self.pieces)) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
                     self._specs = [

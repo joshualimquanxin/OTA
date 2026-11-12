@@ -571,14 +571,252 @@ def test_a_new_problem_replaces_the_cards_and_a_vague_follow_up_keeps_them():
 
 
 # --------------------------------------------------------------------- OTA_ENGINE (Nixon, T7)
-def test_engine_is_the_loop_unless_langgraph_is_asked_for(monkeypatch):
+def test_engine_is_langgraph_unless_the_loop_is_asked_for(monkeypatch):
+    """LangGraph is the default since project log row 185; ``OTA_ENGINE=loop`` goes back."""
     from ota.agent import graph, loop
     from ota.app import assistant
 
     monkeypatch.delenv("OTA_ENGINE", raising=False)
+    assert assistant.engine() is graph
+    monkeypatch.setenv("OTA_ENGINE", "loop")
     assert assistant.engine() is loop
     monkeypatch.setenv("OTA_ENGINE", "langgraph")
     assert assistant.engine() is graph
     monkeypatch.setenv("OTA_ENGINE", "nope")
     with pytest.raises(ValueError):
         assistant.engine()
+
+
+# --------------------------------------------------------------------- OTA_TOOLS (row 186)
+def test_tools_mode_is_mcp_unless_direct_is_asked_for(monkeypatch):
+    from ota.app import assistant
+
+    monkeypatch.delenv("OTA_TOOLS", raising=False)
+    assert assistant.tools_mode() == "mcp"
+    monkeypatch.setenv("OTA_TOOLS", "direct")
+    assert assistant.tools_mode() == "direct"
+    monkeypatch.setenv("OTA_TOOLS", "mcp")
+    assert assistant.tools_mode() == "mcp"
+    monkeypatch.setenv("OTA_TOOLS", "nope")
+    with pytest.raises(ValueError):
+        assistant.tools_mode()
+
+
+@pytest.mark.parametrize("setting, expected", [(None, "mcp"), ("mcp", "mcp"), ("direct", "direct")])
+def test_assistant_load_picks_the_tools_and_warms_them_up(monkeypatch, setting, expected):
+    """``Assistant.load`` uses the MCP tool server unless ``OTA_TOOLS=direct``, and runs the warm-up search through
+    whichever it picked, so a missing index stops the load in both cases instead of failing on the first message."""
+    from types import SimpleNamespace
+
+    from ota.agent import prompt
+    from ota.app import assistant
+    from ota.eval import harness, variants
+    from ota.guardrails import classifier
+    from ota.tools import mcp_client
+
+    class FakeMcpTools:
+        def __init__(self, pieces):
+            self.pieces = pieces
+
+        def __enter__(self):
+            return "mcp"
+
+    warmed = []
+    if setting is None:
+        monkeypatch.delenv("OTA_TOOLS", raising=False)
+    else:
+        monkeypatch.setenv("OTA_TOOLS", setting)
+    monkeypatch.setattr(mcp_client, "McpTools", FakeMcpTools)
+    monkeypatch.setattr(harness, "pieces_file", lambda: Path("pieces.jsonl"))
+    monkeypatch.setattr(harness, "tools_for", lambda pieces: "direct")
+    monkeypatch.setattr(harness, "warm_up", lambda tools, item: warmed.append(tools))
+    monkeypatch.setattr(variants, "load_variant", lambda name: SimpleNamespace(
+        prompt="default", budgets={"max_steps": 6, "max_retrieval_calls": 3}, label="fake"))
+    monkeypatch.setattr(variants, "make_backend", lambda variant: object())
+    monkeypatch.setattr(classifier.TriageClassifier, "load", classmethod(lambda cls, path, threads=1: None))
+    monkeypatch.setattr(prompt, "system_messages", lambda name: [])
+
+    helper = assistant.Assistant.load()
+    assert helper.tools == expected
+    assert warmed == [expected]
+
+
+def test_a_failed_load_stops_the_mcp_tool_server(monkeypatch):
+    """ui.py tries the load again on the next message, so a failure after the server started must not leave it running."""
+    from types import SimpleNamespace
+
+    from ota.app import assistant
+    from ota.eval import harness, variants
+    from ota.guardrails import classifier
+    from ota.tools import mcp_client
+
+    closed = []
+
+    class FakeMcpTools:
+        def __init__(self, pieces):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            closed.append(True)
+
+    def no_router(cls, path, threads=1):
+        raise FileNotFoundError(path)
+
+    monkeypatch.delenv("OTA_TOOLS", raising=False)
+    monkeypatch.setattr(mcp_client, "McpTools", FakeMcpTools)
+    monkeypatch.setattr(harness, "pieces_file", lambda: Path("pieces.jsonl"))
+    monkeypatch.setattr(harness, "warm_up", lambda tools, item: None)
+    monkeypatch.setattr(variants, "load_variant", lambda name: SimpleNamespace(
+        prompt="default", budgets={"max_steps": 6, "max_retrieval_calls": 3}, label="fake"))
+    monkeypatch.setattr(classifier.TriageClassifier, "load", classmethod(no_router))
+
+    with pytest.raises(FileNotFoundError):
+        assistant.Assistant.load()
+    assert closed == [True]
+
+
+# --------------------------------------------------------------------- GPS button (Darren, F9)
+def test_gps_coordinates_appear_in_emergency_panel():
+    app = _app()
+    app.session_state["lat"] = 27.8000
+    app.session_state["lon"] = 86.7100
+    app.button[0].click().run()
+    assert any("GPS position for rescuers" in c.value and "27.8000, 86.7100" in c.value for c in app.caption)
+
+
+def test_gps_fix_from_query_params_updates_form():
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(str(REPO / "src" / "ota" / "app" / "ui.py"), default_timeout=30)
+    app.query_params["gps_lat"] = "27.8100"
+    app.query_params["gps_lon"] = "86.7000"
+    app.run()
+    assert not app.exception
+    assert app.session_state.get("country") == "NP"
+    assert app.session_state.get("place") == "Namche Bazaar"
+
+
+
+# --------------------------------------------------------------------- screen fixes after the 11 Nov phone check (row 187)
+FORECAST = ("We're doing a 3-day trek in Japan in July, about 7 hours a day at a moderate pace. The forecast says "
+            "32 degrees and 75% humidity. How much water should the 4 of us carry, and how bad is the heat risk?")
+
+
+def test_the_screen_code_has_no_bare_expression_streamlit_would_print():
+    """Streamlit "magic" st.writes any expression statement that isn't a plain call, so the one-line
+    ``show(...) if ... else st.markdown(...)`` printed st.markdown's help under every past message (11 Nov)."""
+    import ast
+
+    for path in (REPO / "src" / "ota" / "app").glob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr) and not isinstance(node.value, (ast.Call, ast.Constant, ast.Await,
+                                                                         ast.Yield, ast.YieldFrom)):
+                pytest.fail(f"{path.name}:{node.lineno} is an expression Streamlit would print")
+
+
+def test_a_past_message_shows_no_streamlit_help():
+    app = _app()
+    app.chat_input[0].set_value("How do I look after a blister on day 2?").run()
+    app.chat_input[0].set_value("And on day 3?").run()  # redraws the first exchange from the history
+    assert not app.exception
+    assert not [element for element in app if type(element).__name__ == "Help"]
+
+
+@pytest.mark.parametrize("text, tools", [
+    (PLANNING, ["water_plan", "heat_index"]),
+    ("How cold is it going to feel on the ridge tonight with this wind?", ["wind_chill"]),
+    ("How much water should we take for tomorrow's walk?", ["water_plan"]),
+    ("It's 33 °C, how hot will it feel on the trail?", ["heat_index"]),            # no humidity
+    ("-5 °C up there, how cold will it feel?", ["wind_chill"]),                     # no wind speed
+    ("How much water for a 6 hour hike? I carry 2 litres.", ["water_plan"]),       # no temperature
+])
+def test_a_question_without_the_figures_gets_told_what_to_add(text, tools):
+    from ota.app import hints
+
+    assert hints.missing_figures(text, ran=[]) == tools
+
+
+@pytest.mark.parametrize("text", [
+    FORECAST,
+    "Two of us are doing a six-hour walk tomorrow and the forecast says 30 °C. How many litres of water should we carry?",
+    "My friend fell into cold water and is shivering",       # not a question about the tool
+    "The water from the stove is too hot to drink",          # too hot, but not the weather
+    "How do I treat water from a stream?",                   # water, but not how much
+    "How many tablets should I use for a liter of water at this altitude?",                    # triage-0461
+    "I'm not sure about battery life, maintenance, and how many liters I can treat per day.",  # triage-0469
+])
+def test_no_hint_when_the_figures_are_there_or_the_tools_dont_fit(text):
+    from ota.app import hints
+
+    assert hints.missing_figures(text, ran=[]) == []
+
+
+def test_no_hint_for_a_tool_that_ran():
+    from ota.app import hints
+
+    assert hints.missing_figures(PLANNING, ran=["search_manuals", "water_plan"]) == ["heat_index"]
+
+
+def _answer(steps, triage="NON_MEDICAL", citations=()):
+    return {"triage": triage, "steps": steps, "warnings": [], "citations": list(citations),
+            "evacuate": {"recommended": False, "reason": ""}, "casualty_report": None}
+
+
+def test_the_note_names_the_missing_figures_and_never_shows_on_a_serious_answer():
+    from ota.app import hints
+
+    note = hints.note(PLANNING, _answer([prompt.NOT_COVERED]), ran=["search_manuals"], serious=False)
+    assert note.startswith("💡") and "hours of walking" in note and "humidity" in note
+    assert hints.note(PLANNING, _answer([prompt.NOT_COVERED]), ran=[], serious=True) is None
+
+
+def test_a_not_covered_answer_points_to_the_emergency_button():
+    from ota.app import hints
+
+    note = hints.note("Can I eat this mushroom?", _answer([prompt.NOT_COVERED, prompt.NOT_COVERED_FOLLOW_UP], "ROUTINE"),
+                      ran=["search_manuals"], serious=False)
+    assert "Emergency" in note
+    assert hints.note("Blister care?", _answer(["Cover it with a plaster."], "ROUTINE"), ran=[], serious=False) is None
+
+
+def test_the_hint_shows_under_the_answer_and_stays_in_the_chat(monkeypatch):
+    from ota.app import assistant
+
+    def not_covered(self, text, profile, router=None, on_step=None):
+        on_step("search_manuals", {"query": "water"})
+        return assistant.Reply(_answer([prompt.NOT_COVERED]), router, "JP", [], None, 1.0)
+
+    monkeypatch.setattr(assistant.DemoAdapter, "reply", not_covered)
+    app = _app()
+    app.chat_input[0].set_value(PLANNING).run()
+    assert not app.exception
+    shown = "\n".join(element.value for element in app.markdown)
+    assert "hours of walking" in shown and "humidity" in shown
+    assert "hours of walking" in app.session_state.messages[-1]["content"]
+
+
+def test_the_note_comes_before_the_sources():
+    text = render.answer_markdown(_answer(["x"], citations=["c1"]), {}, note="💡 note")
+    assert text.index("💡 note") < text.index("**Sources**")
+
+
+def test_a_source_whose_section_is_its_title_is_named_once():
+    title = "CDC Yellow Book 2026: High-Altitude Travel and Altitude Illness"
+    assert render.source_name("c", {"c": {"title": title, "section": title}}) == title
+    assert render.source_name("c", {"c": {"title": "IFRC", "section": "Hypothermia"}}) == "IFRC, Hypothermia"
+
+
+def test_the_instant_box_says_it_is_the_first_check():
+    app = _app()
+    app.selectbox(key="country").set_value("JP").run()
+    app.chat_input[0].set_value("Snake bite on my friend's leg, it's swelling").run()
+    assert any(e.value.startswith("First check, before the answer:") and "Call 119" in e.value for e in app.error)
+
+
+def test_the_form_says_device_not_laptop():
+    app = _app()
+    assert not any("laptop" in caption.value for caption in app.caption)

@@ -50,15 +50,18 @@ py -3.11 -m venv .venv
 .venv\Scripts\activate          # macOS: source .venv/bin/activate
 pip install -r requirements.txt
 pip install -e .
+pip install openai==3.40.0      # the teacher and judge tests import it; the app does not need it
 pytest
 ```
 
-`pytest` should pass straight away (about a minute, no network). If it doesn't, message Joshua.
+`pytest` should pass (about two minutes). The first run needs the search embedder and the tokenizers in the Hugging Face cache: download them once with internet (see "Data and models"), then set `HF_HUB_OFFLINE=1`. If a test fails, message Joshua.
 
 ## Data and models
 
 - **Sources:** the PDFs are in the Drive folder's `sources` subfolder, each named by its ID in [data/DATA_CARD.md](data/DATA_CARD.md) (`ifrc2025.pdf`), with the chunker's settings for each in `data/sources.yaml`. Copy that folder into `data/raw/`, or run the chunker with `--raw` pointing at it. Nothing in `data/raw/` or `data/processed/` goes to GitHub.
-- **Pieces and cleaned text:** made by the chunker (`python -m ota.retrieval.chunk`; Xavier runs it in task S2) and shared in `sources/processed` in Drive; copy them to `data/processed/` if you don't run it yourself. The search saves its index in `data/index/` (not in git) and rebuilds it when the pieces change.
+- **Pieces and cleaned text:** made by the chunker (`python -m ota.retrieval.chunk`; Xavier runs it in task S2) and shared in `sources/processed` in Drive. Copy **both** the pieces (`chunks_*.jsonl`) and the cleaned text (`*.txt`) into `data/processed/` if you don't run the chunker yourself; one test reads the cleaned text. The search saves its index in `data/index/` (not in git) and rebuilds it when the pieces change.
+- **Run folders:** the handover zip's `results/runs/` has the folders behind `results/*.md` (E1, E3, E4, E6, E7, J). Unzip it into `results/` (not in git). Use those folders, not a local `results/runs` from another checkout: the same folder name can hold a different run, and E4's rescore then gives a different table.
+- **Handover files:** the Drive `handover/` folder has the shipped GGUF (`models/ota-qwen35-q8_0.gguf`), the triage classifier (`models/router/20261104_router_4089ec/`) and the saved index; the pieces are in `sources/processed`. Copy them into `models/`, `models/router/`, `data/processed/` and `data/index/`; the `handover/README.txt` lists everything.
 - **Base models:** `Qwen/Qwen3-1.7B`, `ibm-granite/granite-4.0-1b` and `Qwen/Qwen3.5-2B` from Hugging Face, all fine-tuned with the same recipe (project log row 81); Qwen3.5-2B ships (row 159). The cluster downloads them through the console (Setup actions). On a laptop the tests only need Qwen3-1.7B's tokenizer: `hf download Qwen/Qwen3-1.7B tokenizer.json tokenizer_config.json vocab.json merges.txt config.json`; the app also needs `Qwen/Qwen3.5-2B`'s.
 - **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-qwen35-q8 -f models/Modelfile.qwen35.q8_0`. On the phone, use the `.phone` twin, which adds the thread count; `docs/WIFI_OFF_TEST.md` has the phone's whole setup. The Qwen3-1.7B files (`ota-q8`, `ota-q4`, `ota-f16`) are the ones E3 measured.
 
@@ -74,6 +77,7 @@ python -m ota.retrieval.chunk --raw "G:\My Drive\IS469 G2T1 OTA\sources"   # cut
 python -m ota.retrieval.search "snake bit my ankle" --country MY            # search the pieces
 python -m ota.eval.build_sets --sheet data/eval/sheet   # the eval sets from the sheet's CSV exports (File > Download > CSV, one tab at a time)
 python -m ota.eval.harness --eval-set data/eval/<set>.jsonl --model <variant> --generate-only   # answer an eval set with one variant into a run folder (the console's eval job; without --generate-only it also scores)
+python -m ota.eval.retrieval --rescore                                     # re-score the saved E4 searches into results/e4_summary.md
 python -m ota.eval.score --run results/runs/<run> --eval-set data/eval/core_qa.jsonl   # score a run folder into metrics.json (--table DIR... prints the results table)
 python -m ota.tools emergency_contacts country_code=NP                     # run one tool
 streamlit run src/ota/app/ui.py                                            # the app screen (run from the repo root)
@@ -81,6 +85,8 @@ python -m ota.eval.e1_report <E1 run folders>      # results/e1_summary.md; e3_r
 python -m ota.eval.taxonomy <scored run folders>   # the failure-cause counts in results/failure_taxonomy.md
 python -m ota.eval.peak_ram --out <file.json> -- <command>   # peak RAM of Ollama's model process while a command runs
 ```
+
+A saved run's `metrics.json` is reproduced with the same `--baseline` it was scored with: for `20261103_e1_f0ad1a`, add `--baseline results/runs/20261103_e1_f69bec`. The JSON values should match; the file's formatting may differ.
 
 Training runs on the cluster from the console: "SFT training (LoRA)" with `configs/train_lora_r16.yaml` (`configs/sft_smoke.yaml` is the plumbing test). The eval harness's three commands are above: `ota.eval.build_sets` builds the sets, `ota.eval.harness` answers a set with one variant (the console's eval job runs it on the cluster with `--generate-only`), and `ota.eval.score` scores a run folder. The triage classifier trains with `python3 -m ota.training.train_router --config configs/train_router.yaml` (the shipped one is `models/router/20261104_router_4089ec`, row 127). The GGUF export is `python3 -m ota.training.export_gguf --adapter <models/adapters/...> --quant <q4_k_m or q8_0 or f16> [--name ota-granite]`. It writes `models/ota-<quant>.gguf`, or `models/<name>-<quant>.gguf` with `--name`, and prints the file's size and sha256. It needs the base's weights at the commit in the training run's `env.txt`, and `LLAMA_CPP_DIR` set to a llama.cpp source tree with the same release's `llama-quantize` in `bin/` or `build/bin/`.
 

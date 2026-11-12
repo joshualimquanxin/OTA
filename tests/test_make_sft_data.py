@@ -537,7 +537,8 @@ def test_the_teacher_is_told_what_each_slot_needs(config, tiny_tokenizer):
     gen.generate(config, Teacher(config["cache"], client=fake, sleep=lambda s: None), tiny_tokenizer,
                  gen.read_chunks(config["chunks"]))
     assert len(scenario_requests(fake)) == len(PIECES)  # one request per search piece
-    request = scenario_requests(fake)[0]
+    # Four workers finish in any order, so find the hypothermia piece's request rather than taking the first.
+    request = next(r for r in scenario_requests(fake) if asked(r)[0] == "t_hypothermia_steps")
     chunk_id, slots = asked(request)
     assert "Remove wet clothes" in request["messages"][1]["content"]
     assert set(slots[0]) == {"slot", "triage", "country", "country_in_message", "trip_details", "emergency_numbers",
