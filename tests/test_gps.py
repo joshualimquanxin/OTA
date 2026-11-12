@@ -1,8 +1,8 @@
 """F9 (Safety & testing): the GPS button's offline logic (project log row 177).
 
-These tests define "done" for ``ota.app.gps``. They fail with NotImplementedError until it is built
-(``xfail(strict=True)``); when they pass, delete the markers. The button itself (reading the browser's
-position in ``ui.py``) is checked by hand on the laptop and on the phone, as the handover says.
+These tests define "done" for ``ota.app.gps``, which is built: they all pass, and the ``xfail`` markers
+are gone. The button itself (reading the browser's position in ``ui.py``) is checked by hand on the
+laptop and on the phone, as the handover says.
 """
 
 from __future__ import annotations
