@@ -1,0 +1,119 @@
+# OTA Python packages for the phone (Termux on Android, Python 3.14, ARM64). docs/SETUP.md, Phone part, says when
+# to run this:
+#   pip install -r requirements-phone.txt
+# requirements.txt is for laptops and the cluster and does not install here: it pins the laptop's torch and
+# sentence-transformers, and sentence-transformers needs scikit-learn, which won't build in Termux (project log
+# row 102). The phone uses plain transformers instead (OTA_EMBEDDER=plain).
+#
+# These pins are the working phone's own `pip freeze` (Galaxy S24 Ultra, Python 3.14), every line of it except
+# the five packages below. Nothing was left out as "pip will bring it anyway", so a new phone gets the versions
+# the app was run with. They differ a little from requirements.txt (transformers 5.22.1 here, 5.20.2 there).
+#
+# NOT here: five packages come from Termux, not from pip. Install them first:
+#   pkg install tur-repo                (the Termux user repository, which has python-pandas)
+#   pkg install python-numpy python-scipy python-pandas python-pyarrow python-torch
+# On the working phone that gave numpy 2.5.4, scipy 1.18.1, pandas 3.0.6, pyarrow 26.0.0 and torch 2.15.0.
+#
+# Some packages below have compiled parts (tokenizers, pydantic_core, orjson, rpds-py, cryptography, pillow and
+# others). On the working phone they were built by pip with rust and clang, which is why the first install takes a
+# long time. They need these Termux packages first:
+#   pkg install rust build-essential clang cmake ninja libjpeg-turbo openssl xxhash zstd
+# Both package lists are the working phone's own (`apt-mark showmanual`). Installing in this order on a
+# factory-new phone has not been run from start to finish.
+
+# what the app imports on the phone
+streamlit==1.66.1         # the app screen
+ollama==0.6.3             # the client that talks to Ollama's server
+httpx==0.28.1             # ollama's connection errors are caught by name
+transformers==5.22.1      # the tokenizer that renders the prompt, the plain embedder, the triage classifier
+tokenizers==0.23.3        # transformers' fast tokenizers
+safetensors==0.8.0        # the classifier's and the embedder's weights
+huggingface_hub==2.4.0    # reads the saved tokenizer and embedder; no download once HF_HUB_OFFLINE=1
+PyYAML==6.0.3             # configs/*.yaml
+langgraph==1.2.20         # the agent (OTA_ENGINE=langgraph, the default)
+mcp==2.3.0                # the tool server and its client (OTA_TOOLS=mcp, the default)
+astral==3.2               # the daylight tool
+timezonefinder==9.2.0     # the daylight tool and the GPS button
+rank-bm25==0.2.2          # keyword search (the bm25 and hybrid methods; the app's own search doesn't use it)
+
+# everything else pip had installed on the working phone (what the packages above need), as frozen
+altair==6.3.0
+annotated-doc==0.0.5
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+certifi==2026.10.23
+cffi==2.1.1
+charset-normalizer==3.5.2
+click==8.5.0
+cryptography==50.0.2
+distro==1.9.0
+filelock==4.2.6
+flatbuffers==25.12.19
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.0
+httpcore==1.0.9
+httpcore2==2.16.0
+httpx2==2.16.0
+idna==3.20
+itsdangerous==2.2.0
+Jinja2==3.1.6
+jsonpatch==1.44
+jsonpointer==3.10
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+langchain-core==1.7.6
+langchain-protocol==0.0.21
+langgraph-checkpoint==4.3.1
+langgraph-prebuilt==1.1.1
+langgraph-sdk==0.4.14
+langsmith==0.14.17
+markdown-it-py==4.2.0
+MarkupSafe==3.0.4
+mcp-types==2.3.0
+mdurl==0.1.2
+mpmath==1.3.0
+narwhals==2.28.0
+networkx==3.7
+opentelemetry-api==1.45.2
+orjson==3.13.0
+ormsgpack==1.13.0
+packaging==26.3
+pillow==13.0.0
+protobuf==7.36.2
+pycparser==3.12
+pydantic==2.14.2
+pydantic_core==2.50.2
+pydeck==0.9.3
+Pygments==2.21.0
+PyJWT==2.15.1
+python-dateutil==4.0.0
+python-multipart==0.0.33
+referencing==0.37.0
+regex==2026.9.29
+requests==2.34.2
+requests-toolbelt==1.0.0
+rich==15.0.0
+rpds-py==2026.9.1
+setuptools==84.2.1
+shellingham==1.5.4
+sniffio==1.3.1
+sse-starlette==3.6.0
+starlette==1.10.0
+sympy==1.14.0
+tenacity==9.2.1
+timezonefinder-data==4.2026.6
+tqdm==4.70.1
+truststore==0.10.5
+typer==0.27.3
+typing-inspection==0.4.4
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
+uuid_utils==0.19.0
+uvicorn==0.54.0
+watchdog==6.0.0
+websockets==17.4
+xxhash==4.0.2
+zstandard==0.25.0

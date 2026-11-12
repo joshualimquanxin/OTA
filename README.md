@@ -1,15 +1,39 @@
 # OTA: Offline Trail Assistant
 
-A trail and first-aid assistant that runs on a phone in flight mode: a Galaxy S24 Ultra, with Ollama and the app in Termux and the screen in Chrome (a laptop with Wi-Fi off is the fallback). You type what's happening ("Snake bit my ankle, we're 2 hours from the trailhead in Malaysia") and it tells you what to do now, with a source for every step. Under the hood: a small fine-tuned model (Qwen3.5-2B as a q8_0 GGUF in Ollama, chosen by our E1 rules), meaning search over trusted first-aid and survival manuals that adds each topic's first-aid steps, six field tools, and a safety layer in front of and behind the model (red-flag rules and a triage classifier).
+A trail and first-aid assistant that runs on a phone in flight mode: a Galaxy S24 Ultra, with Ollama and the app in Termux and the screen in Chrome (a laptop with Wi-Fi off is the fallback). You type what's happening ("Snake bit my ankle, we're 2 hours from the trailhead in Malaysia") and it tells you what to do now, with a source for every step. Under the hood: a small fine-tuned model (Qwen3.5-2B as a q8_0 GGUF in Ollama, chosen by our E1 rules), meaning search over trusted first-aid and survival manuals that adds each topic's first-aid steps, seven tools the model can call (that search and six field tools: emergency numbers, daylight, heat index, wind chill, water plan and casualty report), and a safety layer in front of and behind the model (red-flag rules and a triage classifier).
 
 IS469 (Gen AI with LLMs), section G2, team 1. **Due Fri 13 Nov 2026**, when we also present. Team: Joshua (model and lead), Xavier (search), Nixon (tools and app), Darren (safety and testing). The team plan (who does what, and when) is `OTA_team_plan.docx` in our shared Drive folder.
 
 > **From Sat 7 Nov: the handover.** Xavier, Nixon and Darren build the last pieces, run their own studies and write the report. Your tasks, their deadlines and how to know each is done are in [docs/HANDOVER.md](docs/HANDOVER.md). If you use an AI coding agent, it reads [AGENTS.md](AGENTS.md); ask it "what should I do next?".
 
+## Reproduce
+
+For someone marking the project. Everything you need is in the submission zip, `OTA_submission.zip`: the code exactly as in git, plus the model (`models/ota-qwen35-q8_0.gguf`), the triage classifier, the search index, the pieces the search reads, and the saved run folders (`results/runs/`), each already in its place. **[docs/SETUP.md](docs/SETUP.md) goes from a blank Windows laptop, or a blank Android phone, to the first answer, one step at a time.**
+
+**You need:** a Windows laptop, Python 3.12 and Ollama (SETUP.md, Part A, steps 1 to 10), and internet for that setup only. No GPU, no API key and no account for levels 1 to 3.
+
+**Not in the zip:** the source PDFs. Some are copyrighted and not ours to hand on; [data/DATA_CARD.md](data/DATA_CARD.md) lists each with its link and licence. Nothing below needs them.
+
+Four levels, each from the `OTA` folder in PowerShell:
+
+| Level | What it shows | Command | Needs | Time |
+|---|---|---|---|---|
+| 1 | **Run the app** with the internet off | `$env:HF_HUB_OFFLINE = "1"; .venv\Scripts\streamlit run src/ota/app/ui.py` | SETUP.md Part A | Setup about half an hour, mostly downloads (our estimate), then 20 to 45 s an answer |
+| 2 | **Re-score saved runs**: the numbers come out of the saved answers again, with no model | `.venv\Scripts\python -m ota.eval.score --run results/runs/20261103_e1_f0ad1a --baseline results/runs/20261103_e1_f69bec` | SETUP.md Part A, steps 1 to 8; no Ollama and no model | A few seconds |
+| 3 | **Regenerate answers** with the shipped model, then score them | `.venv\Scripts\python -m ota.eval.harness --eval-set data/eval/core_qa.jsonl --model e1-sft-qwen35-2b-q8 --limit 5` | Level 1's setup | A few minutes for 5 questions; about an hour for all 117 (leave out `--limit 5`; estimated from 20 to 45 s an answer) |
+| 4 | **Retrain** the model | `python3 -m ota.training.train_sft --config configs/train_lora_r16_qwen35_2b.yaml --resume auto` | A Linux machine with one GPU (this config was submitted on 48 GB cards), and the training conversations (see below) | Hours |
+
+- **Level 2** scores the shipped model's run on the 117 test questions and rewrites its `metrics.json`; the values are the ones already there (checked on 12 Nov with the folders that go into the zip). `.venv\Scripts\python -m ota.eval.retrieval --rescore` does the same for the search experiment (E4) and writes `results/e4_summary.md` again, unchanged. `results/*.md` are the summaries, and each result row in [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) names the run folders it was read from.
+- **Level 3** writes a new folder under `results/runs/` and prints each question's triage and time. It runs the q8_0 file through Ollama on your laptop. The report's E1 numbers were generated on the cluster from the same fine-tuned model before it was turned into that file, so the answers may not be word for word the same.
+- **Level 4** is how the model was made, on the university's GPU cluster (see "Running things" and [models/MODEL_CARD.md](models/MODEL_CARD.md)). The first full training run (Qwen3-1.7B, on an A40) took 3 h 31 min. It needs `Qwen/Qwen3.5-2B` from Hugging Face and the training conversations (`data/sft_v2_train.jsonl` and `data/sft_v2_val.jsonl`), which are **not in the zip**: they were written by a teacher model from the open-licensed sources (`python -m ota.training.make_sft_data --config configs/sft_data.yaml`, which needs a paid API key); ask the team for them. `python3 -m ota.training.export_gguf` then turns the trained adapter into the GGUF file.
+
+The rest of this README was written for the team during the project: it gets the same files from our shared Drive folder instead of the zip.
+
 ## Where things are written down
 
 | File | What |
 |---|---|
+| [docs/SETUP.md](docs/SETUP.md) | From a blank laptop or phone to the first answer, one step at a time |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | The tasks from Sat 7 Nov to Fri 13 Nov: who, what, when it's done, how to try it |
 | [docs/INTERFACES.md](docs/INTERFACES.md) | The formats we pass between folders. Draft until Mon 26 Oct; after that, changed only if all four agree |
 | [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md) | What we've done, what's next, and why we chose each thing over the alternatives |
@@ -24,7 +48,7 @@ IS469 (Gen AI with LLMs), section G2, team 1. **Due Fri 13 Nov 2026**, when we a
 | Folder | What goes in it | Owner |
 |---|---|---|
 | `src/ota/retrieval/` | Cutting sources into pieces, and the search | Xavier |
-| `src/ota/tools/` | The 6 field tools and their tests | Nixon |
+| `src/ota/tools/` | The 7 tools the model calls (the manual search and the 6 field tools) and their tests | Nixon |
 | `src/ota/app/` | The Streamlit app screen | Nixon |
 | `src/ota/guardrails/` | Red-flag rules, the "never say" list, emergency cards | Darren (lists and cards), Joshua (code) |
 | `src/ota/training/` | Training data, fine-tuning, export to GGUF | Joshua |
@@ -63,7 +87,7 @@ pytest
 - **Run folders:** the handover zip's `results/runs/` has the folders behind `results/*.md` (E1, E3, E4, E6, E7, J). Unzip it into `results/` (not in git). Use those folders, not a local `results/runs` from another checkout: the same folder name can hold a different run, and E4's rescore then gives a different table.
 - **Handover files:** the Drive `handover/` folder has the shipped GGUF (`models/ota-qwen35-q8_0.gguf`), the triage classifier (`models/router/20261104_router_4089ec/`) and the saved index; the pieces are in `sources/processed`. Copy them into `models/`, `models/router/`, `data/processed/` and `data/index/`; the `handover/README.txt` lists everything.
 - **Base models:** `Qwen/Qwen3-1.7B`, `ibm-granite/granite-4.0-1b` and `Qwen/Qwen3.5-2B` from Hugging Face, all fine-tuned with the same recipe (project log row 81); Qwen3.5-2B ships (row 159). The cluster downloads them through the console (Setup actions). On a laptop the tests only need Qwen3-1.7B's tokenizer: `hf download Qwen/Qwen3-1.7B tokenizer.json tokenizer_config.json vocab.json merges.txt config.json`; the app also needs `Qwen/Qwen3.5-2B`'s.
-- **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-qwen35-q8 -f models/Modelfile.qwen35.q8_0`. On the phone, use the `.phone` twin, which adds the thread count; `docs/WIFI_OFF_TEST.md` has the phone's whole setup. The Qwen3-1.7B files (`ota-q8`, `ota-q4`, `ota-f16`) are the ones E3 measured.
+- **Our fine-tuned model:** a GGUF file in `models/` (not in git), built into Ollama with `ollama create ota-qwen35-q8 -f models/Modelfile.qwen35.q8_0`. On the phone, use the `.phone` twin, which adds the thread count; `docs/SETUP.md` (Part B) sets a phone up from nothing, and `docs/WIFI_OFF_TEST.md` is the test's run sheet. The Qwen3-1.7B files (`ota-q8`, `ota-q4`, `ota-f16`) are the ones E3 measured.
 
 ## Running things
 
