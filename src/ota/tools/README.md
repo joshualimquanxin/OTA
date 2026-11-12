@@ -15,7 +15,7 @@ python -m ota.tools heat_index temp_c=33 rh=80
 |---|---|---|
 | `emergency.py` | `emergency_contacts` | Done: the worked example. T2 asks you to re-check the numbers (below) |
 | `manuals.py` | `search_manuals` | Done (Joshua) |
-| `mcp_server.py`, `mcp_client.py` | all seven, over MCP | **To build (S6, Xavier; docs/HANDOVER.md section 5):** the tool table served over MCP and its client; `tests/test_mcp.py` says when it's done. The app uses it only with `OTA_TOOLS=mcp` |
+| `mcp_server.py`, `mcp_client.py` | all seven, over MCP | **Built by Xavier (S6; docs/HANDOVER.md section 5):** the tool table served over MCP and its client, tested by `tests/test_mcp.py`; the app's default since 12 Nov (project log row 186), `OTA_TOOLS=direct` goes back to `registry.run_tool` in the app's process |
 | `weather.py` | `heat_index`, `wind_chill` | Yours (T2) |
 | `daylight.py` | `daylight` | Yours (T2) |
 | `water.py` | `water_plan` | Yours (T2) |
@@ -41,4 +41,4 @@ Also part of T2: check each emergency number on an official page and put that pa
 
 ## Later
 
-Serving these over MCP (Topic 7) needs no change here: FastMCP takes the same typed functions and docstrings. Joshua does that wiring when the assistant is put together.
+Serving these over MCP (Topic 7) needed no change here: `mcp_server.py` registers `prompt.TOOLS` as it is with the low-level `mcp` server (FastMCP would rebuild the schemas from the signatures, project log row 178).

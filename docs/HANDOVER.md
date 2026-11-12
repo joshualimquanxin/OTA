@@ -37,8 +37,8 @@ About 13 to 16 hours each, Sun 8 to Tue 10. The hours below are guesses; tell th
 ## 3. Set up once (about 30 minutes)
 
 1. `git switch main` and `git pull`. Make a branch for each task: `git switch -c <your-name>-<task>`, for example `xavier-s6-mcp`.
-2. Python 3.12 virtual environment, then `pip install -r requirements.txt` (README, "Set up on your laptop").
-3. From the Drive folder's `handover/` subfolder, follow its `README.txt`: the model into `models/` and `ollama create`, the triage classifier into `models/router/`, the index into `data/index/`, the pieces from `sources/processed` into `data/processed/`, and unzip `results_runs_7Nov.zip` in the repo folder (it makes `results/runs/`). `results_runs_router_v2_7Nov.zip` adds the classifier v2 folders. None of this goes into git.
+2. Python 3.12 virtual environment, then `pip install -r requirements.txt`, `pip install -e .`, and `pip install openai==3.40.0` (the teacher and judge tests import it; the app does not need it).
+3. From the Drive folder's `handover/` subfolder, follow its `README.txt`: the model into `models/` and `ollama create`, the triage classifier into `models/router/`, the index into `data/index/`, the pieces **and the cleaned text** (`chunks_*.jsonl` and `*.txt`) from `sources/processed` into `data/processed/`, and unzip `results_runs_7Nov.zip` in the repo folder (it makes `results/runs/`). Use the handover's run folders, not a local `results/runs` from another checkout: the same folder name can hold a different run. `results_runs_router_v2_7Nov.zip` adds the classifier v2 folders. None of this goes into git.
 4. The first run with internet downloads the tokenizer and the search embedder into the Hugging Face cache. After that, set `HF_HUB_OFFLINE=1`.
 5. `python -m pytest -q`: everything passes, and the to-do tests of the new tasks show as `xfailed`. On Windows, set `PYTHONIOENCODING=utf-8` first.
 
@@ -68,7 +68,7 @@ You own the sources, the search and E4. You add the server that serves our tools
 - Client: `McpTools` starts `python -m ota.tools.mcp_server` as a subprocess and is then a drop-in `tools(name, arguments)` callable. The `mcp` client is async; run its event loop in a background thread so the loop, the graph and Streamlit can call it synchronously.
 - Switch: in `src/ota/app/assistant.py`, `Assistant.load`, use `McpTools` when the environment variable `OTA_TOOLS=mcp` is set, and keep `harness.tools_for` otherwise. Touch only that block; Nixon edits `reply` in the same file.
 
-**Done when.** `tests/test_mcp.py` passes with its markers deleted. The search test needs the pieces, the index and the embedder on your laptop. The whole `pytest` still passes. Then `OTA_TOOLS=mcp` with the app (src/ota/app/README.md) answers demo 1 the same as without it.
+**Done when.** `tests/test_mcp.py` passes with its markers deleted. The search test needs the pieces, the index and the embedder on your laptop. The whole `pytest` still passes. Then `OTA_TOOLS=mcp` with the app (src/ota/app/README.md) answers demo 1 the same as without it. (Done 10 Nov, row 178; on by default since 12 Nov, row 186, and `OTA_TOOLS=direct` goes back.)
 
 **Report.** The MCP paragraph inside Nixon's §5.3 is yours: mark it "(Xavier)". Also give §3 a sentence on where the server sits.
 
@@ -117,7 +117,7 @@ You own the field tools, the app screen and E6. You add the LangGraph agent (pro
 - The laptop has `langgraph` 1.2.16 and the phone 1.2.20, so use only what 1.2.16 has.
 - Switch: in `src/ota/app/assistant.py`, `Assistant.reply`, call `graph.answer` when `OTA_ENGINE=langgraph` is set, and `loop.answer` otherwise. Add a test that the default is still the loop.
 
-**Done when.** `tests/test_graph.py` passes with its markers deleted. That includes all 117 of the shipped model's `core_qa` conversations, replayed through both engines with the same script, which needs `results/runs/20261103_e1_f0ad1a` from the Drive zip. The whole `pytest` still passes. Then `OTA_ENGINE=langgraph` with the app answers demo 1 the same as without it. Joshua then checks it on the phone, and if both pass, a project log row switches the app to the graph (row 177's rule).
+**Done when.** `tests/test_graph.py` passes with its markers deleted. That includes all 117 of the shipped model's `core_qa` conversations, replayed through both engines with the same script, which needs `results/runs/20261103_e1_f0ad1a` from the Drive zip. The whole `pytest` still passes. Then `OTA_ENGINE=langgraph` with the app answers demo 1 the same as without it. Joshua then checks it on the phone, and if both pass, a project log row switches the app to the graph (row 177's rule). (Done 9 Nov; on by default since 12 Nov, row 185, and `OTA_ENGINE=loop` goes back.)
 
 ### T8. The architecture diagram and the agent's figure (about 2 hours)
 
@@ -230,7 +230,7 @@ Practice is Thu 12 Nov, together.
 ## 11. Joshua
 
 - Reviews and merges every pull request.
-- On Wed 11 Nov, runs `OTA_ENGINE=langgraph`, `OTA_TOOLS=mcp` and the GPS button on the phone in flight mode, and logs each result. A switch is turned on only if it passes.
+- On Wed 11 Nov, runs `OTA_ENGINE=langgraph`, `OTA_TOOLS=mcp` and the GPS button on the phone in flight mode, and logs each result. A switch is turned on only if it passes. (Done: GPS row 182; both switches passed alone and together, and are on by default since 12 Nov, rows 185 and 186.)
 - Writes §4.2, §5.1, §7.1, §7.2 and §7.7, and puts §9 together.
 - Runs any cluster job someone needs (none are planned).
 - Submits on Fri 13 Nov.

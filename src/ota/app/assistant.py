@@ -12,7 +12,11 @@ classifier, and the model, which Ollama is asked to load before the first messag
 Settings, each with an environment variable for the phone:
 ``OTA_ASSISTANT`` ``model`` (default) or ``demo`` (``demo.py``'s example answers, no model, for tests and a
 laptop without Ollama); ``OTA_VARIANT`` (default ``e1-sft-qwen35-2b-q8``); ``OTA_ROUTER`` (the shipped classifier,
-project log row 127); ``OTA_ENGINE`` ``loop`` (default) or ``langgraph`` (``ota.agent.graph``, same results).
+project log row 127); ``OTA_ENGINE`` ``langgraph`` (default, ``ota.agent.graph``) or ``loop`` (``ota.agent.loop``);
+``OTA_TOOLS`` ``mcp`` (default, the tool server in ``ota.tools.mcp_client``) or ``direct`` (``harness.tools_for``).
+The defaults are LangGraph and MCP since 12 Nov (project log rows 185, 186): both give the loop's results word for
+word (tests/test_graph.py, tests/test_mcp.py, and the three demos on the laptop and the phone). ``loop`` and
+``direct`` together are the set-up the evaluation runs (E1, E7, F10) used.
 """
 
 from __future__ import annotations
@@ -56,16 +60,25 @@ def problem_with(result: loop.Result, max_steps: int) -> str | None:
 
 
 def engine():
-    """The module whose ``answer`` runs the tool loop: ``ota.agent.loop`` (default), or ``ota.agent.graph`` (LangGraph)
-    when ``OTA_ENGINE=langgraph``. Both give the same results (tests/test_graph.py); the default stays the loop."""
-    name = os.environ.get("OTA_ENGINE", "loop")
+    """The module whose ``answer`` runs the tool loop: ``ota.agent.graph`` (LangGraph, the default since row 185), or
+    ``ota.agent.loop`` when ``OTA_ENGINE=loop``. Both give the same results (tests/test_graph.py)."""
+    name = os.environ.get("OTA_ENGINE", "langgraph")
     if name == "langgraph":
         from ota.agent import graph
 
         return graph
     if name != "loop":
-        raise ValueError(f"OTA_ENGINE must be loop or langgraph, not {name!r}")
+        raise ValueError(f"OTA_ENGINE must be langgraph or loop, not {name!r}")
     return loop
+
+
+def tools_mode() -> str:
+    """How the assistant reaches its tools: ``mcp`` (the MCP tool server, the default since row 186), or ``direct``
+    (``harness.tools_for``, in this process) when ``OTA_TOOLS=direct``. Both give the same replies (tests/test_mcp.py)."""
+    name = os.environ.get("OTA_TOOLS", "mcp")
+    if name not in ("mcp", "direct"):
+        raise ValueError(f"OTA_TOOLS must be mcp or direct, not {name!r}")
+    return name
 
 
 class Assistant:
@@ -83,15 +96,21 @@ class Assistant:
 
         variant = load_variant(variant_name or os.environ.get("OTA_VARIANT") or VARIANT)
         pieces_path = harness.pieces_file()
-        if os.environ.get("OTA_TOOLS") == "mcp":
+        if tools_mode() == "mcp":
             from ota.tools.mcp_client import McpTools
 
-            tools = McpTools(pieces_path).__enter__()  # the server warms up the embedder and the index itself
+            tools = McpTools(pieces_path).__enter__()  # the server loads the embedder and the index when it starts
         else:
             tools = harness.tools_for(pieces_path)
-            harness.warm_up(tools, WARM_UP)  # loads the embedder and the index; stops here if search can't work
-        classifier = TriageClassifier.load(router_dir or os.environ.get("OTA_ROUTER") or ROUTER_DIR, threads=1)
-        backend = make_backend(variant)
+        try:
+            harness.warm_up(tools, WARM_UP)  # loads them for direct tools; for both, stops here if search can't work
+            classifier = TriageClassifier.load(router_dir or os.environ.get("OTA_ROUTER") or ROUTER_DIR, threads=1)
+            backend = make_backend(variant)
+        except BaseException:
+            # ui.py doesn't cache a failed load and tries again on the next message: stop this tool server first
+            if hasattr(tools, "__exit__"):
+                tools.__exit__(None, None, None)
+            raise
         settings = loop.Settings(system_messages=prompt.system_messages(variant.prompt),
                                  max_steps=variant.budgets["max_steps"],
                                  max_retrieval_calls=variant.budgets["max_retrieval_calls"])
