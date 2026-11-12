@@ -41,7 +41,7 @@ Nothing else has to be asked for or signed up to. Do the **Laptop** part first: 
 |---|---|---|---|
 | `ota-qwen35-q8_0.gguf` (2.0 GB) | The model: Qwen3.5-2B, fine-tuned by us, as one file for Ollama | `OTA/models/` | Running the app |
 | `results_runs_7Nov.zip` (182 MB), `results_runs_router_v2_7Nov.zip` (13 MB) | 110 run folders: the saved answers the results were read from | Unzipped into `OTA`; they fill `OTA/results/runs/` (A6) | Re-scoring saved runs only |
-| `adapter_20261030_e1-sft_184c1a.zip` (about 70 MB) | The LoRA adapter the model file was made from | Unzipped into `OTA`; it makes `OTA/models/adapters/20261030_e1-sft_184c1a/` (A7) | Exporting the model file again, or the `hf` variants, only |
+| `adapter_20261030_e1-sft_184c1a.zip` (about 70 MB; 87 MB unzipped) | The LoRA adapter the model file was made from | Unzipped into `OTA`; it makes `OTA/models/adapters/20261030_e1-sft_184c1a/` (A7) | Exporting the model file again, or the `hf` variants, only |
 | `README.txt` | This table, in short | | |
 
 **In neither:** the source PDFs. Some are copyrighted and not ours to hand on. `data/DATA_CARD.md` gives each one's public link and licence, so they can be downloaded from their publishers. The app does not need them: it searches the pieces file. No API key is handed in, and the app needs none.
