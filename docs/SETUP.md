@@ -3,7 +3,7 @@
 This page takes a Windows laptop or an Android phone with nothing on it to OTA answering a question with the internet off. You need two things, and internet for the setup only:
 
 1. **`OTA_submission.zip`** (about 100 MB), from eLearn.
-2. **The model file, `ota-qwen35-q8_0.gguf`** (2.0 GB), from the shared OneDrive folder: <https://smu-my.sharepoint.com/:f:/g/personal/joshua_lim_2024_computing_smu_edu_sg/IgCcH7uvdyO1QZrffUgt3DK0AQmDQ64MbX12AJdFTmCaAP8?e=FpHWOZ>
+2. **The model file, `ota-qwen35-q8_0.gguf`** (2.0 GB), available on request: open an issue on this GitHub repository.
 
 Nothing else has to be asked for or signed up to. Do the **Laptop** part first: it is shorter and every step is a download or one pasted line. The **Phone** part is the system we present, but it takes longer and has steps we could not re-run from zero (see the next section).
 
@@ -35,7 +35,7 @@ Nothing else has to be asked for or signed up to. Do the **Laptop** part first: 
 | `data/sft_v2_train.jsonl`, `data/sft_v2_val.jsonl` | The conversations the model was fine-tuned on | 23 MB |
 | `results/runs/20261110_dev_0f0df8/`, `results/runs/20261111_dev_696f4b/` | The two red-team runs behind `results/redteam_summary.md` | 0.5 MB |
 
-**`OTA_large_files`, the shared OneDrive folder** (the link at the top). Download only what you need:
+**`OTA_large_files`** (available on request, as the top of this page says). Ask only for what you need:
 
 | In the folder | What it is | Where it goes | Needed for |
 |---|---|---|---|
@@ -70,7 +70,7 @@ You need about 10 GB of free disk and about half an hour, mostly waiting for dow
    py -3.12 --version; ollama --version
    ```
    *You should see* `Python 3.12.10` and `ollama version is` with a number (we ran 0.40.13; yours may be newer). If either is "not recognized", close PowerShell, open it again and repeat step 4.
-6. **Get the model file.** Open the shared OneDrive folder (the link at the top of this page) in your browser. Click the circle to the left of `ota-qwen35-q8_0.gguf` so only that file is ticked, then click **Download**. It is 2.0 GB. When it has finished, type:
+6. **Get the model file.** Ask for `ota-qwen35-q8_0.gguf` (available on request, as the top of this page says) and save it in your Downloads folder. It is 2.0 GB. When you have it, type:
    ```powershell
    Move-Item "$HOME\Downloads\ota-qwen35-q8_0.gguf" C:\OTA\models\
    ```
@@ -143,7 +143,7 @@ To start again later, repeat steps 4 and 12 only.
 
 Only for checking the numbers in `results/*.md` against the saved answers (README, "Reproduce", level 2). The app does not need them.
 
-16. In the shared OneDrive folder, download `results_runs_7Nov.zip` and `results_runs_router_v2_7Nov.zip`. Then type, one line at a time:
+16. Ask for `results_runs_7Nov.zip` and `results_runs_router_v2_7Nov.zip` (available on request, as the top of this page says) and save them in your Downloads folder. Then type, one line at a time:
     ```powershell
     tar -xf "$HOME\Downloads\results_runs_7Nov.zip" -C C:\OTA
     ```
@@ -156,7 +156,7 @@ Only for checking the numbers in `results/*.md` against the saved answers (READM
 
 Only for README "Reproduce", level 4.
 
-17. In the shared OneDrive folder, download `adapter_20261030_e1-sft_184c1a.zip`. Then type:
+17. Ask for `adapter_20261030_e1-sft_184c1a.zip` (available on request, as the top of this page says) and save it in your Downloads folder. Then type:
     ```powershell
     tar -xf "$HOME\Downloads\adapter_20261030_e1-sft_184c1a.zip" -C C:\OTA
     ```
@@ -207,7 +207,7 @@ This is the Galaxy S24 Ultra setup. You need about 12 GB of free storage (our es
    ```
    Tap **Allow** when Android asks.
    *You should see* that `ls ~/storage/downloads` now lists the phone's Download folder.
-8. **Put the two files in the phone's Download folder, then unpack.** The two files are `OTA_submission.zip` and `ota-qwen35-q8_0.gguf`. Either download them in the phone's Chrome (from eLearn and from the shared OneDrive folder), or copy them from the laptop: connect the phone by USB, pull down the notification shade, tap the USB notification, choose **Transferring files**, and drag both files into the phone's **Download** folder in File Explorer. Then in Termux, two lines, one at a time:
+8. **Put the two files in the phone's Download folder, then unpack.** The two files are `OTA_submission.zip` and `ota-qwen35-q8_0.gguf`. Either download them in the phone's Chrome (the zip from eLearn, the model file from wherever it was sent to you), or copy them from the laptop: connect the phone by USB, pull down the notification shade, tap the USB notification, choose **Transferring files**, and drag both files into the phone's **Download** folder in File Explorer. Then in Termux, two lines, one at a time:
    ```
    unzip -q ~/storage/downloads/OTA_submission.zip -d ~
    ```
